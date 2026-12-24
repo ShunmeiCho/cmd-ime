@@ -1,0 +1,24 @@
+{
+  "version": 3,
+  "showMenuBarIcon": false,
+  "showSwitchIndicator": false,
+  "switchIndicatorSize": "large",
+  "switchIndicatorScale": 1.2,
+  "switchIndicatorColorStyle": "custom",
+  "switchIndicatorContentStyle": "textOnly",
+  "switchIndicatorCustomColorHex": "#112233",
+  "switchIndicatorCustomRoleColorHexes": {"chinese":"#ABCDEF"},
+  "bindings": [
+    {"trigger":{"kind":"oneShotModifier","keyCode":54,"keyName":"right-command","modifiers":[],"gesture":"doubleTap"},
+     "action":{"type":"switchInputSource","role":"chinese"},"enabled":false},
+    {"trigger":{"kind":"keyPress","keyCode":38,"keyName":"j","modifiers":["option"]},
+     "action":{"type":"switchInputSource","role":"japanese"},"enabled":true},
+    {"trigger":{"kind":"keyPress","keyCode":0,"keyName":"a","modifiers":[]},
+     "action":{"type":"sendKey","output":{"kind":"keyPress","keyCode":11,"keyName":"b","modifiers":[]}},"enabled":true}
+  ],
+  "inputSources": {
+    "english":{"preferredIDs":["com.apple.keylayout.ABC"],"languagePrefixes":["en"],"nameContains":["ABC"]},
+    "chinese":{"preferredIDs":["com.apple.inputmethod.SCIM.ITABC","com.apple.inputmethod.Kotoeri.RomajiTyping.Japanese","com.apple.keylayout.ABC"],"languagePrefixes":["zh"],"nameContains":["Pinyin","中文"]},
+    "japanese":{"preferredIDs":["custom.missing"],"languagePrefixes":["ja"],"nameContains":["かな"]}
+  }
+}

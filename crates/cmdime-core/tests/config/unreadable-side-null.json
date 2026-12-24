@@ -1,0 +1,5 @@
+{"version":2,"bindings":[
+  {"trigger":{"kind":"keyPress","keyCode":38,"keyName":"j","modifiers":["option","shift"],
+              "modifierSides":{"option":null,"shift":"right"}},
+   "action":{"type":"switchInputSource","role":"japanese"},"enabled":true}
+],"inputSources":{}}

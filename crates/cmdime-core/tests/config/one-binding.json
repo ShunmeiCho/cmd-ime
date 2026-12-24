@@ -1,0 +1,4 @@
+{"version":2,"bindings":[
+  {"trigger":{"kind":"oneShotModifier","keyCode":55,"keyName":"left-command","modifiers":[],"gesture":"tap"},
+   "action":{"type":"switchInputSource","role":"english"},"enabled":true}
+],"inputSources":{}}

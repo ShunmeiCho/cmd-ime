@@ -1,0 +1,1 @@
+{"version": 3, "bindings": [], "inputSources": {}, "websiteRules": [{"match": "domain", "domain": "example.com", "kind": "slot", "slot": "japanese"}]}

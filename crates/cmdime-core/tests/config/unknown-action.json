@@ -1,0 +1,6 @@
+{"version":2,"bindings":[
+  {"trigger":{"kind":"oneShotModifier","keyCode":55,"keyName":"left-command","modifiers":[],"gesture":"tap"},
+   "action":{"type":"switchInputSource","role":"english"},"enabled":true},
+  {"trigger":{"kind":"oneShotModifier","keyCode":60,"keyName":"right-shift","modifiers":[],"gesture":"tap"},
+   "action":{"type":"summonADragon","role":"chinese"},"enabled":true}
+],"inputSources":{}}
