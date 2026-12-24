@@ -1,0 +1,120 @@
+{
+  "appRules" : [
+    {
+      "app" : "com.example.editor",
+      "kind" : "keepAsIs",
+      "rememberInstead" : false
+    }
+  ],
+  "bindings" : [
+    {
+      "action" : {
+        "role" : "english",
+        "type" : "switchInputSource"
+      },
+      "enabled" : true,
+      "trigger" : {
+        "gesture" : "tap",
+        "keyCode" : 38,
+        "keyName" : "j",
+        "kind" : "keyPress",
+        "modifierSides" : {
+          "option" : "left"
+        },
+        "modifiers" : [
+          "option"
+        ]
+      }
+    },
+    {
+      "action" : {
+        "output" : {
+          "gesture" : "tap",
+          "keyCode" : 11,
+          "keyName" : "b",
+          "kind" : "keyPress",
+          "modifiers" : [
+
+          ]
+        },
+        "type" : "sendKey"
+      },
+      "enabled" : true,
+      "trigger" : {
+        "gesture" : "tap",
+        "keyCode" : 0,
+        "keyName" : "a",
+        "kind" : "keyPress",
+        "modifiers" : [
+          "control"
+        ]
+      }
+    }
+  ],
+  "hasCompletedSetup" : true,
+  "inputSources" : {
+    "english" : {
+      "languagePrefixes" : [
+
+      ],
+      "nameContains" : [
+
+      ],
+      "preferredIDs" : [
+        "com.apple.keylayout.ABC"
+      ]
+    }
+  },
+  "launcherDefault" : {
+    "kind" : "slot",
+    "slot" : "chinese"
+  },
+  "programRules" : [
+    {
+      "kind" : "keep",
+      "name" : "vim"
+    }
+  ],
+  "rememberInputSourcePerApp" : false,
+  "restoreAfterPasswordField" : true,
+  "showCapsLockIndicator" : false,
+  "showSwitchIndicator" : true,
+  "slots" : [
+    {
+      "id" : "english",
+      "name" : "English",
+      "tintHex" : "#4D8CFF"
+    },
+    {
+      "id" : "chinese",
+      "name" : "Chinese",
+      "tintHex" : "#33A854"
+    }
+  ],
+  "switchIndicatorBehavior" : {
+    "hiddenAppIDs" : [
+
+    ],
+    "showsExternalChanges" : true,
+    "showsOnAppSwitch" : true
+  },
+  "switchIndicatorColorStyle" : "role",
+  "switchIndicatorContentStyle" : "iconAndText",
+  "switchIndicatorCustomColorHex" : "#2F7CF6",
+  "switchIndicatorCustomRoleColorHexes" : {
+
+  },
+  "switchIndicatorScale" : 1,
+  "switchIndicatorSize" : "medium",
+  "switchIndicatorSizeFactor" : 1,
+  "version" : 3,
+  "websiteRules" : [
+    {
+      "domain" : "example.com",
+      "kind" : "slot",
+      "match" : "domain",
+      "slot" : "english",
+      "subdomains" : true
+    }
+  ]
+}
