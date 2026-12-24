@@ -1,0 +1,50 @@
+name: Windows
+
+on:
+  push:
+    branches:
+      - feat/windows
+      - dev
+    paths:
+      - "windows/**"
+      - "docs/adr/windows-*"
+      - ".github/workflows/windows.yml"
+  pull_request:
+    paths:
+      - "windows/**"
+      - ".github/workflows/windows.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  lab:
+    name: Measuring tool
+    runs-on: windows-latest
+    env:
+      # The exe is carried to machines that may lack the Visual C++ runtime.
+      RUSTFLAGS: -C target-feature=+crt-static
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Rust version
+        run: rustc --version
+
+      - name: Build
+        run: cargo build --locked --release --manifest-path windows/lab/Cargo.toml
+
+      - name: Test
+        run: cargo test --locked --manifest-path windows/lab/Cargo.toml
+
+      - name: Keep the exe
+        uses: actions/upload-artifact@v7
+        with:
+          name: lab
+          path: windows/lab/target/release/lab.exe
+          if-no-files-found: error
+          retention-days: 90
