@@ -159,7 +159,13 @@ public struct AppActivationSettings: Equatable, Sendable {
 
     /// Whether anything needs to follow app activations at all.
     public var isAnythingOn: Bool {
-        remembersPerApp || !rules.isEmpty || defaultSlot != nil || restoresAfterPasswordField
+        restoresAfterPasswordField || launchersMatter
+    }
+
+    /// Whether a launcher panel opening or closing can change the input source: some setting has a
+    /// target for the panel, or for what is underneath once it closes. Password put-back alone has none.
+    public var launchersMatter: Bool {
+        remembersPerApp || !rules.isEmpty || defaultSlot != nil
             || !websiteTargets.isEmpty || (!programRulesPaused && !programRules.isEmpty)
             || launcherSlot.map { slotIDs.contains($0) } == true
     }

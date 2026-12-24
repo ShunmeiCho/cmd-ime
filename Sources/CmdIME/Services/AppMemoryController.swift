@@ -44,6 +44,13 @@ final class AppMemoryController {
     }
     /// The launcher whose panel has the keyboard, as the watcher last said; it counts as the app in front.
     private var launcherInFront: NSRunningApplication?
+    /// Whether `launchers` polls right now.
+    private var isWatchingLaunchers = false
+    /// Polling stopped under a panel; once the screen is in use again, the app underneath counts as
+    /// coming to the front.
+    private var hasUnfinishedPanel = false
+    private var screenObservers: [(center: NotificationCenter, token: NSObjectProtocol)] = []
+    private var screenRecheck: Timer?
     /// The generation whose wait for the page already has its expiry scheduled.
     private var heldGeneration: Int?
     /// Which expiry ends a wait that a read of another machine's panes asked to extend.
@@ -95,6 +102,7 @@ final class AppMemoryController {
             )
             publishMemory()
             syncWebsiteWatch()
+            syncLauncherWatch()
             perform(restore)
         } else if shouldRun {
             start()
@@ -166,7 +174,8 @@ final class AppMemoryController {
             MainActor.assumeIsolated { self?.appDidActivate(app) }
         }
         isActive = true
-        launchers.setRunning(true)
+        observeScreen()
+        syncLauncherWatch()
         sourceDidChange()
     }
 
@@ -175,17 +184,85 @@ final class AppMemoryController {
             NSWorkspace.shared.notificationCenter.removeObserver(activationObserver)
         }
         activationObserver = nil
-        launchers.setRunning(false)
-        launcherInFront = nil
+        for observer in screenObservers { observer.center.removeObserver(observer.token) }
+        screenObservers = []
         nextGenerationBase = tracker.activationGeneration + 1
         heldGeneration = nil
         tracker.forgetAll()
         isActive = false
+        syncLauncherWatch()
+        hasUnfinishedPanel = false
         afterTrackerChange()
+    }
+
+    /// Everything that may end or begin a pause of the launcher watcher. Each notice only prompts a
+    /// look at the screen itself, so their order and a lost one do not matter.
+    private func observeScreen() {
+        let workspace = NSWorkspace.shared.notificationCenter
+        let distributed = DistributedNotificationCenter.default()
+        let notices: [(NotificationCenter, Notification.Name)] = [
+            (workspace, NSWorkspace.screensDidSleepNotification),
+            (workspace, NSWorkspace.screensDidWakeNotification),
+            (workspace, NSWorkspace.sessionDidResignActiveNotification),
+            (workspace, NSWorkspace.sessionDidBecomeActiveNotification),
+            (distributed, Notification.Name("com.apple.screenIsLocked")),
+            (distributed, Notification.Name("com.apple.screenIsUnlocked")),
+        ]
+        screenObservers = notices.map { center, name in
+            let token = center.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
+                MainActor.assumeIsolated {
+                    self?.syncLauncherWatch()
+                    // The session can still read as locked while its notice goes out.
+                    self?.recheckScreen(after: 1)
+                }
+            }
+            return (center, token)
+        }
+    }
+
+    private func recheckScreen(after delay: TimeInterval?) {
+        screenRecheck?.invalidate()
+        screenRecheck = delay.map { delay in
+            let timer = Timer.scheduledTimer(withTimeInterval: delay, repeats: false) { [weak self] _ in
+                MainActor.assumeIsolated { self?.syncLauncherWatch() }
+            }
+            timer.tolerance = delay / 5
+            return timer
+        }
+    }
+
+    /// Starts or stops the launcher watcher to match the settings and the screen.
+    private func syncLauncherWatch() {
+        let screen = Self.screen()
+        let isNeeded = isActive && LauncherPolling.isNeeded(settings: settings, screen: screen)
+        recheckScreen(after: isActive ? LauncherPolling.recheckDelay(settings: settings, screen: screen) : nil)
+        if isNeeded != isWatchingLaunchers {
+            isWatchingLaunchers = isNeeded
+            launchers.setRunning(isNeeded)
+            if !isNeeded, launcherInFront != nil {
+                launcherInFront = nil
+                hasUnfinishedPanel = true
+            }
+        }
+        // Not on a locked screen: nothing may switch while its password field is up.
+        guard isActive, hasUnfinishedPanel, screen.isInUse else { return }
+        hasUnfinishedPanel = false
+        appDidActivate(actualFrontmostApp())
+    }
+
+    private static func screen() -> LauncherPolling.Screen {
+        let session = CGSessionCopyCurrentDictionary() as? [String: Any]
+        let isLocked = session?["CGSSessionScreenIsLocked"] as? Bool ?? false
+        let isOnConsole = session?["kCGSSessionOnConsoleKey"] as? Bool ?? true
+        return LauncherPolling.Screen(
+            isDisplayAsleep: CGDisplayIsAsleep(CGMainDisplayID()) != 0, isLocked: isLocked || !isOnConsole
+        )
     }
 
     private func appDidActivate(_ app: NSRunningApplication?) {
         guard isActive, let app, let noticedID = Self.appID(of: app) else { return }
+        // Someone is at the screen, whatever its last notice said.
+        if screenRecheck != nil { syncLauncherWatch() }
         guard isPermitted else {
             // Nothing is read once permission is gone, a browser's pages included.
             syncWebsiteWatch()
