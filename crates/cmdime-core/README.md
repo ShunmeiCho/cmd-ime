@@ -75,9 +75,9 @@ For sources, apps and rules:
   then `hold_expired`.
 - Reading and writing the settings file, with the backup `store::save` asks for.
 
-An accent counts the same whether it is part of the letter or a mark after it in three places: the start of a
-source id against a recipe, a host against a website rule, and the name of a Herdr machine. Everywhere else text
-is compared as it comes. Where case does not count, ß is the same as ss. Settings nested deeper than 128 levels
+An accent counts the same whether it is part of the letter or a mark after it in the names of slots, programs and
+Herdr machines, in domains, in the part of a name a slot looks for, and in the start of a source id in a recipe.
+Ids are otherwise compared as they come. Where case does not count, ß is the same as ss. Settings nested deeper than 128 levels
 are refused.
 
 ## Building on Windows

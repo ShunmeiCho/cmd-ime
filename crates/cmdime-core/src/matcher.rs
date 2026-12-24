@@ -97,8 +97,7 @@ pub fn find_preferred<'a>(preference: &SourcePreference, sources: &'a [InputSour
     let fragments: Vec<String> = preference.name_contains.iter().map(|n| text::lower(n)).collect();
     for source in eligible() {
         let name = text::lower(&source.name);
-        // An empty fragment is in no name: Foundation's search never finds one.
-        if let Some(fragment) = fragments.iter().find(|f| !f.is_empty() && name.contains(f.as_str())) {
+        if let Some(fragment) = fragments.iter().find(|f| text::contains(&name, f)) {
             return found(source, MatchTier::NameContains, fragment);
         }
     }
@@ -145,7 +144,7 @@ fn fits(source: &InputSource, preference: &SourcePreference) -> bool {
     preference.language_prefixes.iter().any(|p| {
         let prefix = text::lower(p);
         source.languages.iter().any(|l| normalized_language(l).starts_with(&prefix))
-    }) || preference.name_contains.iter().any(|n| !n.is_empty() && name.contains(&text::lower(n)))
+    }) || preference.name_contains.iter().any(|n| text::contains(&name, &text::lower(n)))
 }
 
 impl Config {

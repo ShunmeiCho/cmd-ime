@@ -15,7 +15,7 @@ pub fn trim(text: &str) -> &str {
 /// Whether two texts read the same: an accented letter may come as one code point or as a letter and a
 /// mark after it.
 pub fn same(a: &str, b: &str) -> bool {
-    a == b || (!a.is_ascii() && !b.is_ascii() && a.nfd().eq(b.nfd()))
+    a == b || (!(a.is_ascii() && b.is_ascii()) && a.nfd().eq(b.nfd()))
 }
 
 /// Whether the text starts with these characters, whole ones: "cafe" does not start "café".
@@ -27,6 +27,16 @@ pub fn starts_with(text: &str, prefix: &str) -> bool {
 pub fn ends_with(text: &str, suffix: &str) -> bool {
     let mut characters = text.graphemes(true).rev();
     suffix.graphemes(true).rev().all(|s| characters.next().is_some_and(|c| same(c, s)))
+}
+
+/// Whether the fragment stands in the text as characters of its own: "café" does not contain "cafe".
+/// An empty one never does.
+pub fn contains(text: &str, fragment: &str) -> bool {
+    if text.is_ascii() && fragment.is_ascii() {
+        return !fragment.is_empty() && text.contains(fragment);
+    }
+    let decomposed = |text: &str| text.nfd().collect::<String>();
+    !fragment.is_empty() && before(&decomposed(text), &decomposed(fragment)).is_some()
 }
 
 /// Lowercase scalar by scalar, without the word-final sigma rule str::to_lowercase applies.
@@ -65,7 +75,7 @@ fn without_case(text: &str) -> String {
 
 /// Case-insensitive equality.
 pub fn same_ignoring_case(a: &str, b: &str) -> bool {
-    a == b || without_case(a) == without_case(b)
+    a == b || same(&without_case(a), &without_case(b))
 }
 
 /// The text before the first place where the separator stands as characters of its own: a combining
@@ -115,9 +125,12 @@ mod tests {
     fn an_accent_of_its_own_makes_the_same_letter() {
         let (composed, decomposed) = ("caf\u{e9}", "cafe\u{301}");
         assert!(same(composed, decomposed) && !same(composed, "cafe") && !same("cafe", decomposed));
+        assert!(same("K", "\u{212a}") && same_ignoring_case("CAF\u{c9}", decomposed));
         assert!(starts_with("cafe\u{301}.im", composed) && starts_with("caf\u{e9}.im", decomposed));
         assert!(!starts_with("cafe\u{301}.im", "cafe") && starts_with(composed, "") && !starts_with("ca", "caf"));
         assert!(ends_with("x.cafe\u{301}", ".caf\u{e9}") && !ends_with("x.cafe\u{301}", "\u{301}") && !ends_with("x", "xx"));
+        assert!(contains("Un cafe\u{301}", composed) && !contains(decomposed, "cafe") && !contains(composed, ""));
+        assert!(contains("x\u{302}y", "x\u{302}") && !contains("x\u{302}y", "x") && contains("x\u{302}y", "y"));
     }
 
     #[test]

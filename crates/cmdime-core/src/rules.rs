@@ -149,9 +149,9 @@ impl Json for ProgramRule {
     }
 }
 
-/// Adds an entry, or replaces the one with the same key where it stands.
-fn set_by<T, K: PartialEq + ?Sized>(list: &mut Vec<T>, item: T, key: impl Fn(&T) -> &K) {
-    match list.iter().position(|existing| key(existing) == key(&item)) {
+/// Adds an entry, or replaces the one for the same thing where it stands.
+fn set_by<T>(list: &mut Vec<T>, item: T, same: impl Fn(&T, &T) -> bool) {
+    match list.iter().position(|existing| same(existing, &item)) {
         Some(index) => list[index] = item,
         None => list.push(item),
     }
@@ -161,7 +161,7 @@ fn set_by<T, K: PartialEq + ?Sized>(list: &mut Vec<T>, item: T, key: impl Fn(&T)
 pub fn one_per_domain(rules: Vec<WebsiteRule>) -> Vec<WebsiteRule> {
     let mut result = Vec::new();
     for rule in rules {
-        set_by(&mut result, rule, |r| r.domain.as_str());
+        set_by(&mut result, rule, |a, b| text::same(&a.domain, &b.domain));
     }
     result
 }
@@ -169,7 +169,7 @@ pub fn one_per_domain(rules: Vec<WebsiteRule>) -> Vec<WebsiteRule> {
 pub fn one_per_name(rules: Vec<ProgramRule>) -> Vec<ProgramRule> {
     let mut result = Vec::new();
     for rule in rules {
-        set_by(&mut result, rule, |r| r.name.as_str());
+        set_by(&mut result, rule, |a, b| text::same(&a.name, &b.name));
     }
     result
 }
@@ -198,7 +198,7 @@ pub fn program_name(input: &str) -> Option<String> {
 }
 
 pub fn program_rule_for<'a>(name: &str, rules: &'a [ProgramRule]) -> Option<&'a ProgramRule> {
-    rules.iter().rev().find(|r| r.name == name)
+    rules.iter().rev().find(|r| text::same(&r.name, name))
 }
 
 impl Config {
@@ -207,7 +207,7 @@ impl Config {
     }
 
     pub fn setting_app_rule(mut self, rule: AppRule) -> Self {
-        set_by(&mut self.app_rules, rule, |r| r.app.as_str());
+        set_by(&mut self.app_rules, rule, |a, b| a.app == b.app);
         self
     }
 
@@ -217,16 +217,16 @@ impl Config {
     }
 
     pub fn website_rule(&self, domain: &str) -> Option<&WebsiteRule> {
-        self.website_rules.iter().find(|r| r.domain == domain)
+        self.website_rules.iter().find(|r| text::same(&r.domain, domain))
     }
 
     pub fn setting_website_rule(mut self, rule: WebsiteRule) -> Self {
-        set_by(&mut self.website_rules, rule, |r| r.domain.as_str());
+        set_by(&mut self.website_rules, rule, |a, b| text::same(&a.domain, &b.domain));
         self
     }
 
     pub fn removing_website_rule(mut self, domain: &str) -> Self {
-        self.website_rules.retain(|r| r.domain != domain);
+        self.website_rules.retain(|r| !text::same(&r.domain, domain));
         self
     }
 
@@ -235,12 +235,12 @@ impl Config {
     }
 
     pub fn setting_program_rule(mut self, rule: ProgramRule) -> Self {
-        set_by(&mut self.program_rules, rule, |r| r.name.as_str());
+        set_by(&mut self.program_rules, rule, |a, b| text::same(&a.name, &b.name));
         self
     }
 
     pub fn removing_program_rule(mut self, name: &str) -> Self {
-        self.program_rules.retain(|r| r.name != name);
+        self.program_rules.retain(|r| !text::same(&r.name, name));
         self
     }
 
@@ -365,11 +365,11 @@ impl ActivationSettings {
     }
 
     pub fn website_rule_target(&self, domain: &str) -> Option<&RuleTarget> {
-        self.website_rules.iter().rev().find(|r| r.domain == domain).map(|r| &r.target)
+        self.website_rules.iter().rev().find(|r| text::same(&r.domain, domain)).map(|r| &r.target)
     }
 
     pub fn program_rule_target(&self, name: &str) -> Option<&RuleTarget> {
-        self.program_rules.iter().rev().find(|r| r.name == name).map(|r| &r.target)
+        self.program_rules.iter().rev().find(|r| text::same(&r.name, name)).map(|r| &r.target)
     }
 
     /// What the website rule for this domain selects: nothing for a Keep as is site or a deleted slot.

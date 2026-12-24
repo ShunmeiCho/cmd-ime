@@ -79,7 +79,7 @@ pub fn program_context(program: Option<&str>, rules: &[ProgramRule]) -> crate::m
     use crate::memory::PageContext;
     match program {
         None => PageContext::Unknown,
-        Some(name) if rules.iter().any(|r| r.name == name) => PageContext::Rule(name.to_owned()),
+        Some(name) if rules.iter().any(|r| text::same(&r.name, name)) => PageContext::Rule(name.to_owned()),
         Some(_) => PageContext::NoRule,
     }
 }

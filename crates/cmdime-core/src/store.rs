@@ -3,6 +3,7 @@
 
 use crate::json::{self, Extra, Json, ReadResult};
 use crate::model::{CURRENT_VERSION, Config};
+use crate::text;
 use serde_json::Value;
 
 fn value_of(bytes: &[u8]) -> ReadResult<Value> {
@@ -175,12 +176,12 @@ impl Config {
             }
         }
         for rule in &mut self.website_rules {
-            if let Some(theirs) = file.website_rules.iter().find(|r| r.domain == rule.domain) {
+            if let Some(theirs) = file.website_rules.iter().find(|r| text::same(&r.domain, &rule.domain)) {
                 fill(&mut rule.extra, &theirs.extra);
             }
         }
         for rule in &mut self.program_rules {
-            if let Some(theirs) = file.program_rules.iter().find(|r| r.name == rule.name) {
+            if let Some(theirs) = file.program_rules.iter().find(|r| text::same(&r.name, &rule.name)) {
                 fill(&mut rule.extra, &theirs.extra);
             }
         }
