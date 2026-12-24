@@ -97,6 +97,8 @@ pub fn read_file(contents: &str) -> (Vec<Recipe>, Vec<RecipeProblem>) {
     for (index, entry) in entries.iter().enumerate() {
         match Recipe::read(entry) {
             Err(_) => problems.push(RecipeProblem::UnknownShape(index + 1)),
+            // The old build passes each entry on as JSON again, and JSON holds no infinite number.
+            Ok(_) if holds_infinity(entry) => problems.push(RecipeProblem::UnknownShape(index + 1)),
             // An empty prefix would match every input source.
             Ok(recipe) if recipe.prefix.trim_matches(|c: char| text::is_space(c) && !is_newline(c)).is_empty() => {
                 problems.push(RecipeProblem::EmptyPrefix(index + 1));
@@ -105,6 +107,15 @@ pub fn read_file(contents: &str) -> (Vec<Recipe>, Vec<RecipeProblem>) {
         }
     }
     (recipes, problems)
+}
+
+fn holds_infinity(value: &Value) -> bool {
+    match value {
+        Value::Number(number) => number.as_f64().is_none_or(f64::is_infinite),
+        Value::Array(items) => items.iter().any(holds_infinity),
+        Value::Object(fields) => fields.values().any(holds_infinity),
+        _ => false,
+    }
 }
 
 fn is_newline(c: char) -> bool {
