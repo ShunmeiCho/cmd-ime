@@ -12,6 +12,9 @@ public struct AppMemoryContext: Equatable, Sendable {
     /// app that was in front when secure input was turned on, so a background process that turns
     /// it on is charged to that one app; that fails safe and is narrower than a system-wide gate.
     public var isSecureInputInFrontmostApp: Bool
+    /// When the trigger behind the pending switch was pressed (the caller's monotonic clock); nil
+    /// for a restore.
+    public var triggerPressedAt: TimeInterval?
 
     /// A switch the user asked for with a trigger is still in flight. An app coming to the front
     /// meanwhile must not start an automatic switch: it would supersede the trigger.
@@ -22,11 +25,13 @@ public struct AppMemoryContext: Equatable, Sendable {
     public init(
         isOwnSwitchPending: Bool = false,
         isRestorePending: Bool = false,
-        isSecureInputInFrontmostApp: Bool = false
+        isSecureInputInFrontmostApp: Bool = false,
+        triggerPressedAt: TimeInterval? = nil
     ) {
         self.isOwnSwitchPending = isOwnSwitchPending
         self.isRestorePending = isRestorePending
         self.isSecureInputInFrontmostApp = isSecureInputInFrontmostApp
+        self.triggerPressedAt = triggerPressedAt
     }
 }
 
@@ -83,6 +88,16 @@ public struct AppMemoryTracker: Equatable, Sendable {
     }
 
     var underPanel: UnderPanel?
+
+    struct TriggerPress: Equatable, Sendable {
+        let pressedAt: TimeInterval
+        /// The settled source it replaces.
+        let sourceBefore: String?
+    }
+
+    /// The last trigger confirmed since `frontmostAppID` came to the front. A panel is noticed a
+    /// moment late, so a trigger pressed in one can be confirmed for the app underneath.
+    var lastTrigger: TriggerPress?
 
     /// Counts every change of `frontmostAppID` and of the website rules. A website read carries the
     /// value it was made under, so a result for a browser already left, left and come back to, or
@@ -348,6 +363,7 @@ public struct AppMemoryTracker: Equatable, Sendable {
         // The trigger is the user's choice: it ends a wait for the page and replaces a website switch.
         userChoseSource(at: time)
         isWebsiteSwitchInFlight = false
+        lastTrigger = context.triggerPressedAt.map { TriggerPress(pressedAt: $0, sourceBefore: settledSourceID) }
         switchConfirmed(sourceID: sourceID, context: context)
     }
 
@@ -397,6 +413,10 @@ public struct AppMemoryTracker: Equatable, Sendable {
     /// named in the notice; `isRegularApp` then describes that app. A late notice for an app
     /// already left becomes a no-op, so it cannot undo a trigger confirmed since; a round trip
     /// that completed before any of its notices was handled reads as never having left.
+    ///
+    /// `panelChangedAfter` is for a launcher panel that opened or closed: the last time it was seen
+    /// not to have yet. A trigger pressed since then was pressed in `appID`, not in the app being
+    /// left, even when it was confirmed before this call.
     public mutating func appActivated(
         _ noticedAppID: String,
         isRegularApp: Bool = true,
@@ -405,6 +425,7 @@ public struct AppMemoryTracker: Equatable, Sendable {
         actualFrontmostAppID: String? = nil,
         browserPID: Int32? = nil,
         terminalPID: Int32? = nil,
+        panelChangedAfter: TimeInterval? = nil,
         slotOfSource: (String) -> InputRole? = { _ in nil }
     ) -> Restore {
         let surface = Surface(browserPID: browserPID, terminalPID: terminalPID)
@@ -417,16 +438,20 @@ public struct AppMemoryTracker: Equatable, Sendable {
         if !context.isRestorePending {
             sourceBeforeRestore = nil
         }
+        let triggerInArriving = trigger(pressedAfter: panelChangedAfter, context: context)
+        let sourceOnLeaving = triggerInArriving == nil ? currentSourceID : triggerInArriving?.sourceBefore
         // Leaving a browser from a page under a website rule records nothing for the browser.
         if !context.isOwnSwitchPending, !context.isSecureInputInFrontmostApp, !isOnRuledPage, !isProgramUndecided,
-           let currentSourceID, !isForced(currentSourceID, in: frontmostAppID) {
-            remember(currentSourceID, for: frontmostAppID)
+           let sourceOnLeaving, !isForced(sourceOnLeaving, in: frontmostAppID) {
+            remember(sourceOnLeaving, for: frontmostAppID)
         }
         // Under a trigger in flight or a password field the current source is not what the app had.
         let isSourceSettled = !context.isTriggerPending && !context.isSecureInputInFrontmostApp
+        let knowsSourceOnLeaving = isSourceSettled
+            || (triggerInArriving != nil && !context.isSecureInputInFrontmostApp)
         let sourceBeforePanel = takeSourceBeforePanel(
             arrivingIn: appID, surface: surface,
-            from: isSourceSettled ? sourceBeforeRestore ?? currentSourceID : nil
+            from: knowsSourceOnLeaving ? sourceBeforeRestore ?? sourceOnLeaving : nil
         )
         frontmostChanged(to: appID, surface: surface)
         lastSourceID = currentSourceID ?? lastSourceID
@@ -441,18 +466,20 @@ public struct AppMemoryTracker: Equatable, Sendable {
         // While a restore is pending, the current source is its intermediate step (the source
         // a Kana key brought in), not what the user arrived with.
         let arrivalSourceID = pendingBefore ?? currentSourceID
-        let canRestore = appID != ownAppID && !context.isSecureInputInFrontmostApp && !context.isTriggerPending
+        let isTriggersChoice = context.isTriggerPending || triggerInArriving != nil
+        let canRestore = appID != ownAppID && !context.isSecureInputInFrontmostApp && !isTriggersChoice
         // A browser with website rules waits for its page to be read before anything is selected:
         // the page's rule, or else the browser's own target, is decided once by `websiteRead` or
-        // `websiteHoldExpired`. A trigger in flight is the user's choice, so the first read after
-        // it only records the page.
+        // `websiteHoldExpired`. A trigger in flight, or pressed here, is the user's choice, so the
+        // first read after it only records the page.
         let holdsForWebsite = canRestore && surfaceWatch != nil
         if holdsForWebsite {
             websiteHold = WebsiteHold(
                 arrivalSourceID: arrivalSourceID, fallsBackToApp: true, sourceBeforePanel: sourceBeforePanel
             )
-        } else if context.isTriggerPending, surfaceWatch != nil {
+        } else if isTriggersChoice, surfaceWatch != nil {
             contextOnlyGeneration = activationGeneration
+            if let triggerInArriving { lastChoiceAt = triggerInArriving.pressedAt }
         }
         let target = canRestore && !holdsForWebsite
             ? target(for: appID, sourceBeforePanel: sourceBeforePanel)
@@ -484,6 +511,15 @@ public struct AppMemoryTracker: Equatable, Sendable {
         return .source(sourceBeforePanel)
     }
 
+    /// The trigger in flight, or else the last one confirmed, when it was pressed after `time`.
+    private func trigger(pressedAfter time: TimeInterval?, context: AppMemoryContext) -> TriggerPress? {
+        let latest = context.isTriggerPending
+            ? context.triggerPressedAt.map { TriggerPress(pressedAt: $0, sourceBefore: settledSourceID) }
+            : lastTrigger
+        guard let time, let latest, latest.pressedAt >= time else { return nil }
+        return latest
+    }
+
     /// Call before the app in front changes to `appID`. A launcher opening notes the app underneath
     /// and the source it had (`sourceID`; nil when that is not known). Any other app coming
     /// forward ends the panel, and gets that source when it is the app that was underneath.
@@ -512,6 +548,7 @@ public struct AppMemoryTracker: Equatable, Sendable {
         beforeForced = nil
         sourceBeforeRestore = nil
         underPanel = nil
+        lastTrigger = nil
     }
 
     mutating func markForced(_ sourceID: String, replacing previousSourceID: String?, at time: TimeInterval) {
@@ -554,6 +591,7 @@ public struct AppMemoryTracker: Equatable, Sendable {
         retiredSwitchSourceID = nil
         paneThatKeptATriggerUnjudged = nil
         isDecisionDeferred = false
+        lastTrigger = nil
         // Each watcher counts its own reads, and a new generation has seen none.
         lastReadSequence = Int.min
     }

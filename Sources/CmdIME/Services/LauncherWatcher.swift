@@ -14,7 +14,7 @@ final class LauncherWatcher: NSObject, @unchecked Sendable {
     /// One read must not hold the next poll for long.
     private static let readBudget: Float = 0.1
 
-    private let onChange: @Sendable (pid_t?) -> Void
+    private let onChange: @Sendable (pid_t?, TimeInterval?) -> Void
     private var thread: Thread?
     /// Counts `setRunning` calls; touched only on main. A change posted under an older run is dropped
     /// there, so a panel seen before a stop never lands after the next start.
@@ -28,8 +28,9 @@ final class LauncherWatcher: NSObject, @unchecked Sendable {
     private var lastFocusedPID: pid_t?
     private var lastFocusedIsLauncher = false
 
-    /// `onChange` gets the pid of the launcher whose panel now has the keyboard, or nil, on main.
-    init(onChange: @escaping @Sendable (pid_t?) -> Void) {
+    /// `onChange` gets the pid of the launcher whose panel now has the keyboard, or nil, and the last
+    /// time a read found it otherwise (system uptime), on main.
+    init(onChange: @escaping @Sendable (pid_t?, TimeInterval?) -> Void) {
         self.onChange = onChange
         super.init()
     }
@@ -90,12 +91,14 @@ final class LauncherWatcher: NSObject, @unchecked Sendable {
 
     private func poll() {
         guard let systemWide else { return }
-        guard presence.record(read(systemWide)) else { return }
+        let readAt = ProcessInfo.processInfo.systemUptime
+        guard presence.record(read(systemWide), at: readAt) else { return }
         let pid = presence.launcherPID
+        let changedAfter = presence.changedAfter
         let posted = runNumber
         DispatchQueue.main.async { [weak self] in
             guard let self, self.run == posted else { return }
-            self.onChange(pid)
+            self.onChange(pid, changedAfter)
         }
     }
 

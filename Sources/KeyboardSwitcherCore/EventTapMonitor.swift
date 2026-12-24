@@ -97,6 +97,10 @@ public final class EventTapMonitor: @unchecked Sendable {
     }
     private var pendingTargetIsSource = false
 
+    /// When the trigger behind the switch in flight was pressed (system uptime); nil for a switch no
+    /// trigger asked for. Means nothing once `isSwitchPending` is false.
+    public private(set) var pendingTriggerAt: TimeInterval?
+
     /// What a switch aims at: a slot resolved through the matcher, or one concrete source
     /// (App Memory restores a source the user had, which may belong to no slot).
     private enum SwitchTarget {
@@ -648,8 +652,10 @@ public final class EventTapMonitor: @unchecked Sendable {
         pendingSwitchDeadline = Date(timeIntervalSinceNow: Self.pendingSwitchBudget)
         if case .source = target {
             pendingTargetIsSource = true
+            pendingTriggerAt = nil
         } else {
             pendingTargetIsSource = false
+            pendingTriggerAt = now()
         }
         Self.scheduleOnMainQueue(after: 0) { [weak self] in
             self?.beginSwitch(to: target, generation: generation, trigger: trigger, evidenceEpoch: evidenceEpoch)

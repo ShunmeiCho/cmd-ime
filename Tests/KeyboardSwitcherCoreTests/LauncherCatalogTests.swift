@@ -59,6 +59,30 @@ struct LauncherPresenceTests {
         #expect(presence.launcherPID == 29)
     }
 
+    @Test("a change says when the last read that did not show it yet was made")
+    func datesAChange() {
+        var presence = LauncherPresence()
+        _ = presence.record(.other, at: 1)
+        _ = presence.record(.other, at: 2)
+        _ = presence.record(.failed, at: 3)
+        _ = presence.record(.launcher(29), at: 4)
+        #expect(presence.changedAfter == 2)
+
+        _ = presence.record(.launcher(29), at: 5)
+        #expect(presence.changedAfter == 2, "nothing changed")
+        _ = presence.record(.failed, at: 6)
+        _ = presence.record(.failed, at: 7)
+        #expect(presence.launcherPID == nil)
+        #expect(presence.changedAfter == 5)
+    }
+
+    @Test("a panel already showing at the first read has no such time")
+    func firstReadHasNoEarlierOne() {
+        var presence = LauncherPresence()
+        _ = presence.record(.launcher(29), at: 1)
+        #expect(presence.changedAfter == nil)
+    }
+
     @Test("a different launcher replaces the one showing")
     func switchesLaunchers() {
         var presence = LauncherPresence()

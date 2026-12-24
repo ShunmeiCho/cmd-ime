@@ -920,6 +920,26 @@ final class EventTapMonitorTests: XCTestCase {
         XCTAssertEqual(switchedRoles, [.english])
     }
 
+    func testATriggersSwitchSaysWhenItWasPressedAndARestoreDoesNot() {
+        var clock: TimeInterval = 100
+        let sources = makeSwitchSources()
+        let monitor = EventTapMonitor(
+            config: .default, inputSources: StubInputSourceService(sources: sources), now: { clock }
+        )
+        var pressedAt: [TimeInterval?] = []
+        monitor.onSwitch = { [unowned monitor] _, _ in pressedAt.append(monitor.pendingTriggerAt) }
+
+        _ = monitor.handleFlagsChangedForTesting(makeKeyboardEvent(keyCode: 55, flags: [.maskCommand]))
+        clock = 100.1
+        _ = monitor.handleFlagsChangedForTesting(makeKeyboardEvent(keyCode: 55))
+        clock = 100.5
+        drainMainQueue()
+        monitor.requestSwitch(to: sources[2], reportingAs: .chinese)
+        drainMainQueue()
+
+        XCTAssertEqual(pressedAt, [100.1, nil])
+    }
+
     func testDoubleTapOnlyKeyWaitsLongerForTheSecondTapThanASharedKey() throws {
         let doubleTap = try ShortcutParser.parse("double-left-command")
         var doubleTapOnly = SwitcherConfig.default

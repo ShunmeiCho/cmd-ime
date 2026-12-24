@@ -40,11 +40,17 @@ final class LauncherPanelReturnTests: XCTestCase {
     }
 
     private func close(
-        _ tracker: inout AppMemoryTracker, to app: String, from source: String, context: AppMemoryContext? = nil, browserPID: Int32? = nil
+        _ tracker: inout AppMemoryTracker, to app: String, from source: String, context: AppMemoryContext? = nil,
+        browserPID: Int32? = nil, lastSeenOpenAt: TimeInterval? = nil
     ) -> AppMemoryTracker.Restore {
         tracker.appActivated(
-            app, currentSourceID: source, context: context ?? quiet, browserPID: browserPID, slotOfSource: slotOf
+            app, currentSourceID: source, context: context ?? quiet, browserPID: browserPID,
+            panelChangedAfter: lastSeenOpenAt, slotOfSource: slotOf
         )
+    }
+
+    private func trigger(pressedAt time: TimeInterval) -> AppMemoryContext {
+        AppMemoryContext(isOwnSwitchPending: true, triggerPressedAt: time)
     }
 
     func testClosingThePanelGivesTheAppBackTheSourceItHad() {
@@ -64,15 +70,88 @@ final class LauncherPanelReturnTests: XCTestCase {
         XCTAssertEqual(close(&tracker, to: wechat, from: kana), .select(sourceID: pinyin))
     }
 
-    /// The panel was so new that the trigger confirmed before anything said it had opened.
+    /// The panel was so new that the trigger was confirmed while the app underneath still counted
+    /// as the one in front.
     func testATriggerThatOutrunsThePanelsNoticeStaysInThePanel() {
         var tracker = tracker()
         tracker.sourceChanged(to: pinyin, context: quiet)
-        tracker.triggerConfirmed(
-            sourceID: kana, actualFrontmostAppID: raycast, context: AppMemoryContext(isOwnSwitchPending: true)
+        tracker.triggerConfirmed(sourceID: kana, actualFrontmostAppID: wechat, context: trigger(pressedAt: 10))
+
+        XCTAssertEqual(
+            tracker.appActivated(raycast, currentSourceID: kana, context: quiet, panelChangedAfter: 9.9, slotOfSource: slotOf),
+            .none, "the launcher's own slot does not undo the choice made in it"
         )
+        XCTAssertEqual(close(&tracker, to: wechat, from: kana), .select(sourceID: pinyin))
+    }
+
+    func testATriggerThatOutrunsThePanelsNoticeIsNotRememberedForTheAppUnderneath() {
+        var tracker = tracker(settings: AppActivationSettings(
+            remembersPerApp: true, slotIDs: [.english, .chinese, .japanese], launcherSlot: .english
+        ))
+        tracker.sourceChanged(to: pinyin, context: quiet)
+        tracker.triggerConfirmed(sourceID: kana, actualFrontmostAppID: wechat, context: trigger(pressedAt: 10))
+        _ = tracker.appActivated(raycast, currentSourceID: kana, context: quiet, panelChangedAfter: 9.9, slotOfSource: slotOf)
+
+        XCTAssertEqual(tracker.rememberedSourceID(for: wechat), pinyin)
+        XCTAssertEqual(close(&tracker, to: wechat, from: kana), .select(sourceID: pinyin))
+    }
+
+    func testATriggerStillOnItsWayWhenThePanelIsNoticedStaysInThePanel() {
+        var tracker = tracker()
+        tracker.sourceChanged(to: pinyin, context: quiet)
+
+        XCTAssertEqual(
+            tracker.appActivated(
+                raycast, currentSourceID: pinyin, context: trigger(pressedAt: 10), panelChangedAfter: 9.9, slotOfSource: slotOf
+            ),
+            .none
+        )
+        tracker.triggerConfirmed(sourceID: kana, actualFrontmostAppID: raycast, context: trigger(pressedAt: 10))
 
         XCTAssertEqual(close(&tracker, to: wechat, from: kana), .select(sourceID: pinyin))
+    }
+
+    func testATriggerPressedBeforeThePanelOpenedIsTheChoiceForTheAppUnderneath() {
+        var tracker = tracker()
+        tracker.sourceChanged(to: pinyin, context: quiet)
+        tracker.triggerConfirmed(sourceID: kana, actualFrontmostAppID: wechat, context: trigger(pressedAt: 9.8))
+
+        XCTAssertEqual(
+            tracker.appActivated(raycast, currentSourceID: kana, context: quiet, panelChangedAfter: 9.9, slotOfSource: slotOf),
+            .selectSlot(.english)
+        )
+        tracker.switchConfirmed(sourceID: abc, context: AppMemoryContext(isOwnSwitchPending: true, isRestorePending: true))
+
+        XCTAssertEqual(close(&tracker, to: wechat, from: abc), .select(sourceID: kana))
+    }
+
+    /// The panel is noticed gone a moment late too: a trigger pressed since is not undone.
+    func testATriggerPressedRightAfterThePanelClosedStands() {
+        for (pressedAt, expected) in [(20.0, AppMemoryTracker.Restore.none), (19.8, .select(sourceID: pinyin))] {
+            var tracker = tracker()
+            openPanel(&tracker, from: pinyin)
+            tracker.triggerConfirmed(sourceID: kana, actualFrontmostAppID: raycast, context: trigger(pressedAt: pressedAt))
+
+            XCTAssertEqual(close(&tracker, to: wechat, from: kana, lastSeenOpenAt: 19.9), expected, "pressed at \(pressedAt)")
+        }
+    }
+
+    func testATriggerPressedRightAfterThePanelClosedStandsOnAPageWithARule() {
+        let settings = AppActivationSettings(
+            slotIDs: [.english, .chinese, .japanese], websiteRules: [WebsiteRule(domain: "example.jp", target: .slot(.english))],
+            launcherSlot: .english
+        )
+        var tracker = tracker(front: chrome, browserPID: chromePID, settings: settings)
+        openPanel(&tracker, from: pinyin)
+        tracker.triggerConfirmed(sourceID: kana, actualFrontmostAppID: raycast, context: trigger(pressedAt: 20))
+
+        XCTAssertEqual(close(&tracker, to: chrome, from: kana, browserPID: chromePID, lastSeenOpenAt: 19.9), .none)
+        let reading = WebsiteReading(
+            pid: chromePID, generation: tracker.activationGeneration, sequence: 1, context: .rule("example.jp")
+        )
+        XCTAssertEqual(
+            tracker.websiteRead(reading, currentSourceID: kana, context: quiet, slotOfSource: slotOf), .none
+        )
     }
 
     func testAPanelThatChangedNothingCausesNoSwitch() {

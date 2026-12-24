@@ -92,13 +92,17 @@ public struct LauncherPresence: Equatable, Sendable {
 
     /// The launcher whose panel shows, or nil.
     public private(set) var launcherPID: Int32?
+    /// The last change of `launcherPID` came after this read, the last one to find things as they
+    /// were before it; nil when no read had.
+    public private(set) var changedAfter: TimeInterval?
+    private var lastReadAt: TimeInterval?
     private var failedReadsInARow = 0
     private static let failedReadsToHide = 2
 
     public init() {}
 
-    /// Takes one read; true when `launcherPID` changed.
-    public mutating func record(_ read: Read) -> Bool {
+    /// Takes one read, begun at `time`; true when `launcherPID` changed.
+    public mutating func record(_ read: Read, at time: TimeInterval = 0) -> Bool {
         let before = launcherPID
         switch read {
         case .launcher(let pid):
@@ -113,6 +117,9 @@ public struct LauncherPresence: Equatable, Sendable {
                 launcherPID = nil
             }
         }
-        return launcherPID != before
+        let changed = launcherPID != before
+        if changed { changedAfter = lastReadAt }
+        if read != .failed { lastReadAt = time }
+        return changed
     }
 }
