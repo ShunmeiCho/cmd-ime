@@ -88,10 +88,25 @@ jobs:
         run: |
           mkdir trial
           ./lab.exe env --out trial/env.json
-          Get-Content trial/env.json -Encoding utf8 | Select-String elevated, interactive, msedge, notepad, wt.exe, ode.exe
+          Get-Content trial/env.json -Encoding utf8 | Select-Object -First 20
 
       - name: Self test
-        run: ./lab.exe selftest --machine runner --protocol windows/lab/PROTOCOL.md --folder trial
+        shell: powershell
+        run: |
+          mkdir trial/pictures | Out-Null
+          $pictures = Start-Job -ArgumentList "$PWD/trial/pictures" {
+            param($folder)
+            Add-Type -AssemblyName System.Windows.Forms, System.Drawing
+            $area = [Windows.Forms.SystemInformation]::VirtualScreen
+            for ($number = 1; $true; $number++) {
+              $picture = New-Object Drawing.Bitmap $area.Width, $area.Height
+              [Drawing.Graphics]::FromImage($picture).CopyFromScreen($area.Location, [Drawing.Point]::Empty, $area.Size)
+              $picture.Save(("$folder/{0:d4}.png" -f $number))
+              Start-Sleep 5
+            }
+          }
+          ./lab.exe selftest --machine runner --protocol windows/lab/PROTOCOL.md --folder trial
+          exit $LASTEXITCODE
 
       - name: A few attempts
         if: ${{ !cancelled() }}
