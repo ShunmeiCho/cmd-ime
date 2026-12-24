@@ -98,14 +98,14 @@ struct Exception {
 fn exceptions() -> BTreeMap<String, Exception> {
     let text = std::fs::read_to_string(folder().join("EXCEPTIONS.tsv")).unwrap_or_default();
     let json = |text: &str| serde_json::from_str(text).unwrap_or_else(|e| panic!("EXCEPTIONS.tsv: {e}: {text}"));
-    text.lines()
-        .skip(1)
-        .map(|line| {
-            let columns: Vec<&str> = line.split('\t').collect();
-            let [id, number, swift, rust, test] = columns[..] else { panic!("an exception needs five columns: {line}") };
-            (id.to_owned(), Exception { number: number.to_owned(), swift: json(swift), rust: json(rust), test: test.to_owned() })
-        })
-        .collect()
+    let mut listed = BTreeMap::new();
+    for line in text.lines().skip(1) {
+        let columns: Vec<&str> = line.split('\t').collect();
+        let [id, number, swift, rust, test] = columns[..] else { panic!("an exception needs five columns: {line}") };
+        let exception = Exception { number: number.to_owned(), swift: json(swift), rust: json(rust), test: test.to_owned() };
+        assert!(listed.insert(id.to_owned(), exception).is_none(), "{id} is listed twice");
+    }
+    listed
 }
 
 /// The value on one line for every reader: some take these characters for the end of a line.

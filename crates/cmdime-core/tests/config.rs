@@ -1,8 +1,7 @@
 //! Reads every settings file in tests/config and writes it back: what this build does not know has to
 //! stay in place, and the rest has to come out as the Swift implementation wrote it.
 //!
-//! cases.tsv lists the samples and the Swift result of each (a file here, error, or pending until it is
-//! recorded), UNKNOWN.tsv what each sample holds that this build does not know, and coverage.tsv where
+//! cases.tsv lists the samples and the Swift result of each (a file here, or error), UNKNOWN.tsv what each sample holds that this build does not know, and coverage.tsv where
 //! the samples come from.
 
 use cmdime_core::json::{self, Json};
@@ -24,7 +23,6 @@ fn table<const N: usize>(name: &str, header: [&str; N]) -> Vec<[String; N]> {
 }
 
 enum Swift {
-    Pending,
     Fails,
     Wrote(String),
 }
@@ -42,7 +40,6 @@ fn samples() -> Vec<Sample> {
             name,
             covers: covers.split(',').map(str::to_owned).collect(),
             swift: match swift.as_str() {
-                "pending" => Swift::Pending,
                 "error" => Swift::Fails,
                 _ => Swift::Wrote(swift),
             },
@@ -218,23 +215,15 @@ fn content_this_build_does_not_know_stays_in_place() {
 #[test]
 fn everything_else_is_written_as_swift_wrote_it() {
     let unknown = unknown();
-    let mut pending = 0;
     let mut wrong = Vec::new();
     for Sample { name, swift, .. } in samples() {
-        let swift = match swift {
-            Swift::Wrote(file) => value(&file),
-            Swift::Pending => {
-                pending += 1;
-                continue;
-            }
-            Swift::Fails => continue,
-        };
+        let Swift::Wrote(file) = swift else { continue };
+        let swift = value(&file);
         let known = without(written(&name).unwrap_or_else(|e| panic!("{name}: {e}")).0, unknown.get(&name).map_or(&[], Vec::as_slice));
         if !same(&known, &swift) {
             wrong.push(format!("{name}\n  swift {swift}\n  core  {known}"));
         }
     }
-    println!("{pending} samples have no recorded Swift result yet and were not compared");
     assert!(wrong.is_empty(), "{}", wrong.join("\n"));
 }
 
