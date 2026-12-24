@@ -75,8 +75,10 @@ For sources, apps and rules:
   then `hold_expired`.
 - Reading and writing the settings file, with the backup `store::save` asks for.
 
-Text is compared as it comes: the crate folds case character by character and does not treat a composed and a
-decomposed accent as equal. Settings nested deeper than 128 levels are refused.
+An accent counts the same whether it is part of the letter or a mark after it in three places: the start of a
+source id against a recipe, a host against a website rule, and the name of a Herdr machine. Everywhere else text
+is compared as it comes. Where case does not count, ß is the same as ss. Settings nested deeper than 128 levels
+are refused.
 
 ## Building on Windows
 

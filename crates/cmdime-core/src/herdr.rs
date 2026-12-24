@@ -50,14 +50,14 @@ pub fn machine_in_title(title: &str) -> Option<&str> {
 /// The machine a title names, when it is not this one. The label or the host of the ssh target is
 /// matched first; when neither fits, the one machine the client has selected.
 pub fn machine_for<'a>(title_machine: &str, local: Option<&str>, machines: &'a [Machine]) -> Option<&'a Machine> {
-    if Some(title_machine) == local {
+    if local.is_some_and(|l| text::same(l, title_machine)) {
         return None;
     }
     let one = |fits: &dyn Fn(&Machine) -> bool| {
         let mut found = machines.iter().filter(|m| m.is_enabled && fits(m));
         (found.next(), found.next().is_some())
     };
-    match one(&|m| m.label == title_machine || short_host(&m.target) == title_machine) {
+    match one(&|m| text::same(&m.label, title_machine) || text::same(short_host(&m.target), title_machine)) {
         (Some(machine), false) => Some(machine),
         (Some(_), true) => None,
         (None, _) => match one(&|m| m.is_selected) {

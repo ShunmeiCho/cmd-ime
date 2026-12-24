@@ -180,9 +180,9 @@ pub fn website_rule_for<'a>(host: &str, rules: &'a [WebsiteRule]) -> Option<&'a 
     let is_address = website::is_ip_literal(host);
     let mut best: Option<&WebsiteRule> = None;
     for rule in rules.iter().filter(|r| !r.domain.is_empty()) {
-        let is_under = || host.strip_suffix(rule.domain.as_str()).is_some_and(|rest| rest.ends_with('.'));
-        let matches = host == rule.domain || (!is_address && rule.includes_subdomains && is_under());
-        if matches && best.is_none_or(|b| rule.domain.chars().count() >= b.domain.chars().count()) {
+        let is_under = || text::ends_with(host, &format!(".{}", rule.domain));
+        let matches = text::same(host, &rule.domain) || (!is_address && rule.includes_subdomains && is_under());
+        if matches && best.is_none_or(|b| text::visible_characters(&rule.domain) >= text::visible_characters(&b.domain)) {
             best = Some(rule);
         }
     }

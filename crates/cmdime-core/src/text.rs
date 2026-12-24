@@ -1,5 +1,6 @@
 //! String rules shared by every module, matching what the Swift implementation did with Foundation.
 
+use unicode_normalization::UnicodeNormalization;
 use unicode_segmentation::UnicodeSegmentation;
 
 /// Foundation's whitespace and newline set: Unicode white space plus the zero width space.
@@ -9,6 +10,23 @@ pub fn is_space(c: char) -> bool {
 
 pub fn trim(text: &str) -> &str {
     text.trim_matches(is_space)
+}
+
+/// Whether two texts read the same: an accented letter may come as one code point or as a letter and a
+/// mark after it.
+pub fn same(a: &str, b: &str) -> bool {
+    a == b || (!a.is_ascii() && !b.is_ascii() && a.nfd().eq(b.nfd()))
+}
+
+/// Whether the text starts with these characters, whole ones: "cafe" does not start "café".
+pub fn starts_with(text: &str, prefix: &str) -> bool {
+    let mut characters = text.graphemes(true);
+    prefix.graphemes(true).all(|p| characters.next().is_some_and(|c| same(c, p)))
+}
+
+pub fn ends_with(text: &str, suffix: &str) -> bool {
+    let mut characters = text.graphemes(true).rev();
+    suffix.graphemes(true).rev().all(|s| characters.next().is_some_and(|c| same(c, s)))
 }
 
 /// Lowercase scalar by scalar, without the word-final sigma rule str::to_lowercase applies.
@@ -69,6 +87,15 @@ mod tests {
         for (a, b) in [("\u{131}", "i"), ("\u{131}", "I"), ("\u{130}", "i"), ("\u{e9}", "e")] {
             assert!(!same_ignoring_case(a, b), "{a} {b}");
         }
+    }
+
+    #[test]
+    fn an_accent_of_its_own_makes_the_same_letter() {
+        let (composed, decomposed) = ("caf\u{e9}", "cafe\u{301}");
+        assert!(same(composed, decomposed) && !same(composed, "cafe") && !same("cafe", decomposed));
+        assert!(starts_with("cafe\u{301}.im", composed) && starts_with("caf\u{e9}.im", decomposed));
+        assert!(!starts_with("cafe\u{301}.im", "cafe") && starts_with(composed, "") && !starts_with("ca", "caf"));
+        assert!(ends_with("x.cafe\u{301}", ".caf\u{e9}") && !ends_with("x.cafe\u{301}", "\u{301}") && !ends_with("x", "xx"));
     }
 
     #[test]

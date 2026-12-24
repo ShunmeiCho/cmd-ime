@@ -59,7 +59,7 @@ pub const KANA_KEY_CODE: i64 = 104;
 
 /// The user's recipes win over the built-in ones, so a plain-select recipe can switch one off.
 pub fn recipe_for(target: &InputSource, user: &[Recipe]) -> Option<Recipe> {
-    let own = user.iter().find(|r| target.id.starts_with(&r.prefix)).cloned();
+    let own = user.iter().find(|r| text::starts_with(&target.id, &r.prefix)).cloned();
     own.or_else(|| BUILT_IN.iter().find(|(prefix, _)| target.id.starts_with(prefix)).map(|(prefix, s)| Recipe::new(*prefix, *s)))
 }
 
