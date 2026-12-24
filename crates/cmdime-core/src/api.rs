@@ -534,10 +534,10 @@ fn gesture_step(arbiter: &mut Arbiter, f: Fields<'_>) -> Answer {
         caps_lock = verdict.caps_lock;
     } else {
         match step.as_str() {
-            // Long enough passes for any wait to run out.
+            // The timer goes off at the time given, or without one just when it should.
             "settle" => {
-                if arbiter.deadline().is_some() {
-                    fired.extend(arbiter.wait_over());
+                if let Some(deadline) = arbiter.deadline() {
+                    fired.extend(arbiter.wait_over(f.or("at", deadline)?));
                 }
             }
             "capture" => arbiter.set_capturing(f.need("on")?),

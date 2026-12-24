@@ -105,9 +105,10 @@ public final class Arbiter: Sendable {
         )))
     }
 
-    /// The wait the last verdict's deadline named ran out.
-    public func waitOver() -> Verdict {
-        Verdict(cmdime_arbiter_wait_over(number))
+    /// The timer for the last verdict's deadline went off. The answer has a deadline again when the
+    /// wait goes on.
+    public func waitOver(at now: TimeInterval) -> Verdict {
+        Verdict(cmdime_arbiter_wait_over(number, now))
     }
 
     /// Whether the next key's character matters.

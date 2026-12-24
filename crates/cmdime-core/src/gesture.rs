@@ -12,6 +12,10 @@ pub const DOUBLE_TAP_WINDOW: f64 = 0.22;
 pub const DOUBLE_TAP_ONLY_WINDOW: f64 = 0.35;
 /// A modifier held longer than this is held for something else, not tapped.
 pub const MAXIMUM_TAP_HOLD: f64 = 0.8;
+/// A wait reported over later than this was held up, and so were the events of that time.
+const LATE: f64 = 0.03;
+/// How much longer such a wait lasts, for the events queued behind it to be handled.
+const GRACE: f64 = 0.02;
 
 pub fn second_tap_window(has_single_tap: bool) -> f64 {
     if has_single_tap { DOUBLE_TAP_WINDOW } else { DOUBLE_TAP_ONLY_WINDOW }
@@ -268,6 +272,12 @@ pub struct Arbiter {
     pending_epoch: Option<u64>,
     /// When the wait for a second tap runs out, on the clock of arrived_at.
     deadline: Option<f64>,
+    is_deadline_extended: bool,
+    /// When the tap that waits ended, and how long it may wait.
+    pending_since: f64,
+    pending_window: f64,
+    /// The time of the last event.
+    last_time: f64,
     pub auto_space: AutoSpace,
 }
 
@@ -355,8 +365,24 @@ impl Arbiter {
         self.taps.pending().is_some()
     }
 
-    /// The wait for a second tap ran out.
-    pub fn wait_over(&mut self) -> Option<Fired> {
+    /// The platform's timer for the deadline went off, at this time on the clock of arrived_at. Read
+    /// the deadline again afterwards. A timer that is late was held up together with the events
+    /// queued behind it, and one of them may be the second tap: the wait then lasts a little longer.
+    pub fn wait_over(&mut self, now: f64) -> Option<Fired> {
+        let deadline = self.deadline?;
+        if now < deadline {
+            return None;
+        }
+        if now - deadline > LATE && !self.is_deadline_extended {
+            self.is_deadline_extended = true;
+            self.deadline = Some(now + GRACE);
+            return None;
+        }
+        self.end_wait()
+    }
+
+    /// The tap that waits gets no second one.
+    fn end_wait(&mut self) -> Option<Fired> {
         self.deadline = None;
         if self.is_capturing {
             return None;
@@ -371,8 +397,16 @@ impl Arbiter {
     /// alone it was nothing.
     fn another_key(&mut self, key_code: i64, verdict: &mut Verdict) {
         if self.taps.pending().is_some_and(|pending| pending != key_code) {
-            verdict.fire(self.wait_over());
+            verdict.fire(self.end_wait());
         }
+    }
+
+    /// When an event happened: by its own stamp, which does not count the time it was queued, unless
+    /// that stamp cannot be right.
+    fn time_of(&mut self, event: &KeyEvent) -> f64 {
+        let is_plausible = event.happened_at > 0.0 && event.happened_at >= self.last_time && event.happened_at <= event.arrived_at;
+        self.last_time = if is_plausible { event.happened_at } else { event.arrived_at };
+        self.last_time
     }
 
     /// Carries out what a tap is bound to. A switch on its way ends the last switch's chance of a
@@ -419,9 +453,10 @@ impl Arbiter {
         if event.is_own {
             return Verdict::default();
         }
+        let now = self.time_of(event);
         self.catch_up(event);
         match event.kind {
-            EventKind::FlagsChanged => self.modifier_changed(event),
+            EventKind::FlagsChanged => self.modifier_changed(event, now),
             EventKind::KeyDown => self.key_down(event),
             EventKind::KeyUp => self.key_up(event),
         }
@@ -469,7 +504,7 @@ impl Arbiter {
         is_press
     }
 
-    fn modifier_changed(&mut self, event: &KeyEvent) -> Verdict {
+    fn modifier_changed(&mut self, event: &KeyEvent, now: f64) -> Verdict {
         let mut verdict = Verdict::default();
         let key_code = event.key_code;
         if key_code == CAPS_LOCK_KEY {
@@ -482,7 +517,10 @@ impl Arbiter {
         if self.is_capturing {
             return verdict;
         }
-        let now = event.arrived_at;
+        // The second tap came too late, whether or not the timer said so yet.
+        if self.taps.pending() == Some(key_code) && now - self.pending_since > self.pending_window {
+            verdict.fire(self.end_wait());
+        }
         if is_press {
             self.epoch_at_press.retain(|(k, _)| *k != key_code);
             self.epoch_at_press.push((key_code, self.epoch));
@@ -515,7 +553,10 @@ impl Arbiter {
                 let has_single_tap = self.tap_binding(key_code, Gesture::Tap).is_some();
                 if has_single_tap || has_double_tap {
                     self.pending_epoch = epoch;
-                    self.deadline = Some(now + second_tap_window(has_single_tap));
+                    self.pending_since = now;
+                    self.pending_window = second_tap_window(has_single_tap);
+                    self.deadline = Some(now + self.pending_window);
+                    self.is_deadline_extended = false;
                 }
             }
         }

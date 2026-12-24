@@ -124,7 +124,7 @@ mod event_tap_monitor_tests {
         fn settle(&mut self) {
             let Some(deadline) = self.arbiter.deadline() else { return };
             self.now = self.now.max(deadline);
-            if let Some(fired) = self.arbiter.wait_over() {
+            if let Some(fired) = self.arbiter.wait_over(self.now) {
                 self.asked.push((self.arbiter.bindings()[fired.binding].clone(), fired.epoch));
             }
         }
@@ -483,7 +483,7 @@ mod event_tap_monitor_tests {
             }
             keys.settle();
             // The wait the tap began may still be running on the platform's side.
-            assert_eq!(keys.arbiter.wait_over(), None, "ends before the wait: {ends_before_the_wait}");
+            assert_eq!(keys.arbiter.wait_over(keys.now), None, "ends before the wait: {ends_before_the_wait}");
             assert_eq!(keys.asked, [], "ends before the wait: {ends_before_the_wait}");
             keys.arbiter.set_capturing(false);
             keys.tap_left_command();

@@ -222,11 +222,12 @@ pub extern "C" fn cmdime_arbiter_handle(arbiter: u64, event: CmdimeKeyEvent) -> 
     })
 }
 
-/// The wait the last verdict's deadline named ran out.
+/// The timer for the last verdict's deadline went off at this time. The answer has a deadline again
+/// when the wait goes on.
 #[unsafe(no_mangle)]
-pub extern "C" fn cmdime_arbiter_wait_over(arbiter: u64) -> CmdimeVerdict {
+pub extern "C" fn cmdime_arbiter_wait_over(arbiter: u64, now: f64) -> CmdimeVerdict {
     with(arbiter, PASS, |a| {
-        let fired: Option<Fired> = a.wait_over();
+        let fired: Option<Fired> = a.wait_over(now);
         answer(a, Verdict { fired: [fired, None], ..Verdict::default() })
     })
 }

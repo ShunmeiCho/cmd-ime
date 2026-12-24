@@ -68,7 +68,9 @@ void cmdime_arbiter_free(uint64_t arbiter);
 bool cmdime_arbiter_set_bindings(uint64_t arbiter, CmdimeBytes bindings, bool starts_epoch);
 // Carry out what fired first, then let the event go its way.
 CmdimeVerdict cmdime_arbiter_handle(uint64_t arbiter, CmdimeKeyEvent event);
-CmdimeVerdict cmdime_arbiter_wait_over(uint64_t arbiter);
+// The timer for the last verdict's deadline went off at this time. The answer has a deadline again when
+// the wait goes on.
+CmdimeVerdict cmdime_arbiter_wait_over(uint64_t arbiter, double now);
 // Whether the next key's character matters. Read it from the event only then.
 bool cmdime_arbiter_wants_text(uint64_t arbiter);
 // Whether a click or a scroll would cancel something.
