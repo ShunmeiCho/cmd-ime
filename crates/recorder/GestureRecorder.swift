@@ -277,7 +277,7 @@ struct Planner {
         let key = someKey()
         let extra: UInt64 = random.chance(15)
             ? random.pick([GestureWorld.command, GestureWorld.shift, GestureWorld.control | GestureWorld.option, GestureWorld.fn]) : 0
-        let typed: String? = random.chance(6) ? random.pick(["ab", "中", "😀", "é", ""]) : nil
+        let typed: String? = random.chance(6) ? random.pick(["ab", "中", "\u{1F600}", "é", ""]) : nil
         script.down(key, after: gap(), typed: typed, extra: extra)
         script.up(key, after: short(), extra: extra)
     }
