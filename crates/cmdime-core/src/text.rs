@@ -90,6 +90,19 @@ mod tests {
     }
 
     #[test]
+    fn letters_foundation_does_not_fold_are_told_apart() {
+        for (a, b) in [
+            ("\u{10400}", "\u{10428}"),
+            ("\u{1c80}", "\u{432}"),
+            ("\u{1f88}", "\u{1f08}\u{399}"),
+            ("\u{1fb3}", "\u{3b1}\u{3b9}"),
+        ] {
+            assert!(!same_ignoring_case(a, b), "{a} {b}");
+        }
+        assert!(same_ignoring_case("\u{1f88}", "\u{1f80}"));
+    }
+
+    #[test]
     fn an_accent_of_its_own_makes_the_same_letter() {
         let (composed, decomposed) = ("caf\u{e9}", "cafe\u{301}");
         assert!(same(composed, decomposed) && !same(composed, "cafe") && !same("cafe", decomposed));
