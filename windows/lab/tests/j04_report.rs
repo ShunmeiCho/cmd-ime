@@ -1,7 +1,7 @@
 mod common;
 
 use common::*;
-use lab::calibration::SelfTest;
+use lab::calibration::{Calibration, SelfTest};
 use lab::ingest::{Counts, Intake, read_cases};
 use lab::protocol::{Protocol, readback};
 use lab::report::{Summary, build};
@@ -230,6 +230,27 @@ fn j04_self_test_groups_must_all_pass() {
 }
 
 #[test]
+fn a_keyboard_layout_composes_nothing_and_needs_no_such_group() {
+    let on_russian = json!({"hkl": "0x04190419", "tsf": "0419:00000419", "mode": "closed"});
+    let keys = |group: Value| {
+        let mut group = group;
+        for row in group["trials"].as_array_mut().unwrap() {
+            row["scancodes"] = json!([0x22, 0x23, 0x39]);
+            (row["expected_events"], row["injected_events"]) = (json!(6), json!(6));
+        }
+        group
+    };
+    let calibration = json!({
+        "id": "c-ru", "host": "lab", "source": "latin", "target": "ru", "probe": "g h space",
+        "readback": readback("lab"), "expected_source": "gh ", "expected_target": "пр ", "target_values": on_russian,
+        "unswitched": keys(group(("gh ", "旧语言", true), json!(["0x1"]), 10, on_latin())),
+        "preset": keys(group(("пр ", "正确", false), json!([]), 10, on_russian.clone()))
+    });
+    let calibration: Calibration = serde_json::from_value(calibration).unwrap();
+    calibration.evaluate(&protocol()).unwrap();
+}
+
+#[test]
 fn j04_no_attempt_without_a_self_test_that_noticed_an_open_composition() {
     let change = |edit: &dyn Fn(&mut Value)| change(&|test| edit(&mut test["calibrations"][0]));
     let nothing = |calibration: &mut Value| {
@@ -247,12 +268,18 @@ fn j04_no_attempt_without_a_self_test_that_noticed_an_open_composition() {
     let unreadable = |calibration: &mut Value| {
         calibration["unsubmitted"]["trials"][1]["reads"] = json!([failed_read_at(3000)]);
     };
+    let incomplete = |calibration: &mut Value| {
+        let row = calibration["unsubmitted"]["trials"][1].as_object_mut().unwrap();
+        row.remove("permission");
+        row.insert("committed".into(), json!(true));
+    };
     let too_late = |calibration: &mut Value| calibration["unsubmitted"]["completed"] = json!("2027-01-01T09:00:00Z");
     for (edit, why) in [
         (&missing as &dyn Fn(&mut Value), "missing"),
         (&two, "two of three"),
         (&taken, "taken for committed"),
         (&unreadable, "undecided for another reason"),
+        (&incomplete, "undecided for a missing field"),
         (&too_late, "finished after the attempt"),
     ] {
         assert!(change(edit).is_err(), "{why}");

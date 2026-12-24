@@ -30,6 +30,8 @@ pub struct Mock {
     /// Every key takes effect so much later; or only the one that commits.
     pub late_us: u64,
     pub late_submit_us: u64,
+    /// Something else goes on writing into the document after the switch.
+    pub restless: bool,
     pub waiting: Vec<(Stamp, u16)>,
 }
 
@@ -159,6 +161,9 @@ impl Desk for Mock {
     }
     fn read(&mut self) -> Result<String, String> {
         self.catch_up();
+        if self.restless && self.log.iter().any(|event| matches!(event, Event::Switch(_))) {
+            self.document.push('.');
+        }
         Ok(format!("{}{}", self.document, self.composing))
     }
     fn commit(&mut self) -> Option<Commit> {

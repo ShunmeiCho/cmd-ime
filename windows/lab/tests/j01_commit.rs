@@ -8,7 +8,7 @@ use common::*;
 use lab::engine::{Trial, attempt};
 use lab::judge::{Expect, judge};
 use lab::model::{Path, Raw, Start, TextResult};
-use lab::protocol::{Pair, Protocol};
+use lab::protocol::{HOSTS, Pair, Protocol, says_committed};
 use serde_json::json;
 
 const ENTER: u16 = 0x1c;
@@ -55,7 +55,8 @@ fn j01_an_application_that_says_so_is_not_sent_another_key() {
     let protocol = protocol();
     let mut desk = Mock::default();
     let (raw, text) = run(&mut desk, &protocol, pinyin_pair(&protocol));
-    assert_eq!((raw.after_enter, text), (None, TextResult::Correct));
+    assert_eq!((&raw.after_enter, text), (&None, TextResult::Correct));
+    assert_eq!(raw.reads.unwrap().len(), 5, "it was not read any longer than it takes to settle");
     // The baseline starts with one.
     assert_eq!(desk.log.iter().filter(|event| **event == Event::Press(ENTER)).count(), 1);
     let (raw, text) = run(&mut Mock::default(), &protocol, &unsubmitted(pinyin_pair(&protocol)));
@@ -71,7 +72,8 @@ fn j01_a_stored_confirmation_has_to_show_the_new_line() {
     };
     assert_eq!(judged(read_at(700, "你好\r\n")), TextResult::Correct);
     assert_eq!(judged(json!(null)), TextResult::Undecided, "it was never asked for");
-    for wrong in [read_at(700, "你好"), read_at(700, "你好\n\n"), read_at(700, "\n"), failed_read_at(700)] {
+    let failed = with(read_at(700, "你好\n"), "ok", json!(false));
+    for wrong in [read_at(700, "你好"), read_at(700, "你好\n\n"), read_at(700, "\n"), failed] {
         assert_eq!(judged(wrong.clone()), TextResult::Undecided, "{wrong}");
     }
     assert_eq!(judged(json!("你好\n")), TextResult::Undecided, "a field of the wrong type");
@@ -98,6 +100,21 @@ fn j01_a_composition_that_stands_still_is_waited_for() {
 }
 
 #[test]
+fn j01_text_that_never_stands_still_ends_with_the_time() {
+    let protocol = protocol();
+    for silent in [false, true] {
+        let mut desk = Mock { silent, restless: true, ..Mock::default() };
+        let (raw, text) = run(&mut desk, &protocol, pinyin_pair(&protocol));
+        assert_eq!((raw.stable, text), (Some(false), TextResult::Undecided));
+    }
+}
+
+#[test]
+fn only_hosts_that_answer_are_asked() {
+    assert_eq!(HOSTS.map(says_committed), [true, false, true, false, true]);
+}
+
+#[test]
 fn j01_nothing_at_all_is_only_found_when_the_time_is_up() {
     let protocol = protocol();
     let mut desk = Mock { deaf_to: Some("zh".into()), ..Mock::default() };
@@ -105,6 +122,9 @@ fn j01_nothing_at_all_is_only_found_when_the_time_is_up() {
     assert_eq!(text, TextResult::Empty);
     let waited = raw.reads.as_ref().unwrap().last().unwrap().time.since(raw.submit_time.unwrap());
     assert!((3_000_000..3_200_000).contains(&waited), "{waited}");
+    let mut silent = Mock { silent: true, deaf_to: Some("zh".into()), ..Mock::default() };
+    assert_eq!(run(&mut silent, &protocol, pinyin_pair(&protocol)).1, TextResult::Empty);
+    assert_eq!(silent.log.iter().filter(|event| **event == Event::Press(ENTER)).count(), 1, "only the baseline's");
     let too_early = with(raw_json(""), "reads", json!([read_at(100, ""), read_at(300, ""), read_at(500, "")]));
     assert_eq!(judge(&common::raw(too_early), &expect(&protocol, Path::Message)).text, TextResult::Undecided);
 }
