@@ -12,6 +12,9 @@ public final class EventTapMonitor: @unchecked Sendable {
     /// A confirmed switch with no slot to report (`requestSwitch(to:reportingAs: nil)`), so
     /// the app still knows the change was its own.
     public var onSilentSwitch: ((InputSourceInfo) -> Void)?
+    /// How each switch ended, unless a newer one took its place. `onMessage` has the same failures as
+    /// text among other lines, which nobody can tell apart from a success. Called on the main queue.
+    public var onSwitchOutcome: ((SwitchOutcome) -> Void)?
     /// A peek binding fired. Called on the main queue, after the tap callback has returned.
     public var onPeek: (() -> Void)?
     /// Auto space (issue #10): reads the one character before the caret. Called off the main thread,
@@ -672,7 +675,7 @@ public final class EventTapMonitor: @unchecked Sendable {
         // Auto space arms only for a switch that leaves another kind of source; read before anything selects.
         sourceBeforeSwitch = config.autoSpaceBetweenChineseAndEnglish ? (try? inputSources.currentInputSource()) : nil
         guard let source = resolvedSource(for: target) else {
-            onMessage?(CoreLocalization.text("No input method matched this switch slot."))
+            reportFailure(CoreLocalization.text("No input method matched this switch slot."))
             endSwitch(generation)
             return
         }
@@ -755,7 +758,7 @@ public final class EventTapMonitor: @unchecked Sendable {
             }
             // Only a slot can fall back; a concrete source either selects or it does not.
             guard case .slot(let slot) = target else {
-                self.onMessage?(CoreLocalization.text("Could not select %@: %@", String(describing: source.localizedName), String(describing: originalError.localizedDescription)))
+                self.reportFailure(CoreLocalization.text("Could not select %@: %@", String(describing: source.localizedName), String(describing: originalError.localizedDescription)))
                 self.endSwitch(generation)
                 return
             }
@@ -763,7 +766,7 @@ public final class EventTapMonitor: @unchecked Sendable {
             guard let fallback = self.resolvedSources[slot], fallback.id != source.id else {
                 // No different source to fall back to; surface the real reason
                 // instead of the generic "Action failed".
-                self.onMessage?(CoreLocalization.text("Could not switch this slot: %@", String(describing: originalError.localizedDescription)))
+                self.reportFailure(CoreLocalization.text("Could not switch this slot: %@", String(describing: originalError.localizedDescription)))
                 self.endSwitch(generation)
                 return
             }
@@ -775,7 +778,7 @@ public final class EventTapMonitor: @unchecked Sendable {
                 evidenceEpoch: evidenceEpoch,
                 prefix: CoreLocalization.text("%@ failed: %@", String(describing: source.localizedName), String(describing: originalError.localizedDescription))
             ) { [weak self] error in
-                self?.onMessage?(CoreLocalization.text("Action failed: %@", String(describing: error.localizedDescription)))
+                self?.reportFailure(CoreLocalization.text("Action failed: %@", String(describing: error.localizedDescription)))
                 self?.endSwitch(generation)
             }
         }
@@ -814,11 +817,17 @@ public final class EventTapMonitor: @unchecked Sendable {
         )
     }
 
+    private func reportFailure(_ message: String) {
+        onMessage?(message)
+        onSwitchOutcome?(.failed(message))
+    }
+
     private func report(current: InputSourceInfo?, requested source: InputSourceInfo, role: InputRole?, trigger: KeyTrigger?, evidenceEpoch: UUID?, prefix: String?) {
         guard current?.id == source.id else {
-            onMessage?(InputSourceInfo.verificationMessage(requested: source, current: current))
+            reportFailure(InputSourceInfo.verificationMessage(requested: source, current: current))
             return
         }
+        onSwitchOutcome?(.confirmed)
         if let role {
             recentSlots.removeAll { $0 == role }
             recentSlots.insert(role, at: 0)

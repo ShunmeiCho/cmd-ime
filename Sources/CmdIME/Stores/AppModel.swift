@@ -3,14 +3,6 @@ import Combine
 import Foundation
 import KeyboardSwitcherCore
 
-enum BoardNotice: Equatable {
-    case rejected(String)
-    /// Something the app tried to do did not work; the text is what went wrong.
-    case failed(String)
-    case removed(slotName: String)
-    case found(sourceID: String, name: String)
-}
-
 /// What the Apps page says about the last App Rule edit, under its board; VoiceOver hears it too.
 /// Kept apart from `BoardNotice` so a rule that could not be saved is reported where it was
 /// edited, not later on the Slots page.
@@ -82,7 +74,11 @@ final class AppModel: ObservableObject {
     @Published var updateStatus: UpdateStatus
     @Published private(set) var slotNotices: [InputRole: String] = [:]
 
-    @Published private(set) var boardNotice: BoardNotice?
+    @Published private(set) var notices = SettingsNotices()
+    private(set) var boardNotice: BoardNotice? {
+        get { notices.board }
+        set { notices.board = newValue }
+    }
     @Published private(set) var appRuleNotice: AppRuleNotice?
     @Published private(set) var canUndoRemoval = false
     @Published private(set) var newSourceIDs: Set<String> = []
@@ -198,12 +194,13 @@ final class AppModel: ObservableObject {
         var initialConfig: SwitcherConfig
         var isFirstRun = false
         var recoveryMessage: String?
+        var resetMessage: String?
         do {
             let result = try configStore.loadOrRecover()
             initialConfig = result.config
             isFirstRun = result.isFirstRun
             if let backupURL = result.recoveredBackupURL {
-                recoveryMessage = String(localized: "Config was unreadable; backed it up to \(backupURL.lastPathComponent) and reset to defaults.")
+                resetMessage = String(localized: "Config was unreadable; backed it up to \(backupURL.lastPathComponent) and reset to defaults.")
             } else if result.config.unreadableBindingCount > 0 {
                 // A config written by a newer CmdIME, or a binding for an action since removed
                 // (pinyin recovery, after 0.8.3). Everything else was kept, but the user has to
@@ -216,7 +213,7 @@ final class AppModel: ObservableObject {
         } catch {
             // A config file exists but could not be moved aside: not a first run.
             initialConfig = SwitcherConfig.default.completingSetup()
-            recoveryMessage = String(localized: "Could not read config: \(error.localizedDescription). Using defaults.")
+            resetMessage = String(localized: "Could not read config: \(error.localizedDescription). Using defaults.")
         }
 
         self.isFreshConfig = isFirstRun
@@ -242,8 +239,9 @@ final class AppModel: ObservableObject {
         refreshRuntimeStatus()
         startListeningIfReady()
         syncSystemInputIndicator()
-        if let recoveryMessage {
-            statusText = recoveryMessage
+        if let resetMessage { notices.configWasReset(resetMessage) }
+        if let message = resetMessage ?? recoveryMessage {
+            statusText = message
         }
     }
 
@@ -256,12 +254,14 @@ final class AppModel: ObservableObject {
             isReloadHeldBackByImport = true
             return
         }
-        switch ConfigReload.decide(fileData: try? Data(contentsOf: configStore.url), applied: config) {
+        let decision = ConfigReload.decide(fileData: try? Data(contentsOf: configStore.url), applied: config)
+        notices.configReloaded(decision)
+        switch decision {
         case .unchanged:
             return
-        case let .unreadable(reason):
+        case .unreadable:
             // Kept as is: a later save here copies the file aside before replacing it.
-            statusText = String(localized: "config.json changed but could not be read (\(reason)). Keeping the current settings.")
+            if let failure = notices.failure { statusText = failure }
         case let .apply(next):
             applyConfigFromDisk(next)
             statusText = String(localized: "Applied the changes made to config.json")
@@ -1256,6 +1256,10 @@ final class AppModel: ObservableObject {
         }
     }
 
+    func dismissFailure() {
+        notices.dismissFailure()
+    }
+
     func dismissBoardNotice() {
         if case .removed = boardNotice { pendingUndo = nil }
         restoreUndoNotice()
@@ -1415,6 +1419,7 @@ final class AppModel: ObservableObject {
             }
             showSwitchIndicator(for: role, source: source)
             clearSlotNotice(for: role)
+            notices.switchEnded(.confirmed)
             statusText = String(localized: "Selected \(source.localizedName)")
         } catch {
             reportSlotFailure(error.localizedDescription, for: role)
@@ -1600,6 +1605,9 @@ final class AppModel: ObservableObject {
                     self?.statusText = message
                 }
             }
+            nextMonitor.onSwitchOutcome = { [weak self] outcome in
+                MainActor.assumeIsolated { self?.switchEnded(outcome) }
+            }
             // Already on the main thread: the monitor reports from work it scheduled
             // there itself. Hopping again only pushed the bubble one run-loop turn
             // further from the key that asked for it.
@@ -1640,6 +1648,13 @@ final class AppModel: ObservableObject {
             keyboardControlState = permissions.isReady ? "Failed" : "Needs permission"
             statusText = error.localizedDescription
         }
+    }
+
+    /// Every switch ends here, so an unchanged answer must not redraw the settings window.
+    private func switchEnded(_ outcome: SwitchOutcome) {
+        var next = notices
+        next.switchEnded(outcome)
+        if next != notices { notices = next }
     }
 
     /// Another app in front: the caret auto space read belongs to the app that was left.

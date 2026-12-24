@@ -176,6 +176,35 @@ final class EventTapMonitorTests: XCTestCase {
         XCTAssertFalse(monitor.handleKeyDownForTesting(freshPress) == nil)
     }
 
+    func testAFailedSwitchStandsAsAFailureUntilASwitchWorks() {
+        let sources = makeSwitchSources()
+        let service = StubInputSourceService(sources: sources)
+        service.failingSelectIDs = [sources[2].id]
+        let monitor = EventTapMonitor(config: .default, inputSources: service)
+        var notices = SettingsNotices()
+        monitor.onSwitchOutcome = { notices.switchEnded($0) }
+
+        monitor.requestSwitch(to: sources[2], reportingAs: .chinese)
+        drainMainQueue()
+        XCTAssertNotNil(notices.failure)
+
+        monitor.requestSwitch(to: sources[0], reportingAs: .english)
+        drainMainQueue()
+        XCTAssertNil(notices.failure)
+    }
+
+    func testASwitchThatWorksIsNotShownAsAFailure() {
+        let sources = makeSwitchSources()
+        let monitor = EventTapMonitor(config: .default, inputSources: StubInputSourceService(sources: sources))
+        var outcomes: [SwitchOutcome] = []
+        monitor.onSwitchOutcome = { outcomes.append($0) }
+
+        monitor.requestSwitch(to: sources[0], reportingAs: .english)
+        drainMainQueue()
+
+        XCTAssertEqual(outcomes, [.confirmed])
+    }
+
     /// The handler hands the event back unretained, so it has to outlive the check.
     private func isPassedOn(_ event: CGEvent, by handle: (CGEvent) -> Unmanaged<CGEvent>?) -> Bool {
         withExtendedLifetime(event) { handle(event) != nil }
