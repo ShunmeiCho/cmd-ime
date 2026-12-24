@@ -4,11 +4,12 @@
 
 use cmdime_core::auto_space::{self, AutoSpace, Before, Direction, Phase};
 use cmdime_core::gesture::{self, Arbiter, CapsLock, EventKind, Fate, KeyEvent, TapOutcome, TapState, flags};
-use cmdime_core::json::Json;
+use cmdime_core::json::{self, Json};
 use cmdime_core::matcher;
 use cmdime_core::model::{Action, ActionType, Binding, Config, Gesture, InputSource, KeyTrigger, Modifier, Side, Slot, TriggerKind};
 use cmdime_core::model::{SlotId, SourcePreference};
 use cmdime_core::shortcut::{self, ShortcutError};
+use cmdime_core::store;
 use cmdime_core::triggers::{self, SystemChord};
 use serde_json::json;
 
@@ -46,7 +47,9 @@ fn mac_chords() -> [SystemChord; 2] {
 }
 
 fn round_trip(config: &Config) -> Config {
-    Config::read(&config.write()).unwrap()
+    let (read, unread_bindings) = store::read(json::pretty(&config.write()).as_bytes()).unwrap();
+    assert_eq!(unread_bindings, 0, "every binding written reads back");
+    read
 }
 
 mod event_tap_monitor_tests {

@@ -29,7 +29,9 @@ fn config(text: &str) -> Config {
 }
 
 fn round_trip(config: &Config) -> Config {
-    Config::read(&config.write()).unwrap()
+    let (read, unread_bindings) = store::read(json::pretty(&config.write()).as_bytes()).unwrap();
+    assert_eq!(unread_bindings, 0, "every binding written reads back");
+    read
 }
 
 /// The text a first save writes.
@@ -144,6 +146,7 @@ mod config_store_tests {
         assert_eq!(config, Config::default());
         assert_eq!(config.version, CURRENT_VERSION);
         assert_eq!(config.slots, Slot::legacy_defaults());
+        assert_eq!(store::save(&config, None).1, None, "there is nothing to migrate");
     }
 
     #[test]

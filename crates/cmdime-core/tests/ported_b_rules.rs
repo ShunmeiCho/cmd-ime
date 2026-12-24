@@ -6,6 +6,7 @@ use cmdime_core::memory::{Activation, Moment, Restore, Tracker};
 use cmdime_core::model::{CURRENT_VERSION, Config, SlotId};
 use cmdime_core::rules::RuleTarget::KeepAsIs;
 use cmdime_core::rules::{self, ActivationSettings, ActivationTarget, AppRule, ProgramRule, RuleTarget};
+use cmdime_core::store;
 use serde_json::json;
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -63,7 +64,9 @@ fn read_config(file: &str) -> Config {
 }
 
 fn saved_and_reloaded(config: &Config) -> Config {
-    read_config(&json::pretty(&config.write()))
+    let (read, unread_bindings) = store::read(json::pretty(&config.write()).as_bytes()).unwrap();
+    assert_eq!(unread_bindings, 0, "every binding written reads back");
+    read
 }
 
 fn select(source: &str) -> Restore {
@@ -687,15 +690,15 @@ mod program_rule_config_tests {
     #[test]
     fn setting_paused() {
         let config = Config::default().setting_program_rule(ProgramRule::new("claude", to_slot("chinese")));
-        let with_pause = |is_paused: bool| {
+        let with_pause = |config: &Config, is_paused: bool| {
             let mut file = config.write();
             file["programRulesPaused"] = is_paused.into();
             Config::read(&file).unwrap()
         };
-        let paused = with_pause(true);
+        let paused = with_pause(&config, true);
         assert!(paused.program_rules_paused);
         assert_eq!(paused.program_rules, config.program_rules);
-        assert_eq!(with_pause(false), config);
+        assert_eq!(with_pause(&paused, false), config);
     }
 }
 

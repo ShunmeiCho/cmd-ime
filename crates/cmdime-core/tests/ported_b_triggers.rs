@@ -76,7 +76,7 @@ mod slot_trigger_category_tests {
 
     fn opened(file: &str) -> Config {
         match store::open(Some(file.as_bytes())) {
-            Opened::Loaded { config, .. } => config,
+            Opened::Loaded { config, unread_bindings: 0, .. } => config,
             other => panic!("{other:?}"),
         }
     }
@@ -119,7 +119,7 @@ mod slot_trigger_category_tests {
             assert!(binding(&config, "english", category).is_some(), "{category:?}");
         }
         let saved = json::parse(&json::pretty(&config.write())).unwrap();
-        assert_eq!(Config::read(&saved).unwrap(), config);
+        assert_eq!(Config::read_counting(&saved).unwrap(), (config.clone(), 0));
         let bindings = saved["bindings"].as_array().unwrap();
         assert_eq!(bindings.len(), config.bindings.len());
         for binding in bindings {

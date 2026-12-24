@@ -290,11 +290,11 @@ fn b3b_a_letter_between_two_taps_makes_them_two_single_taps() {
 // B4: what a remap posts
 
 /// Presses a key and hands the arbiter back whatever it asks to have posted, as the event tap does.
-/// Returns the bindings carried out, at most ten.
-fn press_and_post(bindings: &[Value], key: i64) -> Vec<usize> {
+/// Returns the bindings carried out, at most ten, and the keys posted.
+fn press_and_post(bindings: &[Value], key: i64) -> (Vec<usize>, Vec<i64>) {
     let bindings: Vec<Binding> = bindings.iter().map(|b| Binding::read(b).unwrap()).collect();
     let mut arbiter = Arbiter::new(bindings.clone());
-    let mut carried_out = Vec::new();
+    let (mut carried_out, mut posted) = (Vec::new(), Vec::new());
     let mut presses = vec![(key, 0, false)];
     while let Some((key_code, flags, is_own)) = presses.pop() {
         let press = KeyEvent {
@@ -313,28 +313,32 @@ fn press_and_post(bindings: &[Value], key: i64) -> Vec<usize> {
         }
         for fired in verdict.fired() {
             carried_out.push(fired.binding);
-            presses.extend(posted_key(&bindings[fired.binding]).map(|k| (k.key_code, k.flags, k.is_marked)));
+            if let Some(key) = posted_key(&bindings[fired.binding]) {
+                posted.push(key.key_code);
+                presses.push((key.key_code, key.flags, key.is_marked));
+            }
         }
         if carried_out.len() >= 10 {
             break;
         }
     }
-    carried_out
+    (carried_out, posted)
 }
 
 #[test]
 fn b4_two_keys_that_stand_for_each_other_do_not_go_round() {
     let bindings = [remap("f5", "f6"), remap("f6", "f5")];
-    let f5 = chord("f5")["keyCode"].as_i64().unwrap();
-    assert_eq!(press_and_post(&bindings, f5), [0]);
+    let (f5, f6) = (chord("f5")["keyCode"].as_i64().unwrap(), chord("f6")["keyCode"].as_i64().unwrap());
+    assert_eq!(press_and_post(&bindings, f5), (vec![0], vec![f6]));
+    assert_eq!(press_and_post(&bindings, f6), (vec![1], vec![f5]));
 }
 
 #[test]
 fn b4_a_remap_onto_another_trigger_does_not_set_it_off() {
     let bindings = [remap("f5", "f6"), switch(chord("f6"), "japanese")];
     let (f5, f6) = (chord("f5")["keyCode"].as_i64().unwrap(), chord("f6")["keyCode"].as_i64().unwrap());
-    assert_eq!(press_and_post(&bindings, f5), [0]);
-    assert_eq!(press_and_post(&bindings, f6), [1], "pressed by hand it is a trigger as before");
+    assert_eq!(press_and_post(&bindings, f5), (vec![0], vec![f6]));
+    assert_eq!(press_and_post(&bindings, f6), (vec![1], vec![]), "pressed by hand it is a trigger as before");
 }
 
 #[test]

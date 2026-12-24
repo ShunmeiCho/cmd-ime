@@ -198,8 +198,11 @@ mod website_host_tests {
     fn international_name() {
         // The platform's parser gives the punycode host, no host, or the name as it stands.
         let parsed_as = |host: Option<&str>| {
-            let address = Address { scheme: "https".into(), host: host.map(str::to_owned) };
-            website::normalized("BÜCHER.example", &|_| Some(address.clone())).map(|d| d.domain)
+            let parse = |address: &str| {
+                assert_eq!(address, "https://BÜCHER.example", "the parser gets the name as it was typed");
+                Some(Address { scheme: "https".into(), host: host.map(str::to_owned) })
+            };
+            website::normalized("BÜCHER.example", &parse).map(|d| d.domain)
         };
         assert_eq!(parsed_as(Some("xn--bcher-kva.example")).as_deref(), Some("xn--bcher-kva.example"));
         assert_eq!(parsed_as(None), None);

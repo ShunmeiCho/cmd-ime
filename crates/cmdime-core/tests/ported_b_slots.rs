@@ -6,6 +6,7 @@ use cmdime_core::matcher::{self, Explanation, MatchTier};
 use cmdime_core::model::*;
 use cmdime_core::shortcut;
 use cmdime_core::slots::{SlotError, SourceSelection, SourceStatus, SourceUsage};
+use cmdime_core::store;
 use serde_json::Value;
 use std::collections::BTreeMap;
 
@@ -92,7 +93,9 @@ fn best_id<'a>(slot: &str, sources: &'a [InputSource], config: &Config) -> Optio
 }
 
 fn saved_and_reloaded(config: &Config) -> Config {
-    Config::read(&json::parse(&json::pretty(&config.write())).unwrap()).unwrap()
+    let (read, unread_bindings) = store::read(json::pretty(&config.write()).as_bytes()).unwrap();
+    assert_eq!(unread_bindings, 0, "every binding written reads back");
+    read
 }
 
 mod switch_slots_tests {
