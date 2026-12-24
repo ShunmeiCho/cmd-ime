@@ -10,7 +10,7 @@ final class RecordShortcut: XCTestCase {
 
     func testRecord() throws {
         try requireRecording()
-        let recording = Recording(className: "快捷键（文字与触发键互转）", file: "shortcut.jsonl", prefix: "shortcut",
+        let recording = Recording(className: "快捷键", file: "shortcut.jsonl", prefix: "shortcut",
                                   recorder: "crates/recorder/ShortcutRecorder.swift", seed: Self.seed)
         var random = Random(seed: Self.seed)
         let tables = recordTables(recording)
@@ -80,7 +80,8 @@ final class RecordShortcut: XCTestCase {
             let trigger = oneShotModifiers[alias]!
             let value = obj(["alias": .string(alias), "keyCode": .int(trigger.keyCode), "keyName": .string(trigger.keyName)])
             oneShotRows.append(value)
-            recording.constant("shortcut.parse", obj(["text": .string(alias)]), parse(alias), place: place, value: value)
+            recording.constant("shortcut.parse", obj(["text": .string(alias)]), parse(alias), table: "别名", place: place,
+                               line: source.text(at: place))
         }
         let modifiers = ordered(modifierAliases, after: "let modifierAliases:") { "    \(swiftLiteral($0)): ." }
         var modifierRows: [J] = []
@@ -89,7 +90,8 @@ final class RecordShortcut: XCTestCase {
             modifierRows.append(value)
             // A modifier alias names a modifier only in front of a key.
             let text = "\(alias)+a"
-            recording.constant("shortcut.parse", obj(["text": .string(text)]), parse(text), place: place, value: value)
+            recording.constant("shortcut.parse", obj(["text": .string(text)]), parse(text), table: "别名", place: place,
+                               line: source.text(at: place))
         }
         let keys = ordered(keyCodes, after: "let keyCodes:") { "    \(swiftLiteral($0)): KeyCodeAlias(" }
         var keyRows: [J] = []
@@ -97,7 +99,8 @@ final class RecordShortcut: XCTestCase {
             let key = keyCodes[alias]!
             let value = obj(["alias": .string(alias), "keyCode": .int(key.code), "keyName": .string(key.name)])
             keyRows.append(value)
-            recording.constant("shortcut.parse", obj(["text": .string(alias)]), parse(alias), place: place, value: value)
+            recording.constant("shortcut.parse", obj(["text": .string(alias)]), parse(alias), table: "键名", place: place,
+                               line: source.text(at: place))
         }
         recording.add("manual", "shortcut.tables", obj([:]),
                       ok(obj(["oneShot": .array(oneShotRows), "modifiers": .array(modifierRows), "keys": .array(keyRows)])))

@@ -1,4 +1,4 @@
-// 规则（优先级）, written by hand: the host a page address or a typed domain gives (WebsiteHost) and the
+// 规则, written by hand: the host a page address or a typed domain gives (WebsiteHost) and the
 // machine a Herdr window title names (HerdrSurface, HerdrRemote). These feed the rules; the core splits nothing
 // itself, so each address goes in as the scheme and host Swift's URL(string:) gives.
 
@@ -92,10 +92,17 @@ enum AddressCases {
             "venus:\u{0020}\u{0301}x", "venus\u{0301}: x", "日本: x", "\u{1F642}: x", "a:\u{00A0}b", "a\u{FF1A} b",
             "\u{2170}: x", "a\u{2028}b: c",
         ]
-        for title in titles {
-            recording.add("manual", "herdr.machineInTitle", obj(["title": .string(title)]),
-                          ok(str(HerdrSurface.machine(inWindowTitle: title))), extra: ["case": .string(title)])
-        }
+        titles.forEach { title(recording, $0) }
+    }
+
+    private static func title(_ recording: Recording, _ title: String) {
+        recording.add("manual", "herdr.machineInTitle", obj(["title": .string(title)]),
+                      ok(str(HerdrSurface.machine(inWindowTitle: title))), extra: ["case": .string(title)])
+    }
+
+    /// Titles a shell writes, added after the first recording; they go last so that no earlier case changes its id.
+    static func shellTitles(_ recording: Recording) {
+        ["user@host: ~/work", "user@host: vim", "me@box.local: ~", "box: editor"].forEach { title(recording, $0) }
     }
 
     private static func machineJSON(_ machine: HerdrMachine) -> J {

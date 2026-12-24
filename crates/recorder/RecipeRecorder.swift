@@ -31,7 +31,7 @@ final class RecordRecipe: XCTestCase {
     // MARK: Calls into the Swift code
 
     private func recordPlan(_ recording: Recording, _ kind: String, target: InputSourceInfo, current: InputSourceInfo?,
-                            recipes: [ActivationRecipe], place: String? = nil, value: J? = nil) {
+                            recipes: [ActivationRecipe], place: String? = nil, line: String? = nil) {
         let (target, targetJSON) = roundTrip(target)
         let currentTrip = current.map(roundTrip)
         let (recipes, recipesJSON) = roundTrip(recipes)
@@ -42,8 +42,8 @@ final class RecordRecipe: XCTestCase {
         let input = obj(["target": targetJSON, "current": currentTrip?.1 ?? .null, "recipes": recipesJSON])
         let answer = ok(obj(["strategy": .string(strategy.rawValue), "delayMs": .int(Int((seconds * 1000).rounded())),
                              "needsKana": .bool(needsKana)]))
-        if let place, let value {
-            recording.constant("recipe.plan", input, answer, place: place, value: value)
+        if let place, let line {
+            recording.constant("recipe.plan", input, answer, table: "内置配方", place: place, line: line)
         } else {
             recording.add(kind, "recipe.plan", input, answer)
         }
@@ -89,7 +89,7 @@ final class RecordRecipe: XCTestCase {
         for recipe in SwitchActivationPolicy.builtInRecipes {
             let place = source.place(of: "ActivationRecipe(sourceIDPrefix: \(swiftLiteral(recipe.sourceIDPrefix))", from: start)
             let target = InputSourceInfo(id: recipe.sourceIDPrefix, localizedName: "Built in", languages: ["ja"], isSelectCapable: true)
-            recordPlan(recording, "constant", target: target, current: nil, recipes: [], place: place, value: J.encoded(recipe))
+            recordPlan(recording, "constant", target: target, current: nil, recipes: [], place: place, line: source.text(at: place))
         }
         recording.add("manual", "recipe.builtIn", obj([:]), ok(J.encoded(SwitchActivationPolicy.builtInRecipes)))
     }

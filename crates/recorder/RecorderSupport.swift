@@ -84,7 +84,8 @@ indirect enum J: Equatable {
             case "\r": out += "\\r"
             case "\t": out += "\\t"
             default:
-                if scalar.value < 0x20 || scalar.value == 0x7F || (0x2028...0x2029).contains(scalar.value) {
+                // U+0085, U+2028 and U+2029 end a line for some readers (Python's splitlines), so they are escaped too.
+                if scalar.value < 0x20 || scalar.value == 0x7F || scalar.value == 0x85 || (0x2028...0x2029).contains(scalar.value) {
                     out += String(format: "\\u%04x", scalar.value)
                 } else {
                     out.unicodeScalars.append(scalar)
@@ -239,6 +240,14 @@ struct SourceFile {
     func place(of needle: String, from start: Int = 1) -> String {
         "Sources/KeyboardSwitcherCore/\(URL(fileURLWithPath: path).lastPathComponent):\(line(of: needle, from: start))"
     }
+
+    /// The line a place names, without the white space around it: the value constants.tsv gives.
+    func text(at place: String) -> String {
+        let text = lines[Int(place.split(separator: ":").last!)! - 1].trimmingCharacters(in: .whitespaces)
+        let breaks: [Unicode.Scalar] = ["\t", "\r", "\u{0085}", "\u{2028}", "\u{2029}"]
+        precondition(!text.unicodeScalars.contains(where: breaks.contains), "\(place) holds a tab or a line break")
+        return text
+    }
 }
 
 /// A string as a Swift literal writes it, to find a table key in the source.
@@ -288,11 +297,11 @@ final class Recording {
         return id
     }
 
-    /// A constant-table entry, written to constants.tsv as well.
+    /// A constant-table entry, written to constants.tsv as well: the table, where its line stands, and that line.
     @discardableResult
-    func constant(_ function: String, _ input: J, _ expected: J, place: String, value: J) -> String {
+    func constant(_ function: String, _ input: J, _ expected: J, table: String, place: String, line: String) -> String {
         let id = add("constant", function, input, expected)
-        constants.append([className, place, value.text, id].joined(separator: "\t"))
+        constants.append([table, place, line, id].joined(separator: "\t"))
         return id
     }
 

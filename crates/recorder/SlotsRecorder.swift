@@ -1,4 +1,4 @@
-// 槽（匹配与增删改）: which source a slot resolves to, and adding, removing, restoring, moving,
+// 槽: which source a slot resolves to, and adding, removing, restoring, moving,
 // renaming and recolouring slots, recorded from InputSourceMatcher and the SwitcherConfig slot edits.
 
 import Foundation
@@ -12,13 +12,14 @@ final class RecordSlots: XCTestCase {
 
     func testRecord() throws {
         try requireRecording()
-        let recording = Recording(className: "槽（匹配与增删改）", file: "slots.jsonl", prefix: "slots",
+        let recording = Recording(className: "槽", file: "slots.jsonl", prefix: "slots",
                                   recorder: "crates/recorder/SlotsRecorder.swift", seed: Self.seed)
         var random = Random(seed: Self.seed)
         recordSymbols(recording)
         recordManual(recording)
         recordRandomMatching(recording, &random)
         recordRandomEdits(recording, &random)
+        recordTwoSpellings(recording)
         precondition(recording.count(of: "random") >= 500)
         recording.save()
         if let folder = Place.env("CMD_IME_EVIDENCE_DIR") {
@@ -203,6 +204,35 @@ final class RecordSlots: XCTestCase {
         for source in sources {
             recording.add("manual", "match.primaryLanguage", obj(["source": J.encoded(source)]), ok(str(source.primaryLanguage)))
         }
+    }
+
+    /// The same letters stored two ways: é as U+00E9 or e and U+0301, ガ as U+30AC or カ and U+3099. Added after the
+    /// first recording, so these go last and no earlier case changes its id.
+    private func recordTwoSpellings(_ recording: Recording) {
+        let ga = "\u{30AC}", gaApart = "\u{30AB}\u{3099}"
+        let cafe = "caf\u{00E9}", cafeApart = "cafe\u{0301}"
+        // A slot with no source and no language prefix, found by a part of the source's name only.
+        let names: [(String, String, String)] = [(ga, gaApart, "ja"), (gaApart, ga, "ja"), (gaApart + "\u{5165}\u{529B}", "\u{30AB}", "ja"),
+                                                 (cafeApart, "cafe", "fr")]
+        for (name, fragment, language) in names {
+            var config = SwitcherConfig.default
+            config.inputSources["chinese"] = RoleInputSourcePreference(nameContains: [fragment])
+            let (back, input) = MadeUp.trip(config)
+            let sources = [InputSourceInfo(id: "com.example.spelled", localizedName: name, languages: [language], isSelectCapable: true)]
+            let match = InputSourceMatcher.match(for: .chinese, sources: sources, config: back)
+            recording.add("manual", "match.find", obj(["slot": "chinese", "sources": J.encoded(sources), "config": input]),
+                          ok(obj(["source": str(match.source?.id), "tier": .string(match.tier.rawValue), "value": str(match.matchedValue)])))
+        }
+        // One slot is named café with U+00E9; another is renamed café and CAFÉ with U+0301.
+        var named = SwitcherConfig.default
+        named.slots[0].name = cafe
+        let (namedBack, namedInput) = MadeUp.trip(named)
+        for name in [cafeApart, "CAFE\u{0301}"] {
+            recording.add("manual", "slots.rename", obj(["config": namedInput, "slot": "chinese", "name": .string(name)]),
+                          edit { try namedBack.renamingSlot(.chinese, to: name) })
+        }
+        recording.add("manual", "slots.find", obj(["config": namedInput, "query": .string(cafeApart)]),
+                      ok(str(namedBack.slot(matching: cafeApart)?.id.rawValue)))
     }
 
     // MARK: Calls shared by the hand-written and random cases

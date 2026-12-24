@@ -299,6 +299,11 @@ struct Script {
             holdsDrain: holdsDrain)
     }
 
+    /// The key goes up, but its flags event never comes: no step, and the next event shows the key up.
+    mutating func lose(_ key: Int) {
+        held.removeAll { $0 == key }
+    }
+
     mutating func tap(_ key: Int, after gap: Int = 0, hold: Int = 60) {
         press(key, after: gap)
         release(key, after: hold)
