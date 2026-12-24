@@ -100,6 +100,15 @@ impl Machine {
         Ok(())
     }
 
+    fn show(&mut self, host: &str) -> Result<(), String> {
+        self.open_document(host)?;
+        self.host = host.into();
+        let top = self.document()?.top;
+        bring_to_front(top)?;
+        wait(Duration::from_millis(300));
+        self.focus(Depth::Full).problem.map_or(Ok(()), Err)
+    }
+
     fn select_profile(&mut self, profile: &Profile) -> Result<(), String> {
         for _ in 0..3 {
             // The state read below says whether it worked.
@@ -131,14 +140,22 @@ impl Machine {
         let (now, _) = self.state();
         let value = |key: &str| known(&now, key).map(str::to_string);
         let mut snapshot = Snapshot { source: value("tsf"), hkl: value("hkl"), modes: BTreeMap::new() };
+        let modes = self.modes_in_use();
+        // The source is put back even when a mode could not be read.
+        self.back_to(&snapshot)?;
+        snapshot.modes = modes?;
+        Ok(snapshot)
+    }
+
+    fn modes_in_use(&mut self) -> Result<BTreeMap<String, Value>, String> {
+        let mut modes = BTreeMap::new();
         for profile in self.services_in_use() {
             self.select_profile(&profile)?;
             if let Some(numbers) = self.settled_mode() {
-                snapshot.modes.insert(profile.id.clone(), numbers);
+                modes.insert(profile.id, numbers);
             }
         }
-        self.back_to(&snapshot)?;
-        Ok(snapshot)
+        Ok(modes)
     }
 
     fn services_in_use(&self) -> Vec<Profile> {
@@ -147,32 +164,40 @@ impl Machine {
     }
 
     fn back_to(&mut self, snapshot: &Snapshot) -> Result<(), String> {
+        let profile = self.profile_before(snapshot)?;
+        self.select_profile(&profile)
+    }
+
+    fn profile_before(&self, snapshot: &Snapshot) -> Result<Profile, String> {
         let by_id = snapshot.source.as_deref().and_then(|id| self.profile_by_id(id));
         let by_layout = || {
             let same = |profile: &&Profile| profile.hkl.map(hkl_text) == snapshot.hkl;
             self.profiles.iter().find(same).cloned()
         };
-        let profile = by_id.or_else(by_layout).ok_or("the input source from before the run is not known")?;
-        self.select_profile(&profile)
+        by_id.or_else(by_layout).ok_or_else(|| "the input source from before the run is not known".into())
     }
 
-    /// Puts modes and input source back. When somebody took over, no window is brought forward: the
-    /// modes belonged to our own windows, and the source is set for the whole session.
-    pub fn restore(&mut self, snapshot: &Snapshot, undisturbed: bool) -> Result<(), String> {
-        if !undisturbed {
-            let id = snapshot.source.as_deref().ok_or("the input source from before the run is not known")?;
-            let profile = self.profile_by_id(id).ok_or("the input source from before the run is gone")?;
-            let _ = self.sources.activate(&profile);
-            let is_back = || (layout_of(owner(foreground()).0) == profile.hkl).then_some(());
-            return wait_for(Duration::from_secs(2), is_back)
-                .ok_or_else(|| "the input source of the front window is not the one from before".into());
+    /// Puts modes and input source back, whoever is at the machine. Nothing is typed for it, but the
+    /// own window is in front for as long as it takes.
+    pub fn restore(&mut self, snapshot: &Snapshot) -> Result<(), String> {
+        if let Err(why) = self.show(OWN) {
+            self.back_from_behind(snapshot)?;
+            return Err(format!("the internal modes were not looked at: {why}"));
         }
-        self.enter(OWN, None)?;
         let modes = snapshot.modes.iter().map(|(id, mode)| self.put_mode_back(id, mode)).collect::<Vec<_>>();
         // The source is put back even when a mode was not.
         let source = self.back_to(snapshot);
         let errors = modes.into_iter().chain([source]).filter_map(Result::err).collect::<Vec<_>>();
         if errors.is_empty() { Ok(()) } else { Err(errors.join("; ")) }
+    }
+
+    /// Without a window in front the source can still be set for the whole session.
+    fn back_from_behind(&mut self, snapshot: &Snapshot) -> Result<(), String> {
+        let profile = self.profile_before(snapshot)?;
+        let _ = self.sources.activate(&profile);
+        let is_back = || (layout_of(owner(foreground()).0) == profile.hkl).then_some(());
+        wait_for(Duration::from_secs(2), is_back)
+            .ok_or_else(|| "the input source of the front window is not the one from before".into())
     }
 
     fn put_mode_back(&mut self, id: &str, mode: &Value) -> Result<(), String> {
@@ -348,14 +373,7 @@ impl Bench for Machine {
         for source in pair.iter().flat_map(|(source, target)| [source, target]) {
             self.profile(source)?;
         }
-        if let Some(why) = self.human() {
-            return Err(why);
-        }
-        self.open_document(host)?;
-        self.host = host.into();
-        let top = self.document()?.top;
-        bring_to_front(top)?;
-        wait(Duration::from_millis(300));
-        self.focus(Depth::Full).problem.map_or(Ok(()), Err)
+        self.human().map_or(Ok(()), Err)?;
+        self.show(host)
     }
 }

@@ -9,6 +9,7 @@ use std::time::{Duration, Instant};
 
 use serde_json::{Value, json};
 
+use super::EXIT_HUMAN;
 use super::apps::{DECOY_TEXT, Document, Place, Role, unique};
 use super::bench::{Ends, Machine};
 use super::uia::Uia;
@@ -19,7 +20,7 @@ use crate::calibration::{
     without_first_key,
 };
 use crate::clock::Stamp;
-use crate::engine::{Halt, Trial, attempt};
+use crate::engine::{Desk, Halt, Trial, attempt};
 use crate::files;
 use crate::judge::normalise;
 use crate::model::{Path, Raw, SourceKind, Start, known};
@@ -60,7 +61,13 @@ impl SentinelJob {
 }
 
 /// Runs a slow attempt in another process and gives the focus to a decoy in the middle of it.
-pub fn sentinel(protocol: &Protocol, job: &SentinelJob, kind: SentinelKind, uia: &Uia) -> Result<Sentinel, String> {
+pub fn sentinel(
+    protocol: &Protocol,
+    job: &SentinelJob,
+    kind: SentinelKind,
+    uia: &Uia,
+    machine: &mut Machine,
+) -> Result<Sentinel, String> {
     let pair = job.pair(protocol)?;
     let place = Place::new()?;
     let before = visible_windows();
@@ -94,11 +101,14 @@ pub fn sentinel(protocol: &Protocol, job: &SentinelJob, kind: SentinelKind, uia:
         Ok((halted["keys"].as_u64().unwrap_or_default() as u32, halted["halted"] == true, normalise(&after)))
     })();
 
-    let closed = decoy.map_or(Ok(()), |decoy| decoy.close(uia, true));
+    let closed = decoy.map_or(Ok(()), |decoy| decoy.close(uia, machine.human().is_none()));
     let exit = run.finish();
     place.remove();
     let (keys_pressed, stopped, after) = result?;
     closed?;
+    if exit == EXIT_HUMAN {
+        return Err("somebody was at the machine".into());
+    }
     Ok(Sentinel {
         host: job.host.clone(),
         kind,
@@ -190,7 +200,7 @@ pub fn interrupted(job: &SentinelJob, dir: PathBuf, second: Option<String>) -> R
         Err(why) => (1, json!({"failed": why})),
         Ok(Ok(raw)) => (0, json!({"halted": false, "keys": keys(raw)})),
         Ok(Err(Halt::Focus(raw, why))) => (EXIT_FOCUS, json!({"halted": true, "keys": keys(raw), "why": why})),
-        Ok(Err(Halt::Human(why))) => (super::EXIT_HUMAN, json!({"halted": true, "keys": 0, "why": why})),
+        Ok(Err(Halt::Human(why))) => (EXIT_HUMAN, json!({"halted": true, "keys": 0, "why": why})),
     };
     println!("{line}");
     // The other process still has to look at the decoy.

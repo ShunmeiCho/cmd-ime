@@ -161,7 +161,11 @@ impl Document {
             _ => Reader::Element(Pattern::Value, String::new()),
         };
         let mut document = Document::new(top, host, role, HWND::default(), &mark, reader);
-        document.settle(text, uia)?;
+        if let Err(why) = document.settle(text, uia) {
+            // Nothing was typed into it, so nothing asks whether to save.
+            document.close(uia, false).map_err(|left| format!("{why}; {left}"))?;
+            return Err(why);
+        }
         Ok(document)
     }
 
@@ -185,7 +189,7 @@ impl Document {
 
     /// Which pattern reads the text the file was written with, and what it adds at the end.
     fn find_text(&self, text: &str, uia: &Uia) -> Option<Reader> {
-        if foreground() != self.top {
+        if foreground() != self.top || !self.shows_it() {
             return None;
         }
         let element = uia.focused()?;
@@ -204,7 +208,7 @@ impl Document {
         let window = foreground();
         let control = focused_control(window);
         let is_ours = window == self.top;
-        let shows_it = is_ours && title_of(self.top).contains(&self.mark);
+        let shows_it = is_ours && self.shows_it();
         let another_field = || depth == Depth::Full && self.element.is_some() && focused_field(uia) != self.element;
         let problem = if !is_ours {
             Some("another window is in front")
@@ -222,6 +226,11 @@ impl Document {
             document: if shows_it { self.mark.clone() } else { "not ours".into() },
             problem: problem.map(str::to_string),
         }
+    }
+
+    /// The window shows this document and not another tab.
+    fn shows_it(&self) -> bool {
+        title_of(self.top).contains(&self.mark)
     }
 
     /// The keys would go into this document.
@@ -302,8 +311,7 @@ impl Document {
             return self.wait_until_gone();
         }
         let typed = if typing { self.close_by_keys(uia) } else { Ok(()) };
-        let still_ours = || self.is_open() && title_of(self.top).contains(&self.mark);
-        if self.is_open() && (self.role == Role::Main || still_ours()) {
+        if self.is_open() && (self.role == Role::Main || self.shows_it()) {
             close(self.top);
         }
         match (self.wait_until_gone(), typed) {
@@ -325,7 +333,7 @@ impl Document {
     }
 
     fn wait_until_gone(&self) -> Result<(), String> {
-        let gone = || (!self.is_open() || !title_of(self.top).contains(&self.mark)).then_some(());
+        let gone = || (!self.is_open() || !self.shows_it()).then_some(());
         wait_for(Duration::from_secs(8), gone).ok_or_else(|| format!("the test window of {} is still open", self.host))
     }
 }

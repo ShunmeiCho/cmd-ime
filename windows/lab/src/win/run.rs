@@ -84,13 +84,16 @@ fn begin(protocol: &Protocol, folder: &Path) -> Result<Result<(Machine, Snapshot
             return Err(format!("the input state could not be recorded: {why}"));
         }
     };
-    keep_snapshot(folder, &snapshot)?;
+    if let Err(why) = keep_snapshot(folder, &snapshot) {
+        machine.close(true);
+        return Err(why);
+    }
     Ok(Ok((machine, snapshot)))
 }
 
 /// Puts the input source back and closes what was opened. Returns the exit code to end with.
-fn leave(mut machine: Machine, snapshot: Option<&Snapshot>, undisturbed: bool, code: i32) -> (i32, Result<(), String>) {
-    let restored = snapshot.map_or(Ok(()), |snapshot| machine.restore(snapshot, undisturbed));
+fn leave(mut machine: Machine, snapshot: &Snapshot, undisturbed: bool, code: i32) -> (i32, Result<(), String>) {
+    let restored = machine.restore(snapshot);
     for left in machine.close(undisturbed) {
         eprintln!("{left}");
     }
@@ -157,7 +160,7 @@ pub fn self_test(options: &SelfTestOptions) -> Result<i32, String> {
             (true, 1)
         }
     };
-    Ok(leave(machine, Some(&snapshot), undisturbed, code).0)
+    Ok(leave(machine, &snapshot, undisturbed, code).0)
 }
 
 /// Whether everything passed. What passed in an earlier run of the same exe is not done again. A
@@ -183,7 +186,12 @@ fn test_all(
             if let Some(why) = machine.human() {
                 return Ok(Err(Stop::Human(why)));
             }
-            match sentinel(protocol, &job, kind, &uia) {
+            let result = sentinel(protocol, &job, kind, &uia, machine);
+            // Then it was not the other window that stopped the run, and the result says nothing.
+            if let Some(why) = machine.human() {
+                return Ok(Err(Stop::Human(why)));
+            }
+            match result {
                 Ok(sentinel) => {
                     let passed = sentinel.passed();
                     println!("{host}, focus taken by {kind:?}: {}", if passed { "passed" } else { "FAILED" });
@@ -322,15 +330,15 @@ pub fn measure(options: &MeasureOptions) -> Result<i32, String> {
     let file = |ending: &str| options.attempts.join(format!("{}.{ending}", identity.batch));
     let mut journal = RawFiles { attempts: file("jsonl"), log: file("log") };
 
-    let (mut machine, snapshot) = match begin(&protocol, &options.attempts)? {
-        Ok(begun) => begun,
-        Err(code) => return Ok(code),
-    };
     journal.note(&json!({
         "kind": "batch", "time": Stamp::now(), "batch": identity.batch, "boot": identity.boot, "lab": exe,
         "version": protocol.version, "minutes": options.minutes, "expand": options.choice.expand,
         "jobs": jobs.iter().map(|job| json!({"cell": job.cell, "missing": job.missing})).collect::<Vec<_>>(),
     }))?;
+    let (mut machine, snapshot) = match begin(&protocol, &options.attempts)? {
+        Ok(begun) => begun,
+        Err(code) => return Ok(code),
+    };
     let deadline = machine.now().after(u64::from(options.minutes.min(MAX_MINUTES)) * 60_000_000);
     let ended = batch::run(&mut machine, &mut journal, &protocol, &calibrations, &jobs, &identity, deadline);
     let (undisturbed, code) = match &ended {
@@ -343,7 +351,7 @@ pub fn measure(options: &MeasureOptions) -> Result<i32, String> {
         }
     };
     println!("{ended:?}; raw attempts are in {}", journal.attempts.display());
-    let (code, restored) = leave(machine, Some(&snapshot), undisturbed, code);
+    let (code, restored) = leave(machine, &snapshot, undisturbed, code);
     journal.note(&json!({
         "kind": "end", "time": Stamp::now(), "ended": format!("{ended:?}"), "exit": code,
         "restored": restored.is_ok(), "why": restored.err()
@@ -357,5 +365,5 @@ pub fn restore(snapshot: &Path, protocol: &Path) -> Result<i32, String> {
     let snapshot: Snapshot = serde_json::from_slice(&text).map_err(|error| error.to_string())?;
     let mut machine = Machine::open(files::protocol(protocol)?, Place::new()?)?;
     machine.watch.arm();
-    Ok(leave(machine, Some(&snapshot), true, 0).0)
+    Ok(leave(machine, &snapshot, true, 0).0)
 }
