@@ -8,6 +8,7 @@ use serde_json::Value;
 use windows::Win32::Foundation::WIN32_ERROR;
 
 use super::apps::{Document, Place};
+use super::own::Own;
 use super::session::{interactive, runs_above_tool};
 use super::sources::{ACTIVATE_FLAGS, Profile, Sources, hkl_text, layout_of, post_request};
 use super::uia::Uia;
@@ -333,7 +334,7 @@ impl Desk for Machine {
     }
 
     fn composition(&mut self) -> Option<Vec<Value>> {
-        self.document().ok()?.own_window()?.events()
+        self.document().ok()?.own_window().map(Own::events)
     }
 
     fn renew(&mut self) -> Result<(), String> {

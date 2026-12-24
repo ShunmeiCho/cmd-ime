@@ -487,8 +487,9 @@ impl Own {
     }
 
     /// What the control received since the last time.
-    pub fn events(&mut self) -> Option<Vec<Value>> {
-        self.ask(json!({"ask": "events"})).ok()?["events"].as_array().cloned()
+    pub fn events(&mut self) -> Vec<Value> {
+        let answer = self.ask(json!({"ask": "events"})).unwrap_or_default();
+        answer["events"].as_array().cloned().unwrap_or_default()
     }
 
     /// Puts the input method into a mode that was read before. The next reading says whether it did.
