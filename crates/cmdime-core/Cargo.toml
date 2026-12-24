@@ -9,6 +9,7 @@ publish.workspace = true
 
 [dependencies]
 serde_json = { version = "1.0.157", features = ["arbitrary_precision"] }
+unicode-segmentation = { version = "1.14.0", default-features = false }
 
 [lints.rust]
 unsafe_code = "forbid"
