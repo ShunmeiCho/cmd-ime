@@ -20,9 +20,36 @@ pub fn upper(text: &str) -> String {
     text.chars().flat_map(char::to_uppercase).collect()
 }
 
+/// The text with the case taken out, the way Foundation compares without case: ß, ẞ and SS all become
+/// ss. Going through the capitals finds the letters that share one, except the dotless i, whose capital
+/// is that of another letter.
+fn without_case(text: &str) -> String {
+    let fold = |c: char| c.to_lowercase().flat_map(char::to_uppercase).flat_map(char::to_lowercase);
+    let mut folded = String::with_capacity(text.len());
+    for c in text.chars() {
+        if c == '\u{131}' { folded.push(c) } else { folded.extend(fold(c)) }
+    }
+    folded
+}
+
 /// Case-insensitive equality.
 pub fn same_ignoring_case(a: &str, b: &str) -> bool {
-    a == b || lower(a) == lower(b)
+    a == b || without_case(a) == without_case(b)
+}
+
+/// The text before the first place where the separator stands as characters of its own: a combining
+/// mark after it makes its last character another one.
+pub fn before<'a>(text: &'a str, separator: &str) -> Option<&'a str> {
+    let ends: Vec<usize> = text.grapheme_indices(true).map(|(at, _)| at).chain([text.len()]).collect();
+    text.match_indices(separator)
+        .find(|(at, _)| ends.binary_search(at).is_ok() && ends.binary_search(&(at + separator.len())).is_ok())
+        .map(|(at, _)| &text[..at])
+}
+
+/// The text after the last character that is exactly this one, all of it when there is none.
+pub fn after_last<'a>(text: &'a str, character: &str) -> &'a str {
+    let found = text.grapheme_indices(true).rfind(|(_, c)| *c == character);
+    found.map_or(text, |(at, c)| &text[at + c.len()..])
 }
 
 /// How many characters a reader sees, by the Unicode rules for grapheme clusters, which Swift counts by.
@@ -33,6 +60,25 @@ pub fn visible_characters(text: &str) -> usize {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn letters_that_share_a_capital_are_the_same_without_case() {
+        for (a, b) in [("Stra\u{df}e", "STRASSE"), ("\u{1e9e}", "ss"), ("\u{3a3}", "\u{3c2}"), ("\u{17f}", "S"), ("\u{212a}", "k")] {
+            assert!(same_ignoring_case(a, b), "{a} {b}");
+        }
+        for (a, b) in [("\u{131}", "i"), ("\u{131}", "I"), ("\u{130}", "i"), ("\u{e9}", "e")] {
+            assert!(!same_ignoring_case(a, b), "{a} {b}");
+        }
+    }
+
+    #[test]
+    fn a_separator_with_a_mark_on_it_does_not_separate() {
+        assert_eq!(before("venus: x: y", ": "), Some("venus"));
+        assert_eq!(before("venus: \u{301}x: y", ": "), Some("venus: \u{301}x"));
+        assert_eq!(before("venus", ": "), None);
+        assert_eq!(after_last("a@b@venus", "@"), "venus");
+        assert_eq!(after_last("x@\u{301}venus", "@"), "x@\u{301}venus");
+    }
 
     #[test]
     fn a_character_built_from_several_code_points_counts_once() {

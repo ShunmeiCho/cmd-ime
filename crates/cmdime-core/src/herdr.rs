@@ -2,6 +2,7 @@
 
 use crate::json::{Fields, Json, ReadResult};
 use crate::rules::ProgramRule;
+use crate::text;
 use serde_json::Value;
 
 /// A saved SSH machine.
@@ -41,7 +42,7 @@ impl Json for Machine {
 /// when it is one word. None for a title of another shape, which is how a plain tab reads. Herdr
 /// writes a host name, so user@host is a shell's own title, over ssh or not.
 pub fn machine_in_title(title: &str) -> Option<&str> {
-    let (machine, _) = title.split_once(": ")?;
+    let machine = text::before(title, ": ")?;
     let is_host = !machine.is_empty() && !machine.contains(|c: char| c == '@' || c.is_whitespace());
     is_host.then_some(machine)
 }
@@ -68,7 +69,7 @@ pub fn machine_for<'a>(title_machine: &str, local: Option<&str>, machines: &'a [
 
 /// The host of an ssh target up to its first dot, without user or port.
 pub fn short_host(target: &str) -> &str {
-    let host = target.rsplit_once('@').map_or(target, |(_, host)| host);
+    let host = text::after_last(target, "@");
     let host = host.split(':').next().unwrap_or("");
     host.split('.').next().unwrap_or("")
 }
