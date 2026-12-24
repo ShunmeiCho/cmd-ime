@@ -523,12 +523,13 @@ impl Arbiter {
 pub struct PostedKey {
     pub key_code: i64,
     pub flags: u64,
-    /// Whether the events carry CmdIME's own mark, which the arbiter lets through untouched.
+    /// The events carry CmdIME's own mark, which the arbiter lets through untouched: two keys that
+    /// stand for each other do not go round, and no remap sets off another trigger.
     pub is_marked: bool,
 }
 
 /// The key a binding posts, none when it posts nothing.
 pub fn posted_key(binding: &Binding) -> Option<PostedKey> {
     let output = binding.action.output.as_ref().filter(|_| binding.action.kind == ActionType::SendKey)?;
-    (output.kind == TriggerKind::KeyPress).then(|| PostedKey { key_code: output.key_code, flags: output_flags(output), is_marked: false })
+    (output.kind == TriggerKind::KeyPress).then(|| PostedKey { key_code: output.key_code, flags: output_flags(output), is_marked: true })
 }
