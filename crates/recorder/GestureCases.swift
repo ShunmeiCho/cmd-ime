@@ -80,6 +80,41 @@ enum GestureCases {
         return book.names
     }
 
+    /// A release the tap never sees, each with a tap binding and with a chord binding. Added after the first
+    /// recording, so these go last and no earlier case changes its id.
+    static func recordLostReleases(_ recording: Recording) {
+        let book = Book(recording)
+        let bindings = [("a tap binding", board([(t("left-command"), .to(abc)), (t("right-command"), .to(pinyin))])),
+                        ("a chord binding", board([(t("cmd+j"), .to(abc))]))]
+        for (binding, plan) in bindings {
+            book.add("tap停用再启用", "left Command's release is lost, a letter with no flags, a left Command tap; \(binding)", plan) {
+                $0.press(lCmd, after: 0)
+                $0.lose(lCmd)
+                $0.down(keyJ, after: 100)
+                $0.up(keyJ, after: 50)
+                $0.tap(lCmd, after: 100)
+            }
+        }
+        for (binding, plan) in bindings {
+            book.add("左右键区分", "both Command keys down, only the right one's release comes, a right Command tap; \(binding)", plan) {
+                $0.press(lCmd, after: 0)
+                $0.press(rCmd, after: 30)
+                $0.release(rCmd, after: 40)
+                $0.lose(lCmd)
+                $0.tap(rCmd, after: 100)
+            }
+        }
+        for (binding, plan) in bindings {
+            book.add("录快捷键前后", "a release lost while recording, a left Command tap after; \(binding)", plan) {
+                $0.act(.capture(true), after: 0)
+                $0.press(lCmd, after: 30)
+                $0.lose(lCmd)
+                $0.act(.capture(false), after: 60)
+                $0.tap(lCmd, after: 100)
+            }
+        }
+    }
+
     private static func singleTaps(_ book: Book) {
         let name = "单击"
         let plain = board([(t("left-command"), .to(abc))])

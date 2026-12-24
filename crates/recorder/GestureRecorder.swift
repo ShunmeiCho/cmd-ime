@@ -39,6 +39,7 @@ final class RecordGesture: XCTestCase {
                 precondition(tally[key, default: 0] >= 10, "too few random cases with \(key)")
             }
         }
+        GestureCases.recordLostReleases(recording)
         recording.save()
         writeTally(tally, refused: refused)
     }

@@ -17,6 +17,8 @@ final class RecordMemory: XCTestCase {
         for _ in 0..<560 {
             recordRandom(recording, &random)
         }
+        recordAddressBar(recording)
+        recordTwoSpellings(recording)
         precondition(recording.count(of: "random") >= 500)
         recording.save()
     }
@@ -190,14 +192,17 @@ final class RecordMemory: XCTestCase {
         }
     }
 
-    private func pageRead(_ run: Run, browser: Bool, reading: WebsiteReading, seen: String?, seenPID: Int32?, moment: AppMemoryContext) {
+    /// isFocusOutsidePage goes into the case only: the Swift code has no such field and reads the page the same either way.
+    private func pageRead(_ run: Run, browser: Bool, reading: WebsiteReading, seen: String?, seenPID: Int32?, moment: AppMemoryContext,
+                          isFocusOutsidePage: Bool? = nil) {
         let restore = browser
             ? run.tracker.websiteRead(reading, actualFrontmostAppID: seen, actualBrowserPID: seenPID, currentSourceID: run.current,
                                       context: moment, slotOfSource: slotOf)
             : run.tracker.programRead(reading, actualFrontmostAppID: seen, actualTerminalPID: seenPID, currentSourceID: run.current,
                                       context: moment, slotOfSource: slotOf)
         let readingJSON = obj(["pid": .int(Int(reading.pid)), "generation": .int(reading.generation), "sequence": .int(reading.sequence),
-                               "context": contextJSON(reading.context), "paneID": str(reading.paneID)])
+                               "context": contextJSON(reading.context), "paneID": str(reading.paneID),
+                               "isFocusOutsidePage": isFocusOutsidePage.map(J.bool) ?? .null])
         finish(run, ["event": "pageRead", "kind": .string(browser ? "browser" : "terminal"), "reading": readingJSON, "seenApp": str(seen),
                      "seenPID": seenPID.map { .int(Int($0)) } ?? .null, "current": str(run.current), "moment": momentJSON(moment),
                      "slotOfSource": slotOfSourceJSON], restore)
@@ -403,6 +408,52 @@ final class RecordMemory: XCTestCase {
             run.tracker.forgetAll()
             finish(run, ["event": "forgetAll"], .none)
             appActivated(run, app: Self.chat, seen: nil, isRegular: true, moment: AppMemoryContext())
+            save(recording, "manual", run, start: start)
+        }
+    }
+
+    /// A new tab has no rule; the trigger key changes the source, then a page with a rule is read. Pressed in the
+    /// address bar first, then in the page. Added after the first recording, so these go last and no id moves.
+    private func recordAddressBar(_ recording: Recording) {
+        let settings = AppActivationSettings(remembersPerApp: true, restoresAfterPasswordField: true,
+                                             slotIDs: Set(Self.slots.map(InputRole.init(rawValue:))),
+                                             websiteRules: [WebsiteRule(domain: "example.com", target: .slot(.chinese))])
+        for isInAddressBar in [true, false] {
+            let (run, start) = begin(settings, front: Self.editor, current: Self.abc)
+            appActivated(run, app: Self.safari, seen: nil, isRegular: true, moment: AppMemoryContext())
+            let generation = run.tracker.activationGeneration
+            pageRead(run, browser: true, reading: WebsiteReading(pid: 101, generation: generation, sequence: 1, context: .noRule),
+                     seen: nil, seenPID: nil, moment: AppMemoryContext(), isFocusOutsidePage: isInAddressBar ? true : nil)
+            run.at += 1
+            triggerConfirmed(run, Self.hiragana, seen: Self.safari, isRegular: true, moment: AppMemoryContext())
+            run.at += 1
+            pageRead(run, browser: true, reading: WebsiteReading(pid: 101, generation: generation, sequence: 2, context: .rule("example.com")),
+                     seen: nil, seenPID: nil, moment: AppMemoryContext())
+            save(recording, "manual", run, start: start)
+        }
+    }
+
+    /// A rule's key with é as U+00E9, the page's or program's key with e and U+0301. Added after the first
+    /// recording, so these go last and no id moves.
+    private func recordTwoSpellings(_ recording: Recording) {
+        let slotIDs = Set(Self.slots.map(InputRole.init(rawValue:)))
+        do {
+            let settings = AppActivationSettings(remembersPerApp: true, restoresAfterPasswordField: true, slotIDs: slotIDs,
+                                                 websiteRules: [WebsiteRule(domain: "caf\u{00E9}.com", target: .slot(.chinese))])
+            let (run, start) = begin(settings, front: Self.editor, current: Self.abc)
+            appActivated(run, app: Self.safari, seen: nil, isRegular: true, moment: AppMemoryContext())
+            let reading = WebsiteReading(pid: 101, generation: run.tracker.activationGeneration, sequence: 1, context: .rule("cafe\u{0301}.com"))
+            pageRead(run, browser: true, reading: reading, seen: nil, seenPID: nil, moment: AppMemoryContext())
+            save(recording, "manual", run, start: start)
+        }
+        do {
+            let settings = AppActivationSettings(remembersPerApp: true, restoresAfterPasswordField: true, slotIDs: slotIDs,
+                                                 programRules: [ProgramRule(name: "caf\u{00E9}", target: .slot(.english))])
+            let (run, start) = begin(settings, front: Self.chat, current: Self.pinyin)
+            appActivated(run, app: Self.ghostty, seen: nil, isRegular: true, moment: AppMemoryContext())
+            let reading = WebsiteReading(pid: 201, generation: run.tracker.activationGeneration, sequence: 1, context: .rule("cafe\u{0301}"),
+                                         paneID: "%1")
+            pageRead(run, browser: false, reading: reading, seen: nil, seenPID: nil, moment: AppMemoryContext())
             save(recording, "manual", run, start: start)
         }
     }

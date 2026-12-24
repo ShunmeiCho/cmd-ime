@@ -1,4 +1,4 @@
-// 规则（优先级）: what an app, page or program in front selects, recorded from AppActivationSettings,
+// 规则: what an app, page or program in front selects, recorded from AppActivationSettings,
 // WebsiteRuleMatcher, ProgramName and the app catalogs.
 
 import Foundation
@@ -10,16 +10,18 @@ final class RecordRules: XCTestCase {
 
     func testRecord() throws {
         try requireRecording()
-        let recording = Recording(className: "规则（优先级）", file: "rules.jsonl", prefix: "rules",
+        let recording = Recording(className: "规则", file: "rules.jsonl", prefix: "rules",
                                   recorder: "crates/recorder/RulesRecorder.swift", seed: Self.seed)
         var random = Random(seed: Self.seed)
         recordCatalogs(recording)
         recordManual(recording)
         AddressCases.record(recording)
         recordRandom(recording, &random)
+        AddressCases.shellTitles(recording)
+        recordTwoSpellings(recording)
         let tables = BrowserCatalog.engines.count + LauncherCatalog.bundleIDs.count + TerminalCatalog.bundleIDs.count
         precondition(recording.count(of: "constant") == tables)
-        precondition(recording.count(of: "constant") == recording.constantRows)
+        precondition(recording.count(of: "constant") == recording.constantRows + TerminalCatalog.bundleIDs.count)
         precondition(recording.count(of: "random") >= 500)
         recording.save()
     }
@@ -92,6 +94,41 @@ final class RecordRules: XCTestCase {
         recording.add(kind, "rules.programContext", obj(["program": str(program), "rules": input]), ok(context))
     }
 
+    // MARK: The same letters stored two ways
+
+    /// é as U+00E9 or as e and U+0301, in a rule and in what is looked up. Added after the first recording, so these
+    /// go last and no earlier case changes its id.
+    private func recordTwoSpellings(_ recording: Recording) {
+        let cafe = "caf\u{00E9}", cafeApart = "cafe\u{0301}"
+        for (stored, given) in [(cafe, cafeApart), (cafeApart, cafe)] {
+            let rules = [ProgramRule(name: stored, target: .slot(.english))]
+            var config = SwitcherConfig.default
+            config.programRules = rules
+            let (back, input) = MadeUp.trip(config)
+            let (rule, ruleJSON) = roundTrip(ProgramRule(name: given, target: .keepAsIs))
+            recording.add("manual", "rules.setProgram", obj(["config": input, "rule": ruleJSON]),
+                          ok(obj(["config": J.encoded(back.setting(rule))])))
+            recording.add("manual", "rules.removeProgram", obj(["config": input, "name": .string(given)]),
+                          ok(obj(["config": J.encoded(back.removingProgramRule(for: given))])))
+            programContext(recording, "manual", program: given, rules: rules)
+        }
+        for (stored, given) in [(cafe + ".com", cafeApart + ".com"), (cafeApart + ".com", cafe + ".com")] {
+            var config = SwitcherConfig.default
+            config.websiteRules = [WebsiteRule(domain: stored, target: .slot(.english))]
+            let (back, input) = MadeUp.trip(config)
+            let (rule, ruleJSON) = roundTrip(WebsiteRule(domain: given, target: .keepAsIs))
+            recording.add("manual", "rules.setWebsite", obj(["config": input, "rule": ruleJSON]),
+                          ok(obj(["config": J.encoded(back.setting(rule))])))
+            recording.add("manual", "rules.removeWebsite", obj(["config": input, "domain": .string(given)]),
+                          ok(obj(["config": J.encoded(back.removingWebsiteRule(for: given))])))
+        }
+        // Two rules for café.com, one of each spelling and of another kind, so the answer tells which won.
+        for (first, second) in [(cafeApart + ".com", cafe + ".com"), (cafe + ".com", cafeApart + ".com")] {
+            forHost(recording, "manual", host: cafe + ".com",
+                    rules: [WebsiteRule(domain: first, target: .keepAsIs), WebsiteRule(domain: second, target: .slot(.english))])
+        }
+    }
+
     // MARK: Catalogs, entry by entry in the order the source lists them
 
     private func ordered(_ ids: some Collection<String>, in source: SourceFile, after declaration: String) -> [(String, String)] {
@@ -110,19 +147,19 @@ final class RecordRules: XCTestCase {
                              "isMeasured": .bool(BrowserCatalog.isMeasured(id))])
             browserRows.append(value)
             recording.constant("catalog.app", obj(["app": .string(id), "schemes": .array([])]), catalogApp(id, schemes: []),
-                               place: place, value: value)
+                               table: "浏览器", place: place, line: browsers.text(at: place))
         }
-        let launchers = ordered(LauncherCatalog.bundleIDs, in: SourceFile("Sources/KeyboardSwitcherCore/LauncherCatalog.swift"),
-                                after: "static let bundleIDs:")
+        let launcherSource = SourceFile("Sources/KeyboardSwitcherCore/LauncherCatalog.swift")
+        let launchers = ordered(LauncherCatalog.bundleIDs, in: launcherSource, after: "static let bundleIDs:")
         for (id, place) in launchers {
             recording.constant("catalog.app", obj(["app": .string(id), "schemes": .array([])]), catalogApp(id, schemes: []),
-                               place: place, value: .string(id))
+                               table: "启动器", place: place, line: launcherSource.text(at: place))
         }
+        // The terminals are not one of the tables constants.tsv lists; their cases stay.
         let terminals = ordered(TerminalCatalog.bundleIDs, in: SourceFile("Sources/KeyboardSwitcherCore/TerminalSurface.swift"),
                                 after: "static let bundleIDs:")
-        for (id, place) in terminals {
-            recording.constant("catalog.app", obj(["app": .string(id), "schemes": .array([])]), catalogApp(id, schemes: []),
-                               place: place, value: .string(id))
+        for (id, _) in terminals {
+            recording.add("constant", "catalog.app", obj(["app": .string(id), "schemes": .array([])]), catalogApp(id, schemes: []))
         }
         recording.add("manual", "catalog.tables", obj([:]), ok(obj([
             "browsers": .array(browserRows), "launchers": list(launchers.map(\.0)), "terminals": list(terminals.map(\.0)),
