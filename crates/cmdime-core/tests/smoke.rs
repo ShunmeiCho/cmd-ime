@@ -63,3 +63,23 @@ fn an_app_comes_back_with_the_source_it_had() {
     assert_eq!(answers[3]["restore"], json!({ "kind": "select", "sourceID": "pinyin" }));
     assert_eq!(answers[3]["view"]["remembered"], json!({ "editor": "pinyin", "mail": "abc" }));
 }
+
+#[test]
+fn a_tap_that_switches_ends_the_chance_of_a_space_the_last_switch_left() {
+    let binding = json!({
+        "enabled": true, "action": { "type": "switchInputSource", "role": "english" },
+        "trigger": ok("shortcut.oneShot", json!({ "keyCode": 55 })),
+    });
+    let letter = json!({ "step": "down", "key": 0, "flags": 0, "at": 2.0, "typed": "a" });
+    let after = json!({ "step": "armSpace", "direction": "intoLatin", "before": "han" });
+    let tap = [
+        json!({ "step": "flags", "key": 55, "flags": 0x10_0008, "at": 1.0 }),
+        json!({ "step": "flags", "key": 55, "flags": 0, "at": 1.05 }),
+    ];
+    let fate = |steps: &[Value]| {
+        let answers = ok("gesture.replay", json!({ "bindings": [binding], "steps": steps }));
+        answers.as_array().unwrap().last().unwrap()["fate"].clone()
+    };
+    assert_eq!(fate(&[after.clone(), letter.clone()]), "spaceFirst");
+    assert_eq!(fate(&[after, tap[0].clone(), tap[1].clone(), letter]), "pass");
+}

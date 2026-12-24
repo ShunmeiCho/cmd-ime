@@ -357,7 +357,17 @@ impl Arbiter {
         }
         let epoch = self.pending_epoch.take();
         let key_code = self.taps.take_pending()?;
-        self.tap_binding(key_code, Gesture::Tap).map(|binding| Fired { binding, epoch })
+        self.tapped(key_code, Gesture::Tap, epoch)
+    }
+
+    /// Carries out what a tap is bound to. A switch on its way ends the last switch's chance of a
+    /// space.
+    fn tapped(&mut self, key_code: i64, gesture: Gesture, epoch: Option<u64>) -> Option<Fired> {
+        let binding = self.tap_binding(key_code, gesture)?;
+        if matches!(self.bindings[binding].action.kind, ActionType::SwitchInputSource | ActionType::ToggleSlots) {
+            self.auto_space.cancel();
+        }
+        Some(Fired { binding, epoch })
     }
 
     fn tap_binding(&self, key_code: i64, gesture: Gesture) -> Option<usize> {
@@ -447,13 +457,13 @@ impl Arbiter {
             TapOutcome::Tap(key) => {
                 self.pending_epoch = None;
                 self.deadline = None;
-                verdict.fire(self.tap_binding(key, Gesture::Tap).map(|binding| Fired { binding, epoch }));
+                verdict.fire(self.tapped(key, Gesture::Tap, epoch));
             }
             TapOutcome::DoubleTap(key) => {
                 let epoch = if self.pending_epoch == epoch { epoch } else { None };
                 self.pending_epoch = None;
                 self.deadline = None;
-                verdict.fire(self.tap_binding(key, Gesture::DoubleTap).map(|binding| Fired { binding, epoch }));
+                verdict.fire(self.tapped(key, Gesture::DoubleTap, epoch));
             }
             TapOutcome::Wait => {
                 let has_single_tap = self.tap_binding(key_code, Gesture::Tap).is_some();
