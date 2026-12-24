@@ -301,21 +301,27 @@ impl Document {
             fs::write(sink::stop_file(path), "").map_err(|error| error.to_string())?;
             return self.wait_until_gone();
         }
-        if typing {
-            bring_to_front(self.top)?;
-            wait(Duration::from_millis(300));
-            let save = (self.host == "notepad").then_some(KEY_S);
-            for key in save.into_iter().chain(Some(KEY_W)) {
-                self.focused(uia, Depth::Full)?;
-                input::chord(&[LEFT_CONTROL, key]);
-                wait(Duration::from_millis(700));
-            }
-        }
+        let typed = if typing { self.close_by_keys(uia) } else { Ok(()) };
         let still_ours = || self.is_open() && title_of(self.top).contains(&self.mark);
         if self.is_open() && (self.role == Role::Main || still_ours()) {
             close(self.top);
         }
-        self.wait_until_gone()
+        match (self.wait_until_gone(), typed) {
+            (Err(left), Err(why)) => Err(format!("{left}: {why}")),
+            (gone, _) => gone,
+        }
+    }
+
+    fn close_by_keys(&self, uia: &Uia) -> Result<(), String> {
+        bring_to_front(self.top)?;
+        wait(Duration::from_millis(300));
+        let save = (self.host == "notepad").then_some(KEY_S);
+        for key in save.into_iter().chain(Some(KEY_W)) {
+            self.focused(uia, Depth::Full)?;
+            input::chord(&[LEFT_CONTROL, key]);
+            wait(Duration::from_millis(700));
+        }
+        Ok(())
     }
 
     fn wait_until_gone(&self) -> Result<(), String> {
