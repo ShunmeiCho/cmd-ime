@@ -718,13 +718,8 @@ struct CLI {
     }
 
     func loadConfig(from store: ConfigStore) throws -> SwitcherConfig {
-        let result = try store.loadOrRecover()
-        if let backupURL = result.recoveredBackupURL {
-            fputs(
-                "warning: config was unreadable; backed it up to \(backupURL.path) and reset to defaults.\n",
-                stderr
-            )
-        } else if result.config.unreadableBindingCount > 0 {
+        let result = try store.loadWithoutRecovering()
+        if result.config.unreadableBindingCount > 0 {
             fputs(
                 "warning: \(result.config.unreadableBindingCount) binding(s) in the config were "
                     + "use an action this version does not have (from a newer CmdIME, or since removed) "

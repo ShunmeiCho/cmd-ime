@@ -23,9 +23,13 @@ public struct ConfigLoadResult: Equatable, Sendable {
 
 public enum ConfigStoreError: Error, LocalizedError {
     case backupFailed(URL, underlying: any Error)
+    /// The file is there and cannot be used. Nothing on disk was touched.
+    case unreadable(URL, reason: String)
 
     public var errorDescription: String? {
         switch self {
+        case let .unreadable(url, reason):
+            "cannot use the settings file \(url.path): \(reason)"
         case let .backupFailed(url, underlying):
             CoreLocalization.text("Could not back up previous settings to %@: %@", String(describing: url.path), String(describing: underlying.localizedDescription))
         }
@@ -93,6 +97,53 @@ public struct ConfigStore: Sendable {
             try? save(recovered)
             return ConfigLoadResult(config: recovered, recoveredBackupURL: backupURL)
         }
+    }
+
+    /// Loads the config for a command run by hand, and never writes. A file that is there and cannot
+    /// be used is an error for the user to fix, not a reason to replace it: the running app picks up
+    /// whatever is on disk, so a replacement here would reset the app too.
+    public func loadWithoutRecovering() throws -> ConfigLoadResult {
+        let data: Data
+        do {
+            data = try Data(contentsOf: url)
+        } catch let error as CocoaError where error.code == .fileReadNoSuchFile {
+            return ConfigLoadResult(config: .default, recoveredBackupURL: nil, isFirstRun: true)
+        } catch {
+            throw ConfigStoreError.unreadable(url, reason: Self.oneLine(error.localizedDescription))
+        }
+        do {
+            let original = try JSONDecoder().decode(SwitcherConfig.self, from: data)
+            return ConfigLoadResult(
+                config: original.migrated(),
+                recoveredBackupURL: nil,
+                migratedFromVersion: original.version < SwitcherConfig.currentVersion ? original.version : nil
+            )
+        } catch {
+            throw ConfigStoreError.unreadable(url, reason: Self.reason(for: error, in: data))
+        }
+    }
+
+    private static func reason(for error: any Error, in data: Data) -> String {
+        guard !data.isEmpty else { return "invalid JSON (the file is empty)" }
+        do {
+            _ = try JSONSerialization.jsonObject(with: data, options: .fragmentsAllowed)
+        } catch {
+            let detail = (error as NSError).userInfo[NSDebugDescriptionErrorKey] as? String
+            return oneLine("invalid JSON (\(detail ?? error.localizedDescription))")
+        }
+        let context: DecodingError.Context? = switch error as? DecodingError {
+        case let .typeMismatch(_, context), let .valueNotFound(_, context), let .keyNotFound(_, context),
+             let .dataCorrupted(context): context
+        default: nil
+        }
+        guard let context else { return oneLine(error.localizedDescription) }
+        let path = context.codingPath.map { $0.intValue.map(String.init) ?? $0.stringValue }.joined(separator: ".")
+        return oneLine("\(path.isEmpty ? "the top level" : path) has the wrong shape (\(context.debugDescription))")
+    }
+
+    /// The command line prints the reason on the line that names the file.
+    private static func oneLine(_ text: String) -> String {
+        text.split(whereSeparator: \.isNewline).joined(separator: " ")
     }
 
     private func backUpUnreadableFile() throws -> URL {
