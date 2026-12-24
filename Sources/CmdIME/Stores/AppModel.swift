@@ -640,39 +640,19 @@ final class AppModel: ObservableObject {
 
     private lazy var updateCard = UpdateCardController(model: self)
 
-    private static let systemBadgeHiddenByCmdIMEKey = "systemInputBadgeHiddenByCmdIME"
+    private let systemBadge = SystemInputBadge()
     /// Set by Quit CmdIME on the General page; applied once the quit really goes through.
     private var restoresSystemBadgeOnExit = false
 
     /// The process is exiting (AppDelegate.applicationWillTerminate).
     func willTerminate() {
-        if restoresSystemBadgeOnExit { syncSystemInputIndicator(bubbleOn: false) }
+        if restoresSystemBadgeOnExit { try? systemBadge.restoreBeforeQuitting() }
     }
 
-    /// The only system-wide preference CmdIME writes: macOS's own input source badge (macOS 14+)
-    /// stays hidden while the switch indicator is on and comes back when it goes off. A flag in the
-    /// app's defaults records that CmdIME hid it, so a badge the user hid by hand is never restored.
-    func syncSystemInputIndicator(bubbleOn: Bool? = nil, reportsFailure: Bool = false) {
-        guard #available(macOS 14, *) else { return }
-        let defaults = UserDefaults.standard
-        let isHidden = SystemInputIndicator.isHidden()
-        if !isHidden { defaults.removeObject(forKey: Self.systemBadgeHiddenByCmdIMEKey) }
-        let action = SystemInputIndicator.sync(
-            bubbleOn: bubbleOn ?? config.showSwitchIndicator,
-            isHidden: isHidden,
-            hiddenByCmdIME: defaults.bool(forKey: Self.systemBadgeHiddenByCmdIMEKey)
-        )
+    /// macOS's own input source badge follows the switch indicator; `SystemInputBadge` decides how.
+    func syncSystemInputIndicator(reportsFailure: Bool = false) {
         do {
-            switch action {
-            case .keep:
-                return
-            case .hide:
-                try SystemInputIndicator.setHidden(true)
-                defaults.set(true, forKey: Self.systemBadgeHiddenByCmdIMEKey)
-            case .restore:
-                try SystemInputIndicator.setHidden(false)
-                defaults.removeObject(forKey: Self.systemBadgeHiddenByCmdIMEKey)
-            }
+            try systemBadge.sync(bubbleOn: config.showSwitchIndicator)
         } catch {
             guard reportsFailure else { return }
             boardNotice = .failed(
