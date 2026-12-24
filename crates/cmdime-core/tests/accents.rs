@@ -78,6 +78,15 @@ fn a_website_rule_covers_a_subdomain_whichever_way_it_is_written() {
 }
 
 #[test]
+fn a_herdr_machine_is_known_by_its_host_and_this_one_left_out_whichever_way_it_is_written() {
+    for (host, title) in BOTH_WAYS {
+        let machines = json!([{ "id": "m7", "label": "x", "target": format!("me@{host}.local"), "isEnabled": true, "isSelected": false }]);
+        assert_eq!(ok("herdr.machine", json!({ "name": title, "machines": machines })), "m7");
+        assert_eq!(ok("herdr.machine", json!({ "name": title, "local": host, "machines": machines })), Value::Null);
+    }
+}
+
+#[test]
 fn a_herdr_machine_is_known_by_its_label_whichever_way_it_is_written() {
     // rules-m-0283
     let machines = json!([{ "id": "m7", "label": COMPOSED, "target": "x", "isEnabled": true, "isSelected": false }]);
