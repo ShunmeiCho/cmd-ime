@@ -71,6 +71,18 @@ public struct AppMemoryTracker: Equatable, Sendable {
     var lastSourceID: String?
     /// The source that was current before the pending restore, kept while that restore is pending.
     var sourceBeforeRestore: String?
+    /// The last source that was not an intermediate step of a switch on its way, nor one macOS
+    /// forced under a password field.
+    var settledSourceID: String?
+
+    /// The app a launcher panel opened over, and the source it had then.
+    struct UnderPanel: Equatable, Sendable {
+        let appID: String
+        let surface: Surface?
+        let sourceID: String
+    }
+
+    var underPanel: UnderPanel?
 
     /// Counts every change of `frontmostAppID` and of the website rules. A website read carries the
     /// value it was made under, so a result for a browser already left, left and come back to, or
@@ -155,6 +167,8 @@ public struct AppMemoryTracker: Equatable, Sendable {
         /// applies. False for a pane that came into focus inside a terminal already in front,
         /// where a program without a rule changes nothing.
         let fallsBackToApp: Bool
+        /// The source the app had before the launcher panel that just closed, if one did.
+        var sourceBeforePanel: String?
     }
 
     /// `frontBrowserPID` when the app in front as following starts is a browser, `frontTerminalPID`
@@ -267,6 +281,7 @@ public struct AppMemoryTracker: Equatable, Sendable {
             return
         }
         guard !context.isOwnSwitchPending else { return }
+        settledSourceID = sourceID
         // macOS repeats the current source on focus changes; the forced one repeated is not a choice.
         guard !isForced(sourceID, in: frontmostAppID) else { return }
         forced = nil
@@ -297,6 +312,7 @@ public struct AppMemoryTracker: Equatable, Sendable {
         let wasAskedByWebsiteRule = isWebsiteSwitchInFlight
         isWebsiteSwitchInFlight = false
         guard !context.isSecureInputInFrontmostApp else { return }
+        settledSourceID = sourceID
         forced = nil
         beforeForced = nil
         // A browser's memory holds what was used on pages without a rule only, and a terminal's
@@ -323,6 +339,7 @@ public struct AppMemoryTracker: Equatable, Sendable {
         let surface = Surface(browserPID: browserPID, terminalPID: terminalPID)
         if let actual = actualFrontmostAppID, !isInFront(actual, surface: surface),
            isRegularApp || actual == ownAppID {
+            _ = takeSourceBeforePanel(arrivingIn: actual, surface: surface, from: settledSourceID)
             frontmostChanged(to: actual, surface: surface)
             forced = nil
             beforeForced = nil
@@ -405,8 +422,15 @@ public struct AppMemoryTracker: Equatable, Sendable {
            let currentSourceID, !isForced(currentSourceID, in: frontmostAppID) {
             remember(currentSourceID, for: frontmostAppID)
         }
+        // Under a trigger in flight or a password field the current source is not what the app had.
+        let isSourceSettled = !context.isTriggerPending && !context.isSecureInputInFrontmostApp
+        let sourceBeforePanel = takeSourceBeforePanel(
+            arrivingIn: appID, surface: surface,
+            from: isSourceSettled ? sourceBeforeRestore ?? currentSourceID : nil
+        )
         frontmostChanged(to: appID, surface: surface)
         lastSourceID = currentSourceID ?? lastSourceID
+        if isSourceSettled, !context.isRestorePending { settledSourceID = currentSourceID ?? settledSourceID }
         beforeForced = nil
         // An app that holds secure input as it comes to the front may have had its source forced
         // before this call, or kept the ASCII source it arrived with; neither is a choice.
@@ -424,12 +448,14 @@ public struct AppMemoryTracker: Equatable, Sendable {
         // it only records the page.
         let holdsForWebsite = canRestore && surfaceWatch != nil
         if holdsForWebsite {
-            websiteHold = WebsiteHold(arrivalSourceID: arrivalSourceID, fallsBackToApp: true)
+            websiteHold = WebsiteHold(
+                arrivalSourceID: arrivalSourceID, fallsBackToApp: true, sourceBeforePanel: sourceBeforePanel
+            )
         } else if context.isTriggerPending, surfaceWatch != nil {
             contextOnlyGeneration = activationGeneration
         }
         let target = canRestore && !holdsForWebsite
-            ? settings.target(for: appID, rememberedSourceID: remembered[appID])
+            ? target(for: appID, sourceBeforePanel: sourceBeforePanel)
             : .none
         switch target {
         case .source(let sourceID) where sourceID != arrivalSourceID:
@@ -449,6 +475,33 @@ public struct AppMemoryTracker: Equatable, Sendable {
         return .none
     }
 
+    /// What to select in `appID` as it comes to the front. An app with no rule, memory or default
+    /// slot has no target of its own, so nothing would undo what a launcher panel switched to: it
+    /// gets the source from before the panel back. "Keep as is" is left alone here too.
+    func target(for appID: String, sourceBeforePanel: String?) -> AppActivationTarget {
+        let own = settings.target(for: appID, rememberedSourceID: remembered[appID])
+        guard own == .none, let sourceBeforePanel, !settings.leavesSourceAlone(in: appID) else { return own }
+        return .source(sourceBeforePanel)
+    }
+
+    /// Call before the app in front changes to `appID`. A launcher opening notes the app underneath
+    /// and the source it had (`sourceID`; nil when that is not known). Any other app coming
+    /// forward ends the panel, and gets that source when it is the app that was underneath.
+    private mutating func takeSourceBeforePanel(
+        arrivingIn appID: String, surface: Surface?, from sourceID: String?
+    ) -> String? {
+        guard !LauncherCatalog.isLauncher(appID) else {
+            // One launcher over another still covers the same app.
+            if underPanel == nil, let frontmostAppID, !LauncherCatalog.isLauncher(frontmostAppID), let sourceID {
+                underPanel = UnderPanel(appID: frontmostAppID, surface: frontSurface, sourceID: sourceID)
+            }
+            return nil
+        }
+        defer { underPanel = nil }
+        guard let underPanel, underPanel.appID == appID, underPanel.surface == surface else { return nil }
+        return underPanel.sourceID
+    }
+
     public mutating func forget(_ appID: String) {
         remembered[appID] = nil
     }
@@ -458,6 +511,7 @@ public struct AppMemoryTracker: Equatable, Sendable {
         forced = nil
         beforeForced = nil
         sourceBeforeRestore = nil
+        underPanel = nil
     }
 
     mutating func markForced(_ sourceID: String, replacing previousSourceID: String?, at time: TimeInterval) {

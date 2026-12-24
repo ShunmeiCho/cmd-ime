@@ -161,6 +161,7 @@ public struct AppActivationSettings: Equatable, Sendable {
     public var isAnythingOn: Bool {
         remembersPerApp || !rules.isEmpty || defaultSlot != nil || restoresAfterPasswordField
             || !websiteTargets.isEmpty || (!programRulesPaused && !programRules.isEmpty)
+            || launcherSlot.map { slotIDs.contains($0) } == true
     }
 
     /// Whether the pages of browser `appID` are read: only with a website rule to apply, and never
