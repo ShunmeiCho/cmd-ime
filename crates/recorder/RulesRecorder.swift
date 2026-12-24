@@ -15,6 +15,7 @@ final class RecordRules: XCTestCase {
         var random = Random(seed: Self.seed)
         recordCatalogs(recording)
         recordManual(recording)
+        AddressCases.record(recording)
         recordRandom(recording, &random)
         let tables = BrowserCatalog.engines.count + LauncherCatalog.bundleIDs.count + TerminalCatalog.bundleIDs.count
         precondition(recording.count(of: "constant") == tables)
