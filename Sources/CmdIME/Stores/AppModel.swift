@@ -1075,10 +1075,8 @@ final class AppModel: ObservableObject {
             // shows the same as the settings window's update bar without taking focus.
             // The permission prompt can sit for a while: the user may have turned this off or skipped
             // the version meanwhile.
-            let isStillWanted = { @MainActor [weak self] in
-                self.map {
-                    UpdateReminderPolicy.shouldNotify(latest: result.latestVersion, current: currentVersion, state: $0.reminderState)
-                } ?? false
+            let isStillWanted: @MainActor () -> Bool = {
+                UpdateReminderPolicy.shouldNotify(latest: result.latestVersion, current: currentVersion, state: self.reminderState)
             }
             if !(await UpdateNotification.post(version: result.latestVersion, headline: result.notes.headline,
                                                releaseURL: result.releaseURL, isStillWanted: isStillWanted)) {
