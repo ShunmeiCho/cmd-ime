@@ -86,10 +86,10 @@ enum AddressCases {
 
     private static func titles(_ recording: Recording) {
         let titles = [
-            "junming: keyboard", "venus: a: b", "venus:keyboard", ": x", " venus: x", "ve nus: x", "venus : x",
-            "venus:  x", "venus: ", "venus:", "", "keyboard", "a b: c: d", "venus\u{00A0}x: y", "a\u{3000}b: c",
+            "cedar: keyboard", "maple: a: b", "maple:keyboard", ": x", " maple: x", "ma ple: x", "maple : x",
+            "maple:  x", "maple: ", "maple:", "", "keyboard", "a b: c: d", "maple\u{00A0}x: y", "a\u{3000}b: c",
             "a\u{0085}b: c", "a\u{200B}b: c", "a\u{180E}b: c", "a\u{FEFF}b: c", "a\tb: c", "a\nb: c", "a\r\nb: c",
-            "venus:\u{0020}\u{0301}x", "venus\u{0301}: x", "日本: x", "\u{1F642}: x", "a:\u{00A0}b", "a\u{FF1A} b",
+            "maple:\u{0020}\u{0301}x", "maple\u{0301}: x", "日本: x", "\u{1F642}: x", "a:\u{00A0}b", "a\u{FF1A} b",
             "\u{2170}: x", "a\u{2028}b: c",
         ]
         titles.forEach { title(recording, $0) }
@@ -114,36 +114,36 @@ enum AddressCases {
         func machine(_ id: String, _ label: String, _ target: String, enabled: Bool = true, selected: Bool = false) -> HerdrMachine {
             HerdrMachine(id: id, label: label, target: target, isEnabled: enabled, isSelected: selected)
         }
-        let venus = machine("m1", "venus", "venus")
+        let maple = machine("m1", "maple", "maple")
         let mars = machine("m2", "Mars", "user@mars.lan:22")
         let cases: [(String, String, String?, [HerdrMachine])] = [
-            ("the title names this Mac", "venus", "venus", [venus]),
-            ("a label", "venus", "mac", [venus, mars]),
-            ("a label, no local name", "venus", nil, [venus]),
-            ("a short host", "mars", "mac", [venus, mars]),
+            ("the title names this Mac", "maple", "maple", [maple]),
+            ("a label", "maple", "mac", [maple, mars]),
+            ("a label, no local name", "maple", nil, [maple]),
+            ("a short host", "mars", "mac", [maple, mars]),
             ("the label is case sensitive", "mars", "mac", [machine("m2", "Mars", "x")]),
-            ("user and domain", "venus", nil, [machine("m3", "v", "user@venus.lan")]),
-            ("a port", "venus", nil, [machine("m3", "v", "venus:2222")]),
-            ("two at signs", "venus", nil, [machine("m3", "v", "a@b@venus.x")]),
-            ("a trailing dot", "venus", nil, [machine("m3", "v", "venus.")]),
-            ("a leading dot", "", nil, [machine("m3", "v", ".venus")]),
-            ("only an at sign", "venus", nil, [machine("m3", "v", "@venus")]),
-            ("a trailing at sign", "", nil, [machine("m3", "v", "venus@")]),
+            ("user and domain", "maple", nil, [machine("m3", "v", "user@maple.lan")]),
+            ("a port", "maple", nil, [machine("m3", "v", "maple:2222")]),
+            ("two at signs", "maple", nil, [machine("m3", "v", "a@b@maple.x")]),
+            ("a trailing dot", "maple", nil, [machine("m3", "v", "maple.")]),
+            ("a leading dot", "", nil, [machine("m3", "v", ".maple")]),
+            ("only an at sign", "maple", nil, [machine("m3", "v", "@maple")]),
+            ("a trailing at sign", "", nil, [machine("m3", "v", "maple@")]),
             ("an empty target", "", nil, [machine("m3", "v", "")]),
             ("a bracketed address", "[", nil, [machine("m3", "v", "[::1]:22")]),
             ("an address after the user", "user@[fe80", nil, [machine("m3", "v", "user@[fe80::1]")]),
-            ("two named", "venus", nil, [venus, machine("m4", "venus", "other")]),
-            ("label of one, host of another", "venus", nil, [venus, machine("m4", "x", "venus.lan")]),
-            ("a disabled named one, one selected", "venus", nil,
-             [machine("m1", "venus", "venus", enabled: false), machine("m5", "e", "e", selected: true)]),
-            ("none named, one selected", "pluto", nil, [venus, machine("m5", "e", "e", selected: true)]),
+            ("two named", "maple", nil, [maple, machine("m4", "maple", "other")]),
+            ("label of one, host of another", "maple", nil, [maple, machine("m4", "x", "maple.lan")]),
+            ("a disabled named one, one selected", "maple", nil,
+             [machine("m1", "maple", "maple", enabled: false), machine("m5", "e", "e", selected: true)]),
+            ("none named, one selected", "pluto", nil, [maple, machine("m5", "e", "e", selected: true)]),
             ("none named, two selected", "pluto", nil,
              [machine("m5", "e", "e", selected: true), machine("m6", "f", "f", selected: true)]),
             ("none named, the selected one disabled", "pluto", nil, [machine("m5", "e", "e", enabled: false, selected: true)]),
-            ("none named, none selected", "pluto", nil, [venus, mars]),
-            ("no machines", "venus", nil, []),
+            ("none named, none selected", "pluto", nil, [maple, mars]),
+            ("no machines", "maple", nil, []),
             ("a composed and a decomposed label", "cafe\u{0301}", nil, [machine("m7", "caf\u{00E9}", "x")]),
-            ("a combining mark after the at sign", "\u{0301}venus", nil, [machine("m8", "x", "x@\u{0301}venus")]),
+            ("a combining mark after the at sign", "\u{0301}maple", nil, [machine("m8", "x", "x@\u{0301}maple")]),
         ]
         for (name, title, local, list) in cases {
             let input = obj(["name": .string(title), "local": str(local), "machines": .array(list.map(machineJSON))])

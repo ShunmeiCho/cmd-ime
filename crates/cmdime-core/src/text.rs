@@ -135,11 +135,11 @@ mod tests {
 
     #[test]
     fn a_separator_with_a_mark_on_it_does_not_separate() {
-        assert_eq!(before("venus: x: y", ": "), Some("venus"));
-        assert_eq!(before("venus: \u{301}x: y", ": "), Some("venus: \u{301}x"));
-        assert_eq!(before("venus", ": "), None);
-        assert_eq!(after_last("a@b@venus", "@"), "venus");
-        assert_eq!(after_last("x@\u{301}venus", "@"), "x@\u{301}venus");
+        assert_eq!(before("maple: x: y", ": "), Some("maple"));
+        assert_eq!(before("maple: \u{301}x: y", ": "), Some("maple: \u{301}x"));
+        assert_eq!(before("maple", ": "), None);
+        assert_eq!(after_last("a@b@maple", "@"), "maple");
+        assert_eq!(after_last("x@\u{301}maple", "@"), "x@\u{301}maple");
     }
 
     #[test]
