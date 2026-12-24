@@ -39,13 +39,26 @@ pub fn upper(text: &str) -> String {
 }
 
 /// The text with the case taken out, the way Foundation compares without case: ß, ẞ and SS all become
-/// ss. Going through the capitals finds the letters that share one, except the dotless i, whose capital
-/// is that of another letter.
+/// ss. Going through the capitals finds the letters that share one. Left as they are: the dotless i, whose
+/// capital is that of another letter, and what Foundation does not fold, which is old shapes of Cyrillic
+/// letters and everything beyond the first 65,536 code points. A Greek letter with an iota below keeps it.
 fn without_case(text: &str) -> String {
-    let fold = |c: char| c.to_lowercase().flat_map(char::to_uppercase).flat_map(char::to_lowercase);
     let mut folded = String::with_capacity(text.len());
     for c in text.chars() {
-        if c == '\u{131}' { folded.push(c) } else { folded.extend(fold(c)) }
+        match c {
+            '\u{131}' | '\u{1c80}'..='\u{1c88}' | '\u{10000}'.. => folded.push(c),
+            '\u{1f80}'..='\u{1faf}'
+            | '\u{1fb2}'..='\u{1fb4}'
+            | '\u{1fb7}'
+            | '\u{1fbc}'
+            | '\u{1fc2}'..='\u{1fc4}'
+            | '\u{1fc7}'
+            | '\u{1fcc}'
+            | '\u{1ff2}'..='\u{1ff4}'
+            | '\u{1ff7}'
+            | '\u{1ffc}' => folded.extend(c.to_lowercase()),
+            _ => folded.extend(c.to_lowercase().flat_map(char::to_uppercase).flat_map(char::to_lowercase)),
+        }
     }
     folded
 }
@@ -91,12 +104,8 @@ mod tests {
 
     #[test]
     fn letters_foundation_does_not_fold_are_told_apart() {
-        for (a, b) in [
-            ("\u{10400}", "\u{10428}"),
-            ("\u{1c80}", "\u{432}"),
-            ("\u{1f88}", "\u{1f08}\u{399}"),
-            ("\u{1fb3}", "\u{3b1}\u{3b9}"),
-        ] {
+        for (a, b) in [("\u{10400}", "\u{10428}"), ("\u{1c80}", "\u{432}"), ("\u{1f88}", "\u{1f08}\u{399}"), ("\u{1fb3}", "\u{3b1}\u{3b9}")]
+        {
             assert!(!same_ignoring_case(a, b), "{a} {b}");
         }
         assert!(same_ignoring_case("\u{1f88}", "\u{1f80}"));
