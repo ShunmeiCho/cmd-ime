@@ -11,16 +11,14 @@ use serde_json::json;
 use windows::Win32::Foundation::HWND;
 use windows::Win32::System::Registry::{HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE};
 
-use super::handle;
-use super::input;
 use super::own::{CLASS, Own};
 use super::session::tool_elevated;
-use super::sources::registry_text;
 use super::uia::{Pattern, Uia, read as read_element, runtime_id};
 use super::windows_on_screen::{
     bring_to_front, child_of, class_of, close, exists, focused_control, foreground, text_of_control, title_of,
     visible_windows, wait, wait_for,
 };
+use super::{handle, input, registry, sink};
 use crate::clock::Stamp;
 use crate::engine::{Depth, Focus};
 use crate::protocol::OWN;
@@ -74,8 +72,12 @@ enum Reader {
     Own(Box<Own>),
     /// An edit control of another process of this tool.
     Edit(HWND),
-    Element(Pattern),
+    /// A field read through UI Automation, and what that adds after the end of the text.
+    Element(Pattern, String),
+    /// The file the editor saves.
     File(PathBuf),
+    /// The file the program inside the terminal writes.
+    Sink(PathBuf),
 }
 
 pub struct Document {
@@ -87,8 +89,6 @@ pub struct Document {
     /// Part of the window title as long as this document is the one shown.
     mark: String,
     reader: Reader,
-    /// What the reader adds after the end of the document.
-    excess: String,
 }
 
 /// The program and its arguments, and the class of its windows.
@@ -99,18 +99,13 @@ struct Launch {
 }
 
 impl Document {
+    fn new(top: HWND, host: &str, role: Role, control: HWND, mark: &str, reader: Reader) -> Document {
+        Document { top, host: host.into(), role, control, element: None, mark: mark.into(), reader }
+    }
+
     pub fn own(title: &str, text: &str, other: Option<(&str, &str)>) -> Result<Document, String> {
         let own = Own::start(title, text, other)?;
-        Ok(Document {
-            top: own.top,
-            host: OWN.into(),
-            role: Role::Main,
-            control: own.edit,
-            element: None,
-            mark: title.into(),
-            reader: Reader::Own(Box::new(own)),
-            excess: String::new(),
-        })
+        Ok(Document::new(own.top, OWN, Role::Main, own.edit, title, Reader::Own(Box::new(own))))
     }
 
     /// The second window of a test window process, found by its title.
@@ -118,16 +113,7 @@ impl Document {
         let shown = || visible_windows().into_iter().find(|top| class_of(*top) == CLASS && title_of(*top) == title);
         let top = wait_for(Duration::from_secs(5), shown).ok_or("the second test window did not show up")?;
         let control = child_of(top).ok_or("the second test window has no text field")?;
-        Ok(Document {
-            top,
-            host: OWN.into(),
-            role: Role::Decoy,
-            control,
-            element: None,
-            mark: title.into(),
-            reader: Reader::Edit(control),
-            excess: String::new(),
-        })
+        Ok(Document::new(top, OWN, Role::Decoy, control, title, Reader::Edit(control)))
     }
 
     /// Opens a document in another application. Only windows that were not there before are looked at.
@@ -166,19 +152,11 @@ impl Document {
         };
         let top = wait_for(Duration::from_secs(40), shown).ok_or("its window did not show the test document")?;
         let reader = match host {
-            "vscode" | "terminal" => Reader::File(file),
-            _ => Reader::Element(Pattern::Value),
+            "vscode" => Reader::File(file),
+            "terminal" => Reader::Sink(file),
+            _ => Reader::Element(Pattern::Value, String::new()),
         };
-        let mut document = Document {
-            top,
-            host: host.into(),
-            role,
-            control: HWND::default(),
-            element: None,
-            mark,
-            reader,
-            excess: String::new(),
-        };
+        let mut document = Document::new(top, host, role, HWND::default(), &mark, reader);
         document.settle(text, uia)?;
         Ok(document)
     }
@@ -187,10 +165,9 @@ impl Document {
     fn settle(&mut self, text: &str, uia: &Uia) -> Result<(), String> {
         bring_to_front(self.top)?;
         wait(Duration::from_millis(1500));
-        if let Reader::Element(_) = self.reader {
-            let (pattern, excess) = wait_for(Duration::from_secs(15), || self.find_text(text, uia))
+        if let Reader::Element(..) = self.reader {
+            self.reader = wait_for(Duration::from_secs(15), || self.find_text(text, uia))
                 .ok_or("its text field cannot be read back")?;
-            (self.reader, self.excess) = (Reader::Element(pattern), excess);
         }
         self.control = focused_control(self.top).ok_or("no control in its window has the focus")?;
         if self.role == Role::Main && matches!(self.host.as_str(), "notepad" | "vscode") {
@@ -204,7 +181,7 @@ impl Document {
     }
 
     /// Which pattern reads the text the file was written with, and what it adds at the end.
-    fn find_text(&self, text: &str, uia: &Uia) -> Option<(Pattern, String)> {
+    fn find_text(&self, text: &str, uia: &Uia) -> Option<Reader> {
         if foreground() != self.top {
             return None;
         }
@@ -214,8 +191,8 @@ impl Document {
             let rest = whole.strip_prefix(text)?;
             let only_space = rest.chars().all(|letter| letter.is_whitespace());
             // Somebody may have typed into a decoy by now; that must stay visible.
-            (only_space || self.role == Role::Decoy)
-                .then(|| (pattern, if only_space { rest.to_string() } else { String::new() }))
+            let excess = if only_space { rest.to_string() } else { String::new() };
+            (only_space || self.role == Role::Decoy).then_some(Reader::Element(pattern, excess))
         })
     }
 
@@ -274,23 +251,37 @@ impl Document {
 
     /// The whole document.
     pub fn read(&mut self, uia: &Uia) -> Result<String, String> {
-        let text = match &mut self.reader {
-            Reader::Own(own) => own.read()?,
-            Reader::Edit(control) => text_of_control(*control).ok_or("the window did not answer")?,
-            Reader::File(path) => fs::read_to_string(path).map_err(|error| error.to_string())?,
-            Reader::Element(pattern) => {
+        match &mut self.reader {
+            Reader::Own(own) => own.read(),
+            Reader::Edit(control) => text_of_control(*control).ok_or_else(|| "the window did not answer".into()),
+            Reader::File(path) | Reader::Sink(path) => fs::read_to_string(path).map_err(|error| error.to_string()),
+            Reader::Element(pattern, excess) => {
                 let element = uia.focused().ok_or("nothing has the focus")?;
                 if runtime_id(&element) != self.element {
                     return Err("another field has the focus".into());
                 }
-                read_element(&element, *pattern)?
+                let text = read_element(&element, *pattern)?;
+                Ok(text.strip_suffix(excess.as_str()).map(str::to_string).unwrap_or(text))
             }
-        };
-        Ok(text.strip_suffix(&self.excess).map(str::to_string).unwrap_or(text))
+        }
+    }
+
+    /// Whether the text is no longer being composed, and what says so. The caller knows whether
+    /// either input source composes at all, and whether the own window saw the same text committed.
+    pub fn commit(&mut self, can_compose: bool, seen_committed: bool) -> (bool, &'static str) {
+        if let Reader::Own(own) = &mut self.reader {
+            return (own.committed(), "composition messages of the own window");
+        }
+        match self.host.as_str() {
+            "terminal" => (true, "the terminal delivered it to the program"),
+            "chromium" => (self.page_composes() == Some(false), "composition events of the page"),
+            _ if !can_compose => (true, "neither input source composes"),
+            _ => (seen_committed, "the own window saw this text committed and never composing"),
+        }
     }
 
     /// The page shows in its title whether something is being composed.
-    pub fn page_composes(&self) -> Option<bool> {
+    fn page_composes(&self) -> Option<bool> {
         let title = title_of(self.top);
         let state = title.split_once(&self.mark)?.1;
         if state.starts_with("c0") { Some(false) } else { state.starts_with("c1").then_some(true) }
@@ -307,10 +298,8 @@ impl Document {
         if let Reader::Own(_) | Reader::Edit(_) = self.reader {
             return Ok(());
         }
-        if let Reader::File(path) = &self.reader
-            && self.host == "terminal"
-        {
-            fs::write(path.with_extension("stop"), "").map_err(|error| error.to_string())?;
+        if let Reader::Sink(path) = &self.reader {
+            fs::write(sink::stop_file(path), "").map_err(|error| error.to_string())?;
             return self.wait_until_gone();
         }
         if typing {
@@ -451,6 +440,6 @@ fn app_path(program: &str) -> Option<PathBuf> {
     // The entry only an administrator can change comes first.
     [HKEY_LOCAL_MACHINE, HKEY_CURRENT_USER]
         .into_iter()
-        .find_map(|root| registry_text(root, &key, ""))
+        .find_map(|root| registry::text(root, &key, ""))
         .map(|path| PathBuf::from(path.trim_matches('"')))
 }

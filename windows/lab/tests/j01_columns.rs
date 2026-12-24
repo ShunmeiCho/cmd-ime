@@ -1,7 +1,7 @@
 mod common;
 
 use common::*;
-use lab::judge::{Expect, judge, off_target};
+use lab::judge::{Expect, hkl_on_target, judge, off_target};
 use lab::model::{CallResult, OffTarget, Path, SourceKind, Start, StateResult, TextResult, UNREAD};
 use lab::protocol::Protocol;
 use serde_json::{Value, json};
@@ -303,4 +303,17 @@ fn j01_state_partial_when_the_self_test_could_not_read_the_target() {
     assert_eq!(judge(&raw(raw_json("nihao ")), &expect).state, StateResult::Partial);
     expect.calibrated.target_state.clear();
     assert_eq!(judge(&raw(raw_json("nihao ")), &expect).state, StateResult::Partial);
+}
+
+#[test]
+fn a_state_that_was_not_read_is_neither_the_source_nor_the_target() {
+    let protocol = protocol();
+    let raw = |state: Value| raw(with(raw_json("nihao "), "pre", state));
+    let mut expect = expect(&protocol, Path::Message);
+    assert!(hkl_on_target(&raw(on_pinyin()), &expect));
+    assert!(!hkl_on_target(&raw(on_latin()), &expect));
+    assert!(!hkl_on_target(&raw(unread()), &expect));
+    assert_eq!(off_target(&raw(on_latin()), &expect), Some(OffTarget::Old));
+    expect.calibrated.source_state = state(unread());
+    assert_eq!(off_target(&raw(on_latin()), &expect), Some(OffTarget::Third), "nothing says it is the source");
 }

@@ -3,7 +3,7 @@
 
 use std::fs::OpenOptions;
 use std::io::Write;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use windows::Win32::Foundation::WAIT_OBJECT_0;
 use windows::Win32::System::Console::{
@@ -11,11 +11,16 @@ use windows::Win32::System::Console::{
 };
 use windows::Win32::System::Threading::WaitForSingleObject;
 
-/// Runs until a file named like the output plus ".stop" appears.
+/// The file whose appearance ends the program.
+pub fn stop_file(out: &Path) -> PathBuf {
+    out.with_extension("stop")
+}
+
+/// Runs until the stop file appears.
 pub fn serve(out: &Path) -> Result<(), String> {
     let say = |error: windows::core::Error| error.to_string();
     let mut file = OpenOptions::new().create(true).append(true).open(out).map_err(|error| error.to_string())?;
-    let stop = out.with_extension("stop");
+    let stop = stop_file(out);
     // SAFETY: the handle belongs to the process; the records are valid for writes.
     unsafe {
         let input = GetStdHandle(STD_INPUT_HANDLE).map_err(say)?;

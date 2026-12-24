@@ -160,10 +160,8 @@ impl Intake {
                         self.attempts.push(Attempt { start, end: *end });
                     } else if open.unreadable.pop().is_some() {
                         // Its start line is the unreadable one just before it.
-                        let counts = self.count(cell.clone());
-                        counts.started += 1;
-                        counts.bad += 1;
-                        self.lost.entry(cell).or_default().push(end.time);
+                        self.count(cell.clone()).started += 1;
+                        self.lose(cell, end.time);
                         self.charge(&mut open);
                     } else {
                         self.errors.push(format!("{name}:{number}: attempt {} ends without a start", end.attempt));
@@ -172,7 +170,7 @@ impl Intake {
                 }
                 Line::Bad(bad) => {
                     match open.take(&bad.attempt) {
-                        Some(start) => self.lose(&start),
+                        Some(start) => self.lose(key_of(&start.cell), start.time),
                         None => {
                             self.errors.push(format!("{name}:{number}: attempt {} ends without a start", bad.attempt));
                         }
@@ -202,9 +200,9 @@ impl Intake {
         self.counts.entry(cell).or_default()
     }
 
-    fn lose(&mut self, start: &StartRow) {
-        self.count(key_of(&start.cell)).bad += 1;
-        self.lost.entry(key_of(&start.cell)).or_default().push(start.time);
+    fn lose(&mut self, cell: CellKey, time: Stamp) {
+        self.count(cell.clone()).bad += 1;
+        self.lost.entry(cell).or_default().push(time);
     }
 
     /// An unreadable line right after a start line stands where its end line would be.
@@ -215,7 +213,7 @@ impl Intake {
         let latest = open.latest.clone();
         if let Some(start) = open.take(&latest) {
             open.unreadable.remove(0);
-            self.lose(&start);
+            self.lose(key_of(&start.cell), start.time);
         }
     }
 

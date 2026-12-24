@@ -70,11 +70,6 @@ unsafe fn integers(array: *const SAFEARRAY) -> Option<Vec<i32>> {
     }
 }
 
-pub fn process_of(element: &IUIAutomationElement) -> Option<u32> {
-    // SAFETY: no arguments.
-    unsafe { element.CurrentProcessId() }.ok().map(|process| process as u32)
-}
-
 pub fn read(element: &IUIAutomationElement, pattern: Pattern) -> Result<String, String> {
     // SAFETY: -1 asks for the whole text; the interfaces match the pattern ids.
     let text = unsafe {

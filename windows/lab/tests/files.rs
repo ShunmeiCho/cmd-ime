@@ -29,21 +29,11 @@ impl Folder {
 }
 
 fn start(id: &str) -> String {
-    let row = json!({
-        "event": "开始", "attempt": id, "batch": "b1", "boot": "2026-12-31T20:00:00Z",
-        "time": "2027-01-01T01:00:00Z", "lab": "aa11bb22", "id": "A-lab", "version": "7", "path": "甲",
-        "source": "latin", "target": "zh", "host": "lab", "state": "刚打过拉丁字母", "delay": 200,
-        "target_kind": "ime", "interactive": true, "calibration": "c1", "probe": "n i h a o space", "readback": "x"
-    });
-    line_of(&row)
+    line_of(&start_row(id, "A-lab", "甲", "lab", 0))
 }
 
 fn end(id: &str) -> String {
-    let row = [("event", "结束"), ("attempt", id), ("id", "A-lab"), ("version", "7")]
-        .into_iter()
-        .chain([("time", "2027-01-01T01:00:09Z"), ("typing", "正确"), ("call", "成功"), ("pre_state", "是目标")])
-        .fold(raw_json("你好"), |row, (key, value)| with(row, key, json!(value)));
-    line_of(&row)
+    line_of(&end_row(id, "A-lab", raw_json("你好"), ("正确", "成功", "是目标")))
 }
 
 #[test]

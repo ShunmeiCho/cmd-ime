@@ -56,7 +56,7 @@ Preparing an attempt uses the same two calls, up to three times, until the state
 | `mode` | `ImmGetOpenStatus` and `ImmGetConversionStatus` on the test window's own thread: `closed`, `open,latin`, `open,native` or `open,native,katakana` | [conversion status][conv], [its bits][cmode] | `own.rs` `state` |
 | `mode_numbers` | the numbers behind `mode`, and two compartments of the text services framework, for comparison | [compartments][comp] | `own.rs` `state` |
 | text | see "Reading the text" | | `apps.rs` `read` |
-| `committed` | see the table in PROTOCOL.md | [start][imestart], [update][imecomp] and [end][imeend] of a composition; [composition events of a page][uievents] | `bench.rs` `commit` |
+| `committed` | see the table in PROTOCOL.md | [start][imestart], [update][imecomp] and [end][imeend] of a composition; [composition events of a page][uievents] | `apps.rs` `commit` |
 | `composition` | every composition message, key, character and focus change the EDIT control received | the same | `own.rs` `edit_procedure` |
 | `scancodes`, `injected_events` | what was passed to `SendInput` with `KEYEVENTF_SCANCODE`, and what it returned | [the scan code names the key][scan]; [events of one call are not interleaved][sendinput] | `input.rs` `press` |
 | `submit_time`, `calls`, `key_times` | the time of day when the run began plus a clock that is never set | | `bench.rs` `now` |
@@ -121,7 +121,7 @@ front; it only selects the old source. `lab restore` does the same for a run tha
 
 Test documents and profiles lie in one temporary folder, which is removed. The user's windows, files and
 profiles are not touched. Nothing is injected into another process, no registry value is written, and no
-right is asked for.
+right is asked for. `registry.rs` can only read.
 
 What stays is what the input methods learn by themselves: they may rank the words of the probes higher
 afterwards.

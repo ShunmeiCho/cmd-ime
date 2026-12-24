@@ -1,10 +1,10 @@
 //! Input sources: listing them, reading the active one, and the two calls that switch.
 
+use std::sync::LazyLock;
+
 use windows::Win32::Foundation::{GetLastError, HWND, LPARAM, WIN32_ERROR, WPARAM};
 use windows::Win32::System::Com::{CLSCTX_INPROC_SERVER, CoCreateInstance};
-use windows::Win32::System::Registry::{
-    HKEY, HKEY_LOCAL_MACHINE, KEY_READ, RRF_RT_REG_SZ, RegCloseKey, RegEnumKeyExW, RegGetValueW, RegOpenKeyExW,
-};
+use windows::Win32::System::Registry::HKEY_LOCAL_MACHINE;
 use windows::Win32::UI::Input::KeyboardAndMouse::{GetKeyboardLayout, GetKeyboardLayoutList, HKL};
 use windows::Win32::UI::TextServices::{
     CLSID_TF_InputProcessorProfiles, GUID_TFCAT_TIP_KEYBOARD, ITfInputProcessorProfileMgr, ITfInputProcessorProfiles,
@@ -12,9 +12,9 @@ use windows::Win32::UI::TextServices::{
     TF_PROFILETYPE_INPUTPROCESSOR, TF_PROFILETYPE_KEYBOARDLAYOUT,
 };
 use windows::Win32::UI::WindowsAndMessaging::{PostMessageW, WM_INPUTLANGCHANGEREQUEST};
-use windows::core::{GUID, HRESULT, Interface, PCWSTR, PWSTR};
+use windows::core::{GUID, HRESULT, Interface};
 
-use super::wide;
+use super::registry;
 
 /// All threads of the desktop, whatever language is active now. Never the flags that enable or
 /// disable a profile: those write to the registry.
@@ -37,11 +37,11 @@ pub struct Profile {
 impl Profile {
     /// None for a layout, which has no class.
     pub fn class_text(&self) -> Option<String> {
-        self.is_tip.then(|| format!("{{{:?}}}", self.clsid).to_ascii_lowercase())
+        self.is_tip.then(|| braced(&self.clsid))
     }
 
     pub fn profile_text(&self) -> Option<String> {
-        self.is_tip.then(|| format!("{{{:?}}}", self.guid).to_ascii_lowercase())
+        self.is_tip.then(|| braced(&self.guid))
     }
 }
 
@@ -52,6 +52,10 @@ pub struct Sources {
 
 pub fn hkl_text(hkl: HKL) -> String {
     format!("0x{:08x}", hkl.0 as usize as u32)
+}
+
+fn braced(id: &GUID) -> String {
+    format!("{{{id:?}}}").to_ascii_lowercase()
 }
 
 fn low_word(hkl: HKL) -> u16 {
@@ -120,7 +124,7 @@ impl Sources {
                 .map(|name| String::from_utf16_lossy(&name))
                 .unwrap_or_default()
         } else {
-            layout_name(&klid(entry.hkl))
+            layout_name(id.split_once(':').map_or("", |(_, klid)| klid))
         };
         Some(Profile {
             id,
@@ -180,71 +184,30 @@ fn profile_id(entry: &TF_INPUTPROCESSORPROFILE) -> Option<String> {
         return Some(format!("{langid:04x}:{}", klid(entry.hkl)));
     }
     let keyboard = entry.catid == GUID_TFCAT_TIP_KEYBOARD;
-    let id = format!("{langid:04x}:{{{:?}}}{{{:?}}}", entry.clsid, entry.guidProfile);
-    keyboard.then(|| id.to_ascii_lowercase())
+    keyboard.then(|| format!("{langid:04x}:{}{}", braced(&entry.clsid), braced(&entry.guidProfile)))
 }
 
 const LAYOUTS: &str = r"SYSTEM\CurrentControlSet\Control\Keyboard Layouts";
 
+/// Layout ids and registry names of the layouts that are variants of another one.
+static VARIANTS: LazyLock<Vec<(String, String)>> = LazyLock::new(|| {
+    let named = |name: String| layout_value(&name, "Layout Id").map(|id| (id, name.to_ascii_lowercase()));
+    registry::subkeys(HKEY_LOCAL_MACHINE, LAYOUTS).into_iter().filter_map(named).collect()
+});
+
 /// The registry name of a layout. Variants carry a layout id in the high word instead.
 fn klid(hkl: HKL) -> String {
     let high = (hkl.0 as usize as u32) >> 16;
-    if high & 0xf000 != 0xf000 {
-        return format!("{high:08x}");
-    }
     let id = format!("{:04x}", high & 0x0fff);
-    subkeys(HKEY_LOCAL_MACHINE, LAYOUTS)
-        .into_iter()
-        .find(|name| {
-            registry_text(HKEY_LOCAL_MACHINE, &format!(r"{LAYOUTS}\{name}"), "Layout Id")
-                .is_some_and(|value| value.eq_ignore_ascii_case(&id))
-        })
-        .map_or_else(|| format!("{high:08x}"), |name| name.to_ascii_lowercase())
+    let variant = || VARIANTS.iter().find(|(known, _)| known.eq_ignore_ascii_case(&id)).map(|(_, name)| name.clone());
+    let name = if high & 0xf000 == 0xf000 { variant() } else { None };
+    name.unwrap_or_else(|| format!("{high:08x}"))
+}
+
+fn layout_value(klid: &str, value: &str) -> Option<String> {
+    registry::text(HKEY_LOCAL_MACHINE, &format!(r"{LAYOUTS}\{klid}"), value)
 }
 
 fn layout_name(klid: &str) -> String {
-    registry_text(HKEY_LOCAL_MACHINE, &format!(r"{LAYOUTS}\{klid}"), "Layout Text").unwrap_or_default()
-}
-
-pub fn registry_text(root: HKEY, key: &str, value: &str) -> Option<String> {
-    let (key, value) = (wide(key), wide(value));
-    let mut buffer = [0u16; 512];
-    let mut size = size_of_val(&buffer) as u32;
-    // SAFETY: size is the size of the buffer in bytes, and the strings end in NUL.
-    let result = unsafe {
-        RegGetValueW(
-            root,
-            PCWSTR(key.as_ptr()),
-            PCWSTR(value.as_ptr()),
-            RRF_RT_REG_SZ,
-            None,
-            Some(buffer.as_mut_ptr().cast()),
-            Some(&mut size),
-        )
-    };
-    let length = (size as usize / 2).saturating_sub(1).min(buffer.len());
-    (result == WIN32_ERROR(0)).then(|| String::from_utf16_lossy(&buffer[..length]))
-}
-
-pub fn subkeys(root: HKEY, key: &str) -> Vec<String> {
-    let path = wide(key);
-    let mut names = Vec::new();
-    let mut opened = HKEY::default();
-    // SAFETY: the key is closed below; each name is read into a buffer whose length is passed.
-    unsafe {
-        if RegOpenKeyExW(root, PCWSTR(path.as_ptr()), None, KEY_READ, &mut opened) != WIN32_ERROR(0) {
-            return names;
-        }
-        for index in 0.. {
-            let mut buffer = [0u16; 256];
-            let mut length = buffer.len() as u32;
-            let name = Some(PWSTR(buffer.as_mut_ptr()));
-            if RegEnumKeyExW(opened, index, name, &mut length, None, None, None, None) != WIN32_ERROR(0) {
-                break;
-            }
-            names.push(String::from_utf16_lossy(&buffer[..length as usize]));
-        }
-        let _ = RegCloseKey(opened);
-    }
-    names
+    layout_value(klid, "Layout Text").unwrap_or_default()
 }

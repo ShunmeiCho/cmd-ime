@@ -10,12 +10,13 @@ use windows::Win32::System::RemoteDesktop::ProcessIdToSessionId;
 use windows::Win32::System::StationsAndDesktops::{
     CloseDesktop, DESKTOP_CONTROL_FLAGS, DESKTOP_READOBJECTS, GetUserObjectInformationW, OpenInputDesktop, UOI_NAME,
 };
+use windows::Win32::System::SystemServices::SECURITY_MANDATORY_HIGH_RID;
 use windows::Win32::System::Threading::{
     GetCurrentProcess, GetCurrentProcessId, OpenProcess, OpenProcessToken, PROCESS_QUERY_LIMITED_INFORMATION,
 };
 
 /// Integrity level at which a process counts as elevated.
-const HIGH: u32 = 0x3000;
+const HIGH: u32 = SECURITY_MANDATORY_HIGH_RID as u32;
 
 /// The desktop that receives input is the user's own, not the lock or consent screen.
 pub fn interactive() -> bool {

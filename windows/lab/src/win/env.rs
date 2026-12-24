@@ -6,7 +6,7 @@ use serde_json::{Value, json};
 use windows::Win32::Storage::FileSystem::{
     GetFileVersionInfoSizeW, GetFileVersionInfoW, VS_FIXEDFILEINFO, VerQueryValueW,
 };
-use windows::Win32::System::Registry::{HKEY, HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE, RRF_RT_REG_DWORD, RegGetValueW};
+use windows::Win32::System::Registry::{HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE};
 use windows::Win32::System::SystemInformation::GetTickCount64;
 use windows::Win32::UI::WindowsAndMessaging::{
     SPI_GETTHREADLOCALINPUTSETTINGS, SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS, SystemParametersInfoW,
@@ -15,8 +15,8 @@ use windows::core::{BOOL, PCWSTR, w};
 
 use super::apps::installed;
 use super::session::{interactive, session_id, tool_elevated};
-use super::sources::{Sources, hkl_text, loaded_layouts, registry_text, subkeys};
-use super::wide;
+use super::sources::{Sources, hkl_text, loaded_layouts};
+use super::{registry, wide};
 use crate::clock::Stamp;
 use crate::model::{SourceKind, UNREAD};
 use crate::protocol::{HOSTS, OWN};
@@ -44,10 +44,10 @@ pub fn survey() -> Result<Value, String> {
             "enabled": profile.enabled,
         })
     });
-    let bios = |value: &str| registry_text(HKEY_LOCAL_MACHINE, r"HARDWARE\DESCRIPTION\System\BIOS", value);
+    let bios = |value: &str| registry::text(HKEY_LOCAL_MACHINE, r"HARDWARE\DESCRIPTION\System\BIOS", value);
     let windows = r"SOFTWARE\Microsoft\Windows NT\CurrentVersion";
-    let system = |value: &str| registry_text(HKEY_LOCAL_MACHINE, windows, value);
-    let toggle = |value: &str| registry_text(HKEY_CURRENT_USER, r"Keyboard Layout\Toggle", value);
+    let system = |value: &str| registry::text(HKEY_LOCAL_MACHINE, windows, value);
+    let toggle = |value: &str| registry::text(HKEY_CURRENT_USER, r"Keyboard Layout\Toggle", value);
     let words = |parts: [Option<String>; 2]| {
         let known = parts.into_iter().flatten().collect::<Vec<_>>();
         if known.is_empty() { UNREAD.to_string() } else { known.join(" ") }
@@ -62,10 +62,10 @@ pub fn survey() -> Result<Value, String> {
         "interactive": interactive(),
         "unelevated": !tool_elevated(),
         "boot": boot(),
-        "revision": registry_number(HKEY_LOCAL_MACHINE, windows, "UBR"),
+        "revision": registry::number(HKEY_LOCAL_MACHINE, windows, "UBR"),
         "session": session_id(),
         "low_level_hooks_timeout_ms":
-            registry_number(HKEY_CURRENT_USER, r"Control Panel\Desktop", "LowLevelHooksTimeout"),
+            registry::number(HKEY_CURRENT_USER, r"Control Panel\Desktop", "LowLevelHooksTimeout"),
         "switching_keys": {
             "hotkey": toggle("Hotkey"), "language": toggle("Language Hotkey"), "layout": toggle("Layout Hotkey")
         },
@@ -96,7 +96,7 @@ fn version_of(host: &str) -> String {
 fn package_version(prefix: &str) -> Option<String> {
     let packages =
         r"Software\Classes\Local Settings\Software\Microsoft\Windows\CurrentVersion\AppModel\Repository\Packages";
-    let name = subkeys(HKEY_CURRENT_USER, packages).into_iter().find(|name| name.starts_with(prefix))?;
+    let name = registry::subkeys(HKEY_CURRENT_USER, packages).into_iter().find(|name| name.starts_with(prefix))?;
     name[prefix.len()..].split('_').next().map(str::to_string)
 }
 
@@ -135,23 +135,4 @@ fn per_window() -> Option<bool> {
     }
     .ok()?;
     Some(each.as_bool())
-}
-
-fn registry_number(root: HKEY, key: &str, value: &str) -> Option<u32> {
-    let (key, value) = (wide(key), wide(value));
-    let mut number = 0u32;
-    let mut size = size_of::<u32>() as u32;
-    // SAFETY: the value is written only when it is a 32-bit number, as the flag demands.
-    let result = unsafe {
-        RegGetValueW(
-            root,
-            PCWSTR(key.as_ptr()),
-            PCWSTR(value.as_ptr()),
-            RRF_RT_REG_DWORD,
-            None,
-            Some((&raw mut number).cast()),
-            Some(&mut size),
-        )
-    };
-    result.is_ok().then_some(number)
 }

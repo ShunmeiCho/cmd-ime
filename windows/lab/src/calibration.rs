@@ -112,9 +112,15 @@ fn counts_as_wide(judged: &Judged) -> bool {
     judged.call == CallResult::Ok && judged.text.names_a_language()
 }
 
+/// All groups are judged alike, the one in the internal latin mode included: the baseline was typed,
+/// and no state is known yet to compare with.
+fn group_expect<'a>(protocol: &'a Protocol, path: Path, pair: &'a Pair) -> Expect<'a> {
+    Expect::new(protocol, path, Start::Typed, pair, Calibrated::default())
+}
+
 impl Group {
     pub fn new(protocol: &Protocol, path: Path, pair: &Pair, raws: Vec<Raw>) -> Group {
-        let expect = Expect::new(protocol, path, Start::Typed, pair, Calibrated::default());
+        let expect = group_expect(protocol, path, pair);
         let trials = raws.into_iter().map(|raw| {
             let judged = judge(&raw, &expect);
             TrialRow { typing: judged.text, wide: counts_as_wide(&judged), raw }
@@ -124,7 +130,7 @@ impl Group {
 
     /// Every attempt judged again from its raw fields.
     fn judged(&self, protocol: &Protocol, path: Path, pair: &Pair) -> Result<Vec<Judged>, String> {
-        let expect = Expect::new(protocol, path, Start::Typed, pair, Calibrated::default());
+        let expect = group_expect(protocol, path, pair);
         let judged = self.trials.iter().map(|trial| (trial, judge(&trial.raw, &expect)));
         let judged = judged.map(|(trial, judged)| {
             let same = trial.typing == judged.text && trial.wide == counts_as_wide(&judged);
@@ -196,7 +202,7 @@ impl Calibration {
         let group = self.without_first_key.as_ref()?;
         let tail = settled_text(&group.trials.first()?.raw, &protocol.settle)?;
         let rest = Pair { expected_target: tail.clone(), ..without_first_key(pair) };
-        let expect = Expect::new(protocol, Path::Preset, Start::Typed, &rest, Calibrated::default());
+        let expect = group_expect(protocol, Path::Preset, &rest);
         let agree = group.trials.iter().all(|trial| judge(&trial.raw, &expect).text == TextResult::Correct);
         let distinct = !tail.is_empty() && !pair.is_expected(&format!("{}{tail}", leak.head));
         (group.trials.len() == SMALL_GROUP && agree && distinct).then_some(tail)
@@ -243,7 +249,7 @@ impl Committed {
 }
 
 /// Each reading, when every attempt of the group read the same.
-fn agreed(group: &Group) -> Reading {
+pub fn agreed(group: &Group) -> Reading {
     let same = |key: &str| {
         let mut values = group.trials.iter().map(|trial| trial.raw.pre.as_ref().and_then(|state| known(state, key)));
         let first = values.next().flatten()?;

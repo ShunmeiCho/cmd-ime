@@ -1,7 +1,5 @@
 //! Command line arguments: "--name value", "--switch" and plain words. Unknown ones are refused.
 
-use std::path::PathBuf;
-
 #[derive(Debug, Default)]
 pub struct Args {
     values: Vec<(String, String)>,
@@ -40,10 +38,6 @@ impl Args {
     pub fn list(&self, name: &str) -> Vec<String> {
         let given = self.values.iter().filter(|(given, _)| given == name);
         given.flat_map(|(_, value)| value.split(',')).map(str::to_string).collect()
-    }
-
-    pub fn paths(&self, name: &str) -> Vec<PathBuf> {
-        self.values.iter().filter(|(given, _)| given == name).map(|(_, value)| PathBuf::from(value)).collect()
     }
 
     pub fn optional(&self, name: &str) -> Result<Option<String>, String> {

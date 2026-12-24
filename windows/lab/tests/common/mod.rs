@@ -4,7 +4,7 @@ pub mod mock;
 
 use lab::judge::{Calibrated, Expect};
 use lab::model::{Path, Raw, Reading, SourceKind, Start, UNREAD};
-use lab::protocol::{Pair, Protocol};
+use lab::protocol::{Pair, Protocol, readback};
 use serde_json::{Value, json};
 
 pub const PINYIN: &str = "0804:{81d4e9c9-1d3b-41bc-9e6c-4b40bf79e35e}{fa550b04-5ad7-411f-a5ac-ca038ec515d7}";
@@ -90,6 +90,32 @@ pub fn read_at(ms: i64, text: &str) -> Value {
 
 pub fn failed_read_at(ms: i64) -> Value {
     json!({"time": after_commit(ms), "ok": false, "text": ""})
+}
+
+/// SHA-256 of the exe, as far as the tests are concerned.
+pub const EXE: &str = "aa11bb22";
+
+pub fn start_row(id: &str, cell: &str, path: &str, host: &str, second: u32) -> Value {
+    json!({
+        "event": "开始", "attempt": id, "batch": "b1", "boot": "2026-12-31T20:00:00Z",
+        "time": format!("2027-01-01T10:{:02}:{:02}+09:00", second / 60, second % 60),
+        "lab": EXE, "id": cell, "version": "7", "path": path, "source": "latin", "target": "zh",
+        "host": host, "state": "刚打过拉丁字母", "delay": 200, "target_kind": "ime", "interactive": true,
+        "calibration": format!("c-{host}"), "probe": "n i h a o space", "readback": readback(host)
+    })
+}
+
+pub fn end_row(id: &str, cell: &str, raw: Value, judged: (&str, &str, &str)) -> Value {
+    let mut row = raw;
+    row["event"] = json!("结束");
+    row["attempt"] = json!(id);
+    row["version"] = json!("7");
+    row["id"] = json!(cell);
+    row["time"] = json!("2027-01-01T02:00:00Z");
+    row["typing"] = json!(judged.0);
+    row["call"] = json!(judged.1);
+    row["pre_state"] = json!(judged.2);
+    row
 }
 
 /// The same text read until it is settled.

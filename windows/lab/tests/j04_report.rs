@@ -7,31 +7,7 @@ use lab::protocol::{Protocol, readback};
 use lab::report::{Summary, build};
 use serde_json::{Value, json};
 
-const EXE: &str = "aa11bb22";
 const PASSED_AT: &str = "2027-01-01T00:00:00Z";
-
-fn start_row(id: &str, cell: &str, path: &str, host: &str, second: u32) -> Value {
-    json!({
-        "event": "开始", "attempt": id, "batch": "b1", "boot": "2026-12-31T20:00:00Z",
-        "time": format!("2027-01-01T10:{:02}:{:02}+09:00", second / 60, second % 60),
-        "lab": EXE, "id": cell, "version": "7", "path": path, "source": "latin", "target": "zh",
-        "host": host, "state": "刚打过拉丁字母", "delay": 200, "target_kind": "ime", "interactive": true,
-        "calibration": format!("c-{host}"), "probe": "n i h a o space", "readback": readback(host)
-    })
-}
-
-fn end_row(id: &str, cell: &str, raw: Value, judged: (&str, &str, &str)) -> Value {
-    let mut row = raw;
-    row["event"] = json!("结束");
-    row["attempt"] = json!(id);
-    row["version"] = json!("7");
-    row["id"] = json!(cell);
-    row["time"] = json!("2027-01-01T02:00:00Z");
-    row["typing"] = json!(judged.0);
-    row["call"] = json!(judged.1);
-    row["pre_state"] = json!(judged.2);
-    row
-}
 
 const GOOD: (&str, &str, &str) = ("正确", "成功", "是目标");
 const FAILED: (&str, &str, &str) = ("旧语言", "成功", "是目标");
@@ -94,6 +70,13 @@ fn report_with(lines: &[String], selftest: Value) -> Result<Summary, Vec<String>
 
 fn report(lines: &[String]) -> Result<Summary, Vec<String>> {
     report_with(lines, selftest_json())
+}
+
+/// The report on one failure whose self test was edited.
+fn change(edit: &dyn Fn(&mut Value)) -> Result<Summary, Vec<String>> {
+    let mut selftest = selftest_json();
+    edit(&mut selftest);
+    report_with(&attempts(&[("nihao ", FAILED)]), selftest)
 }
 
 fn counts(summary: &Summary, cell: &str) -> Counts {
@@ -160,12 +143,6 @@ fn j04_report_refuses_attempts_that_do_not_match_the_protocol() {
 
 #[test]
 fn j04_report_refuses_attempts_measured_before_the_self_test_passed() {
-    let lines = attempts(&[("nihao ", FAILED)]);
-    let change = |edit: &dyn Fn(&mut Value)| {
-        let mut selftest = selftest_json();
-        edit(&mut selftest);
-        report_with(&lines, selftest)
-    };
     assert!(change(&|_| {}).is_ok());
     let late = json!("2027-01-01T03:00:00Z");
     for group in ["unswitched", "preset"] {
@@ -190,12 +167,6 @@ fn j04_report_refuses_attempts_measured_before_the_self_test_passed() {
 
 #[test]
 fn j04_self_test_groups_must_all_pass() {
-    let lines = attempts(&[("nihao ", FAILED)]);
-    let change = |edit: &dyn Fn(&mut Value)| {
-        let mut selftest = selftest_json();
-        edit(&mut selftest);
-        report_with(&lines, selftest)
-    };
     let one_correct = |run: &mut Value| {
         let trial = &mut run["calibrations"][0]["unswitched"]["trials"][4];
         (trial["reads"], trial["typing"]) = (reads("你好"), json!("正确"));
@@ -235,12 +206,7 @@ fn j04_self_test_groups_must_all_pass() {
 
 #[test]
 fn j04_what_the_self_test_stored_has_to_follow_from_its_raw_fields() {
-    let lines = attempts(&[("nihao ", FAILED)]);
-    let change = |edit: &dyn Fn(&mut Value)| {
-        let mut selftest = selftest_json();
-        edit(&mut selftest["calibrations"][0]);
-        report_with(&lines, selftest)
-    };
+    let change = |edit: &dyn Fn(&mut Value)| change(&|test| edit(&mut test["calibrations"][0]));
     assert!(change(&|test| test["unswitched"]["trials"][0]["typing"] = json!("正确")).is_err());
     assert!(change(&|test| test["unswitched"]["trials"][0]["wide"] = json!(false)).is_err());
     assert!(change(&|test| test["unswitched"]["trials"][0]["reads"] = reads("你好")).is_err());

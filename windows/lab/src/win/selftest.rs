@@ -1,7 +1,6 @@
 //! The self test: the tool must stop when it loses the focus, must see a switch that did not happen,
 //! and must recognise a target that is active. Without that nothing is measured.
 
-use std::collections::BTreeSet;
 use std::io::{BufRead, BufReader, Write};
 use std::path::{Path as FilePath, PathBuf};
 use std::process::{Child, Command, Stdio};
@@ -13,10 +12,10 @@ use serde_json::{Value, json};
 use super::apps::{DECOY_TEXT, Document, Place, Role, unique};
 use super::bench::{Ends, Machine};
 use super::uia::Uia;
-use super::windows_on_screen::{bring_to_front, visible_windows, wait};
+use super::windows_on_screen::{bring_to_front, visible_windows, wait, wait_for};
 use crate::batch::Bench;
 use crate::calibration::{
-    Calibration, EXIT_FOCUS, GROUP, Group, SMALL_GROUP, Sentinel, SentinelKind, without_first_key,
+    Calibration, EXIT_FOCUS, GROUP, Group, SMALL_GROUP, Sentinel, SentinelKind, agreed, without_first_key,
 };
 use crate::clock::Stamp;
 use crate::engine::{Halt, Trial, attempt};
@@ -165,12 +164,8 @@ impl Interrupted {
         if let Some(mut input) = self.child.stdin.take() {
             let _ = writeln!(input, "done");
         }
-        let until = Instant::now() + Duration::from_secs(40);
-        while Instant::now() < until {
-            if let Ok(Some(status)) = self.child.try_wait() {
-                return status.code().unwrap_or(-1);
-            }
-            wait(Duration::from_millis(50));
+        if let Some(status) = wait_for(Duration::from_secs(40), || self.child.try_wait().ok().flatten()) {
+            return status.code().unwrap_or(-1);
         }
         let _ = self.child.kill();
         let _ = self.child.wait();
@@ -231,9 +226,7 @@ pub fn calibrate(
     let unknown_tail = pair.leak.as_ref().is_some_and(|leak| leak.tail.is_none()) && !rest.keys.is_empty();
     let tail = unknown_tail.then(|| group(trial(Path::Preset, Start::Typed, &rest, None), SMALL_GROUP)).transpose()?;
 
-    let modes = preset.trials.iter().map(|trial| trial.raw.pre.as_ref().and_then(|state| known(state, "mode")));
-    let modes = modes.collect::<BTreeSet<_>>();
-    let native_mode = if modes.len() == 1 { modes.into_iter().next().flatten().map(str::to_string) } else { None };
+    let native_mode = known(&agreed(&preset), "mode").map(str::to_string);
     let target = &protocol.sources[&pair.target];
     let has_modes = target.kind == SourceKind::Tip && target.mode_key.is_some() && native_mode.is_some();
     let latin_mode = trial(Path::Preset, Start::LatinMode, pair, native_mode);

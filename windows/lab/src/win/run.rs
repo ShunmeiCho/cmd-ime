@@ -1,6 +1,5 @@
 //! The commands that type: the self test and the measurement.
 
-use std::collections::BTreeMap;
 use std::fs::{self, OpenOptions};
 use std::io::Write;
 use std::path::{Path, PathBuf};
@@ -16,7 +15,7 @@ use super::uia::Uia;
 use super::windows_on_screen::wait;
 use super::{EXIT_HUMAN, EXIT_NOT_RESTORED};
 use crate::batch::{self, Calibrations, Choice, Ended, Identity, Journal, plan};
-use crate::calibration::{Committed, EXIT_FOCUS, SelfTest, SentinelKind, calibrated};
+use crate::calibration::{EXIT_FOCUS, SelfTest, SentinelKind, calibrated};
 use crate::clock::Stamp;
 use crate::engine::Desk;
 use crate::protocol::Protocol;
@@ -53,29 +52,50 @@ fn count_down(machine: &mut Machine) -> Result<(), Stop> {
     Ok(())
 }
 
-/// What the own window saw committed in the self tests that passed.
-fn learned(tests: &[SelfTest], exe: &str, protocol: &Protocol) -> BTreeMap<Ends, Committed> {
-    let mut committed: BTreeMap<Ends, Committed> = BTreeMap::new();
-    for calibration in tests.iter().filter(|test| test.lab == exe).flat_map(|test| &test.calibrations) {
-        if calibration.evaluate(protocol).is_ok() {
-            let ends = (calibration.source.clone(), calibration.target.clone());
-            committed.entry(ends).or_default().learn(calibration, protocol);
-        }
-    }
-    committed
+fn focus_lost(why: &str) -> i32 {
+    eprintln!("stopped, the focus was lost: {why}");
+    EXIT_FOCUS
+}
+
+fn somebody_there(why: &str) -> i32 {
+    eprintln!("stopped, somebody is at the machine: {why}");
+    EXIT_HUMAN
 }
 
 fn exit_code(stop: &Stop) -> i32 {
     match stop {
-        Stop::Focus(why) => {
-            eprintln!("stopped, the focus was lost: {why}");
-            EXIT_FOCUS
-        }
-        Stop::Human(why) => {
-            eprintln!("stopped, somebody is at the machine: {why}");
-            EXIT_HUMAN
+        Stop::Focus(why) => focus_lost(why),
+        Stop::Human(why) => somebody_there(why),
+    }
+}
+
+/// Everything up to the first key: opens the machine, gives a person time to stop it, and records
+/// the input state. The inner error is the exit code of a run that was stopped.
+fn begin(
+    protocol: &Protocol,
+    tests: &[SelfTest],
+    exe: &str,
+    folder: &Path,
+) -> Result<Result<(Machine, Snapshot), i32>, String> {
+    let mut machine = Machine::open(protocol.clone(), Place::new()?)?;
+    for calibration in tests.iter().filter(|test| test.lab == exe).flat_map(|test| &test.calibrations) {
+        if calibration.evaluate(protocol).is_ok() {
+            machine.learn(calibration);
         }
     }
+    if let Err(stop) = count_down(&mut machine) {
+        machine.close(false);
+        return Ok(Err(exit_code(&stop)));
+    }
+    let snapshot = match machine.snapshot() {
+        Ok(snapshot) => snapshot,
+        Err(why) => {
+            machine.close(true);
+            return Err(format!("the input state could not be recorded: {why}"));
+        }
+    };
+    keep_snapshot(folder, &snapshot)?;
+    Ok(Ok((machine, snapshot)))
 }
 
 /// Puts the input source back and closes what was opened. Returns the exit code to end with.
@@ -133,21 +153,10 @@ pub fn self_test(options: &SelfTestOptions) -> Result<i32, String> {
         return Err(format!("this exe failed the {:?} focus test in {}; it needs a fix", failed.kind, failed.host));
     }
 
-    let mut machine = Machine::open(protocol.clone(), Place::new()?)?;
-    machine.committed = learned(std::slice::from_ref(&test), &exe, &protocol);
-    if let Err(stop) = count_down(&mut machine) {
-        machine.close(false);
-        return Ok(exit_code(&stop));
-    }
-    let snapshot = match machine.snapshot() {
-        Ok(snapshot) => snapshot,
-        Err(why) => {
-            machine.close(true);
-            return Err(format!("the input state could not be recorded: {why}"));
-        }
+    let (mut machine, snapshot) = match begin(&protocol, std::slice::from_ref(&test), &exe, &options.folder)? {
+        Ok(begun) => begun,
+        Err(code) => return Ok(code),
     };
-    keep_snapshot(&options.folder, &snapshot)?;
-
     let result = test_all(&mut machine, &protocol, options, &mut test, &path);
     let (undisturbed, code) = match &result {
         Ok(Ok(true)) => (true, 0),
@@ -222,8 +231,7 @@ fn test_all(
                     let result = calibration.evaluate(protocol);
                     println!("{name}: {}", result.as_ref().map_or_else(String::clone, |_| "passed".into()));
                     if result.is_ok() {
-                        let ends = (pair.source.clone(), pair.target.clone());
-                        machine.committed.entry(ends).or_default().learn(&calibration, protocol);
+                        machine.learn(&calibration);
                     } else {
                         all_passed = false;
                     }
@@ -311,8 +319,7 @@ pub fn measure(options: &MeasureOptions) -> Result<i32, String> {
         let (host, source, target) = (&cell.dims.host, &cell.dims.source, &cell.dims.target);
         match calibrated(&protocol, &tests, &exe, (host, source, target), None, now) {
             Ok((calibration, values)) => {
-                let key = (host.clone(), source.clone(), target.clone());
-                calibrations.insert(key, (calibration.id.clone(), values));
+                calibrations.insert(cell.dims.id.clone(), (calibration.id.clone(), values));
             }
             Err(why) => println!("{}: {why}", cell.dims.id),
         }
@@ -329,20 +336,10 @@ pub fn measure(options: &MeasureOptions) -> Result<i32, String> {
     let file = |ending: &str| options.attempts.join(format!("{}.{ending}", identity.batch));
     let mut journal = RawFiles { attempts: file("jsonl"), log: file("log") };
 
-    let mut machine = Machine::open(protocol.clone(), Place::new()?)?;
-    machine.committed = learned(&tests, &exe, &protocol);
-    if let Err(stop) = count_down(&mut machine) {
-        machine.close(false);
-        return Ok(exit_code(&stop));
-    }
-    let snapshot = match machine.snapshot() {
-        Ok(snapshot) => snapshot,
-        Err(why) => {
-            machine.close(true);
-            return Err(format!("the input state could not be recorded: {why}"));
-        }
+    let (mut machine, snapshot) = match begin(&protocol, &tests, &exe, &options.attempts)? {
+        Ok(begun) => begun,
+        Err(code) => return Ok(code),
     };
-    keep_snapshot(&options.attempts, &snapshot)?;
     journal.note(&json!({
         "kind": "batch", "time": Stamp::now(), "batch": identity.batch, "boot": identity.boot, "lab": exe,
         "version": protocol.version, "minutes": options.minutes, "expand": options.choice.expand,
@@ -352,8 +349,8 @@ pub fn measure(options: &MeasureOptions) -> Result<i32, String> {
     let ended = batch::run(&mut machine, &mut journal, &protocol, &calibrations, &jobs, &identity, deadline);
     let (undisturbed, code) = match &ended {
         Ended::Done | Ended::OutOfTime => (true, 0),
-        Ended::Focus(why) => (false, exit_code(&Stop::Focus(why.clone()))),
-        Ended::Human(why) => (false, exit_code(&Stop::Human(why.clone()))),
+        Ended::Focus(why) => (false, focus_lost(why)),
+        Ended::Human(why) => (false, somebody_there(why)),
         Ended::Fault(why) => {
             eprintln!("{why}");
             (true, 1)

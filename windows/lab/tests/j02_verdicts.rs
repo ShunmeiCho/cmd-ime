@@ -197,7 +197,8 @@ fn j02_nothing_run_is_unmeasurable_and_keeps_its_note() {
 fn j06_longest_run_of_failures() {
     let order = [
         rows(2, Old, CallOk, Target),
-        rows(1, Correct, CallOk, Target),
+        // Longer than any row of failures.
+        rows(5, Correct, CallOk, Target),
         rows(1, Old, CallOk, Target),
         // Neither of these says which language was typed, so they do not end a run.
         rows(1, Undecided, CallOk, Target),

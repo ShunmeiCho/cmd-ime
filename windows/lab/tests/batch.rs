@@ -51,13 +51,12 @@ fn job(cell: &str, missing: u32) -> Job {
     Job { cell: cell.into(), missing, bad_in_a_row: 0 }
 }
 
-/// Self tests that passed for these hosts, from latin to zh and back.
+/// Self tests that passed for the cells in these hosts, except the one with the Russian layout.
 fn calibrations(hosts: &[&str]) -> Calibrations {
-    let ends = |host: &&str| {
-        [("latin", "zh"), ("zh", "latin")]
-            .map(|(source, target)| (host.to_string(), source.to_string(), target.to_string()))
-    };
-    hosts.iter().flat_map(ends).map(|key| (key, ("c1".to_string(), calibrated()))).collect()
+    let protocol = protocol();
+    let cells = protocol.cells.iter().map(|cell| &cell.dims);
+    let passed = cells.filter(|cell| hosts.contains(&cell.host.as_str()) && cell.target != "ru");
+    passed.map(|cell| (cell.id.clone(), ("c1".to_string(), calibrated()))).collect()
 }
 
 fn identity() -> Identity {

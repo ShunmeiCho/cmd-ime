@@ -10,12 +10,13 @@ use windows::Win32::UI::Input::{
     RIM_TYPEMOUSE, RegisterRawInputDevices,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
-    CreateWindowExW, DefWindowProcW, DispatchMessageW, GWLP_USERDATA, GetCursorPos, GetMessageW, GetSystemMetrics,
-    GetWindowLongPtrW, HWND_MESSAGE, MSG, RegisterClassW, SM_CXSCREEN, SW_SHOWNOACTIVATE, SetWindowLongPtrW,
-    ShowWindow, TranslateMessage, WINDOW_EX_STYLE, WINDOW_STYLE, WM_INPUT, WNDCLASSW, WS_BORDER, WS_EX_NOACTIVATE,
-    WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_POPUP,
+    CreateWindowExW, DefWindowProcW, GWLP_USERDATA, GetCursorPos, GetSystemMetrics, GetWindowLongPtrW, HWND_MESSAGE,
+    RegisterClassW, SM_CXSCREEN, SW_SHOWNOACTIVATE, SetWindowLongPtrW, ShowWindow, WINDOW_EX_STYLE, WINDOW_STYLE,
+    WM_INPUT, WNDCLASSW, WS_BORDER, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_POPUP,
 };
 use windows::core::w;
+
+use super::run_messages;
 
 type Seen = Arc<Mutex<Option<String>>>;
 
@@ -116,14 +117,7 @@ fn listen(seen: Seen, ready: &mpsc::Sender<Result<(), String>>) {
     if ready.send(result).is_err() || failed {
         return;
     }
-    let mut message = MSG::default();
-    // SAFETY: message is valid for writes.
-    unsafe {
-        while GetMessageW(&mut message, None, 0, 0).0 > 0 {
-            let _ = TranslateMessage(&message);
-            DispatchMessageW(&message);
-        }
-    }
+    run_messages();
 }
 
 unsafe extern "system" fn procedure(hwnd: HWND, message: u32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {

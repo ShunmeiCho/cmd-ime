@@ -193,13 +193,18 @@ fn required(kind: SourceKind) -> &'static [&'static str] {
     }
 }
 
+/// Whether two states agree in one reading. None when one of them lacks it.
+fn agree(read: Option<&Reading>, wanted: &Reading, key: &str) -> Option<bool> {
+    Some(known(read?, key)?.eq_ignore_ascii_case(known(wanted, key)?))
+}
+
 fn compare(read: Option<&Reading>, wanted: &Reading, kind: SourceKind) -> StateResult {
     let mut result = StateResult::Target;
     for key in required(kind) {
-        match (read.and_then(|read| known(read, key)), known(wanted, key)) {
-            (Some(read), Some(wanted)) if read.eq_ignore_ascii_case(wanted) => {}
-            (Some(_), Some(_)) => return StateResult::NotTarget,
-            _ => result = StateResult::Partial,
+        match agree(read, wanted, key) {
+            Some(true) => {}
+            Some(false) => return StateResult::NotTarget,
+            None => result = StateResult::Partial,
         }
     }
     result
@@ -210,27 +215,18 @@ pub fn off_target(raw: &Raw, expect: &Expect) -> Option<OffTarget> {
     if state_result(raw, expect) != StateResult::NotTarget {
         return None;
     }
-    let read = |key: &str| raw.pre.as_ref().and_then(|state| known(state, key));
-    let differs = |key: &str, other: &Reading| match (read(key), known(other, key)) {
-        (Some(read), Some(other)) => !read.eq_ignore_ascii_case(other),
-        _ => false,
-    };
+    let Calibrated { source_state: source, target_state: target, .. } = &expect.calibrated;
     // HKL and TSF identity name the input source; the third reading is its internal mode.
-    let identity = required(expect.target_kind).iter().copied().filter(|key| *key != "mode");
-    let wrong = identity.filter(|key| differs(key, &expect.calibrated.target_state)).collect::<Vec<_>>();
+    let identity = required(expect.target_kind).iter().filter(|key| **key != "mode");
+    let wrong = identity.filter(|key| agree(raw.pre.as_ref(), target, key) == Some(false)).collect::<Vec<_>>();
     if wrong.is_empty() {
         return Some(OffTarget::Mode);
     }
-    let source = &expect.calibrated.source_state;
-    let still_source = wrong.iter().all(|key| known(source, key).is_some() && !differs(key, source));
+    let still_source = wrong.iter().all(|key| agree(raw.pre.as_ref(), source, key) == Some(true));
     Some(if still_source { OffTarget::Old } else { OffTarget::Third })
 }
 
 /// The target thread's HKL already was the target's before typing.
 pub fn hkl_on_target(raw: &Raw, expect: &Expect) -> bool {
-    let read = raw.pre.as_ref().and_then(|state| known(state, "hkl"));
-    match (read, known(&expect.calibrated.target_state, "hkl")) {
-        (Some(read), Some(wanted)) => read.eq_ignore_ascii_case(wanted),
-        _ => false,
-    }
+    agree(raw.pre.as_ref(), &expect.calibrated.target_state, "hkl") == Some(true)
 }

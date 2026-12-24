@@ -4,7 +4,7 @@ use std::collections::BTreeMap;
 use std::time::{Duration, Instant};
 
 use serde::{Deserialize, Serialize};
-use serde_json::{Value, json};
+use serde_json::Value;
 use windows::Win32::Foundation::WIN32_ERROR;
 
 use super::apps::{Document, Place};
@@ -15,7 +15,7 @@ use super::watch::Watch;
 use super::windows_on_screen::{bring_to_front, foreground, owner, visible_windows, wait, wait_for};
 use super::{apps, input, pump_messages};
 use crate::batch::Bench;
-use crate::calibration::Committed;
+use crate::calibration::{Calibration, Committed};
 use crate::clock::Stamp;
 use crate::engine::{Commit, Depth, Desk, Focus};
 use crate::model::{Call, PERMISSION_NOT_ABOVE, PERMISSION_TARGET_ABOVE, Path, Reading, SourceKind, known, reading};
@@ -36,7 +36,7 @@ pub struct Machine {
     /// Source and target of the attempts that are typed now.
     pair: Option<Ends>,
     /// What the own window saw committed, by pair.
-    pub committed: BTreeMap<Ends, Committed>,
+    committed: BTreeMap<Ends, Committed>,
     /// The time of day when the machine was opened. It goes on by the clock that is never set.
     began: (Stamp, Instant),
     /// Called with the number of keys pressed so far.
@@ -77,6 +77,12 @@ impl Machine {
         })
     }
 
+    /// Takes in what the own window saw in a self test that passed.
+    pub fn learn(&mut self, calibration: &Calibration) {
+        let ends = (calibration.source.clone(), calibration.target.clone());
+        self.committed.entry(ends).or_default().learn(calibration, &self.protocol);
+    }
+
     fn profile(&self, source: &str) -> Result<Profile, String> {
         let wanted = &self.protocol.sources.get(source).ok_or_else(|| format!("no source {source}"))?.id;
         self.profile_by_id(wanted).ok_or_else(|| format!("the input source {source} is not installed or not enabled"))
@@ -114,12 +120,8 @@ impl Machine {
             if let Some(hkl) = profile.hkl {
                 let _ = post_request(top, hkl);
             }
-            let until = Instant::now() + Duration::from_secs(1);
-            while Instant::now() < until {
-                if self.is_active(profile) {
-                    return Ok(());
-                }
-                wait(Duration::from_millis(50));
+            if wait_for(Duration::from_secs(1), || self.is_active(profile).then_some(())).is_some() {
+                return Ok(());
             }
         }
         Err(format!("the input source {} did not become active", profile.id))
@@ -183,7 +185,7 @@ impl Machine {
             let Some(profile) = self.profile_by_id(id) else { continue };
             self.select_profile(&profile)?;
             let own = self.document()?.own_window().ok_or("no own window")?;
-            own.ask(json!({"ask": "set_mode", "mode": mode}))?;
+            own.set_mode(mode)?;
             wait(Duration::from_millis(200));
             let now = self.state().1.unwrap_or_default();
             if ["open", "conversion"].iter().any(|key| now[key] != mode[key]) {
@@ -298,7 +300,7 @@ impl Desk for Machine {
             && let Some(own) = self.document()?.own_window()
         {
             // Whether it worked shows in what the baseline or the probe types.
-            let _ = own.ask(json!({"ask": "native_mode"}));
+            let _ = own.native_mode();
         }
         Ok(())
     }
@@ -321,28 +323,17 @@ impl Desk for Machine {
 
     fn commit(&mut self, text: &str) -> Commit {
         let composes = |source: &String| self.protocol.sources[source].kind == SourceKind::Tip;
-        let can_compose = self.pair.as_ref().is_none_or(|(source, target)| composes(source) || composes(target));
-        let seen = self.pair.as_ref().and_then(|pair| self.committed.get(pair));
-        let covered = seen.is_some_and(|committed| committed.covers(text));
-        let host = self.host.clone();
-        let (confirmed, evidence) = match (host.as_str(), self.document()) {
-            ("terminal", Ok(_)) => (true, "the terminal delivered it to the program"),
-            ("chromium", Ok(document)) => (document.page_composes() == Some(false), "composition events of the page"),
-            (OWN, Ok(document)) => {
-                let answer = document.own_window().and_then(|own| own.ask(json!({"ask": "composing"})).ok());
-                let done = answer.is_some_and(|answer| answer["composing"] == false && answer["preedit"] == "");
-                (done, "composition messages of the own window")
-            }
-            (_, Ok(_)) if !can_compose => (true, "neither input source composes"),
-            (_, Ok(_)) => (covered, "the own window saw this text committed and never composing"),
-            (_, Err(_)) => (false, "no document"),
-        };
+        let pair = self.pair.as_ref();
+        let can_compose = pair.is_none_or(|(source, target)| composes(source) || composes(target));
+        let seen = pair.and_then(|pair| self.committed.get(pair)).is_some_and(|committed| committed.covers(text));
+        let document = self.document();
+        let (confirmed, evidence) =
+            document.map_or((false, "no document"), |document| document.commit(can_compose, seen));
         Commit { confirmed, evidence: evidence.into() }
     }
 
     fn composition(&mut self) -> Option<Vec<Value>> {
-        let own = self.document().ok()?.own_window()?;
-        own.ask(json!({"ask": "events"})).ok()?["events"].as_array().cloned()
+        self.document().ok()?.own_window()?.events()
     }
 
     fn renew(&mut self) -> Result<(), String> {

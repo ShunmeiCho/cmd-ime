@@ -23,12 +23,8 @@ pub enum ClusterResult {
 }
 
 pub fn longest_run(failed: &[bool]) -> u32 {
-    let (mut longest, mut current) = (0, 0);
-    for failed in failed {
-        current = if *failed { current + 1 } else { 0 };
-        longest = longest.max(current);
-    }
-    longest
+    let blocks = failed.chunk_by(|a, b| a == b).filter(|block| block[0]);
+    blocks.map(<[bool]>::len).max().unwrap_or_default() as u32
 }
 
 /// Failures count as clustered when a random order looks like that at most this often.
@@ -51,8 +47,7 @@ pub fn clustering(failed: &[bool]) -> Clustering {
 }
 
 fn runs_in(order: &[bool]) -> u32 {
-    let changes = order.windows(2).filter(|pair| pair[0] != pair[1]).count() as u32;
-    if order.is_empty() { 0 } else { changes + 1 }
+    order.chunk_by(|a, b| a == b).count() as u32
 }
 
 /// The share of all orders of a failures and b passes that have at most this many runs. Neither may

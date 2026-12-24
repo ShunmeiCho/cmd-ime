@@ -14,36 +14,35 @@ use windows::Win32::Foundation::{HINSTANCE, HWND, LPARAM, LRESULT, RECT, WPARAM}
 use windows::Win32::Graphics::Gdi::{COLOR_WINDOW, HBRUSH};
 use windows::Win32::System::Com::{CLSCTX_INPROC_SERVER, CoCreateInstance};
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
+use windows::Win32::System::Threading::CREATE_NO_WINDOW;
 use windows::Win32::UI::Input::Ime::{
-    GCS_COMPSTR, GCS_RESULTSTR, IME_CMODE_KATAKANA, IME_CMODE_NATIVE, IME_COMPOSITION_STRING, IME_CONVERSION_MODE,
-    IME_SENTENCE_MODE, ImmGetCompositionStringW, ImmGetContext, ImmGetConversionStatus, ImmGetOpenStatus,
-    ImmReleaseContext, ImmSetConversionStatus, ImmSetOpenStatus,
+    GCS_COMPSTR, GCS_RESULTSTR, HIMC, IME_CMODE_KATAKANA, IME_CMODE_NATIVE, IME_COMPOSITION_STRING,
+    IME_CONVERSION_MODE, IME_SENTENCE_MODE, ImmGetCompositionStringW, ImmGetContext, ImmGetConversionStatus,
+    ImmGetOpenStatus, ImmReleaseContext, ImmSetConversionStatus, ImmSetOpenStatus,
 };
-use windows::Win32::UI::Input::KeyboardAndMouse::SetFocus;
+use windows::Win32::UI::Input::KeyboardAndMouse::{HKL, SetFocus};
 use windows::Win32::UI::Shell::{DefSubclassProc, SetWindowSubclass};
 use windows::Win32::UI::TextServices::{
     CLSID_TF_ThreadMgr, GUID_COMPARTMENT_KEYBOARD_INPUTMODE_CONVERSION, GUID_COMPARTMENT_KEYBOARD_OPENCLOSE,
     ITfCompartmentMgr,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
-    CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW, ES_AUTOVSCROLL, ES_MULTILINE, ES_WANTRETURN,
-    GetClientRect, GetMessageW, GetWindowTextLengthW, GetWindowTextW, MSG, MoveWindow, PostQuitMessage, RegisterClassW,
-    SW_SHOWNOACTIVATE, SendMessageW, ShowWindow, TranslateMessage, WINDOW_EX_STYLE, WINDOW_STYLE, WM_APP, WM_CHAR,
-    WM_DESTROY, WM_IME_COMPOSITION, WM_IME_ENDCOMPOSITION, WM_IME_STARTCOMPOSITION, WM_INPUTLANGCHANGE,
-    WM_INPUTLANGCHANGEREQUEST, WM_KEYDOWN, WM_KILLFOCUS, WM_SETFOCUS, WM_SIZE, WNDCLASSW, WS_CHILD,
-    WS_OVERLAPPEDWINDOW, WS_VISIBLE, WS_VSCROLL,
+    CreateWindowExW, DefWindowProcW, DestroyWindow, ES_AUTOVSCROLL, ES_MULTILINE, ES_WANTRETURN, GetClientRect,
+    GetWindowTextLengthW, GetWindowTextW, MoveWindow, PostQuitMessage, RegisterClassW, SW_SHOWNOACTIVATE, SendMessageW,
+    ShowWindow, WINDOW_EX_STYLE, WINDOW_STYLE, WM_APP, WM_CHAR, WM_DESTROY, WM_IME_COMPOSITION, WM_IME_ENDCOMPOSITION,
+    WM_IME_STARTCOMPOSITION, WM_INPUTLANGCHANGE, WM_INPUTLANGCHANGEREQUEST, WM_KEYDOWN, WM_KILLFOCUS, WM_SETFOCUS,
+    WM_SIZE, WNDCLASSW, WS_CHILD, WS_OVERLAPPEDWINDOW, WS_VISIBLE, WS_VSCROLL,
 };
 use windows::core::{PCWSTR, w};
 
 use super::sources::{Sources, hkl_text, layout_of};
 use super::windows_on_screen::child_of;
-use super::{handle, start_com, wide, window};
+use super::{handle, run_messages, start_com, wide, window};
 use crate::model::{Reading, reading};
 
 pub const CLASS: &str = "CmdImeLabWindow";
 const REQUEST: u32 = WM_APP + 1;
 const EM_SETLIMITTEXT: u32 = 0x00c5;
-const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 
 struct Request {
     question: Value,
@@ -102,14 +101,7 @@ pub fn serve(title: &str, text: &str, other: Option<(&str, &str)>) -> Result<(),
 
     let address = handle(top);
     std::thread::spawn(move || answer_requests(address));
-    let mut message = MSG::default();
-    // SAFETY: message is valid for writes.
-    unsafe {
-        while GetMessageW(&mut message, None, 0, 0).0 > 0 {
-            let _ = TranslateMessage(&message);
-            DispatchMessageW(&message);
-        }
-    }
+    run_messages();
     Ok(())
 }
 
@@ -253,10 +245,10 @@ unsafe extern "system" fn edit_procedure(
             note(json!({"kind": "composition_end"}));
         }
         WM_INPUTLANGCHANGEREQUEST => {
-            note(json!({"kind": "layout_request", "hkl": format!("0x{:08x}", lparam.0 as u32)}));
+            note(json!({"kind": "layout_request", "hkl": hkl_text(HKL(lparam.0 as *mut _))}));
         }
         WM_INPUTLANGCHANGE => {
-            note(json!({"kind": "layout_changed", "hkl": format!("0x{:08x}", lparam.0 as u32)}));
+            note(json!({"kind": "layout_changed", "hkl": hkl_text(HKL(lparam.0 as *mut _))}));
         }
         WM_KEYDOWN => note(json!({"kind": "key", "vk": format!("0x{:02x}", wparam.0), "hkl": hkl()})),
         WM_CHAR => note(json!({"kind": "char", "code": format!("0x{:04x}", wparam.0)})),
@@ -268,19 +260,28 @@ unsafe extern "system" fn edit_procedure(
     unsafe { DefSubclassProc(hwnd, message, wparam, lparam) }
 }
 
-fn composition_text(edit: HWND, which: IME_COMPOSITION_STRING) -> Option<String> {
-    // SAFETY: the context is released; the second call gets a buffer of the size the first asked for.
+/// Runs the action with the input context of the control, when it has one.
+fn with_context<T>(edit: HWND, action: impl FnOnce(HIMC) -> T) -> Option<T> {
+    // SAFETY: the context is released after its last use.
     unsafe {
         let context = ImmGetContext(edit);
         if context.0.is_null() {
             return None;
         }
+        let result = action(context);
+        let _ = ImmReleaseContext(edit, context);
+        Some(result)
+    }
+}
+
+fn composition_text(edit: HWND, which: IME_COMPOSITION_STRING) -> Option<String> {
+    // SAFETY: the second call gets a buffer of the size the first asked for.
+    with_context(edit, |context| unsafe {
         let bytes = ImmGetCompositionStringW(context, which, None, 0).max(0) as usize;
         let mut buffer = vec![0u16; bytes / 2];
         ImmGetCompositionStringW(context, which, Some(buffer.as_mut_ptr().cast()), bytes as u32);
-        let _ = ImmReleaseContext(edit, context);
-        Some(String::from_utf16_lossy(&buffer))
-    }
+        String::from_utf16_lossy(&buffer)
+    })
 }
 
 fn answer(question: &Value) -> Value {
@@ -366,17 +367,12 @@ fn state(edit: HWND) -> Value {
 fn internal_mode(edit: HWND) -> Option<(bool, u32, u32)> {
     let mut conversion = IME_CONVERSION_MODE(0);
     let mut sentence = IME_SENTENCE_MODE(0);
-    // SAFETY: both values are valid for writes; the context is released.
-    unsafe {
-        let context = ImmGetContext(edit);
-        if context.0.is_null() {
-            return None;
-        }
+    // SAFETY: both values are valid for writes.
+    let read = with_context(edit, |context| unsafe {
         let open = ImmGetOpenStatus(context).as_bool();
-        let read = ImmGetConversionStatus(context, Some(&mut conversion), Some(&mut sentence)).as_bool();
-        let _ = ImmReleaseContext(edit, context);
-        read.then_some((open, conversion.0, sentence.0))
-    }
+        ImmGetConversionStatus(context, Some(&mut conversion), Some(&mut sentence)).as_bool().then_some(open)
+    });
+    read.flatten().map(|open| (open, conversion.0, sentence.0))
 }
 
 fn mode_text(open: bool, conversion: u32) -> String {
@@ -409,18 +405,13 @@ fn native_mode(edit: HWND) -> Value {
 }
 
 fn put_mode(edit: HWND, open: bool, conversion: u32, sentence: u32) -> Value {
-    // SAFETY: the context is released.
-    let done = unsafe {
-        let context = ImmGetContext(edit);
-        if context.0.is_null() {
-            return json!({"error": "no input context"});
-        }
+    // SAFETY: values only.
+    let done = with_context(edit, |context| unsafe {
         let opened = ImmSetOpenStatus(context, open).as_bool();
         let set = ImmSetConversionStatus(context, IME_CONVERSION_MODE(conversion), IME_SENTENCE_MODE(sentence));
-        let _ = ImmReleaseContext(edit, context);
         opened && set.as_bool()
-    };
-    json!({"done": done})
+    });
+    done.map_or_else(|| json!({"error": "no input context"}), |done| json!({"done": done}))
 }
 
 /// The other end: starts the window process and asks it.
@@ -440,7 +431,7 @@ impl Own {
             .args(other.into_iter().flat_map(|(title, text)| [title, text]))
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
-            .creation_flags(CREATE_NO_WINDOW)
+            .creation_flags(CREATE_NO_WINDOW.0)
             .spawn()
             .map_err(|error| format!("the test window did not start: {error}"))?;
         let (Some(requests), Some(answers)) = (child.stdin.take(), child.stdout.take()) else {
@@ -461,8 +452,11 @@ impl Own {
         Ok(())
     }
 
-    pub fn ask(&mut self, question: Value) -> Result<Value, String> {
-        writeln!(self.requests, "{question}")
+    fn ask(&mut self, question: Value) -> Result<Value, String> {
+        // In one piece: the pipe is not buffered, and this happens between the switch and the first key.
+        let line = format!("{question}\n");
+        self.requests
+            .write_all(line.as_bytes())
             .and_then(|()| self.requests.flush())
             .map_err(|error| format!("the test window is gone: {error}"))?;
         let mut line = String::new();
@@ -484,6 +478,26 @@ impl Own {
         let mut answer = self.ask(json!({"ask": "state"}))?;
         let state = serde_json::from_value(answer["state"].take()).map_err(|error| error.to_string())?;
         Ok((state, answer["numbers"].take()))
+    }
+
+    /// Nothing is being composed any more.
+    pub fn committed(&mut self) -> bool {
+        let answer = self.ask(json!({"ask": "composing"}));
+        answer.is_ok_and(|answer| answer["composing"] == false && answer["preedit"] == "")
+    }
+
+    /// What the control received since the last time.
+    pub fn events(&mut self) -> Option<Vec<Value>> {
+        self.ask(json!({"ask": "events"})).ok()?["events"].as_array().cloned()
+    }
+
+    /// Puts the input method into a mode that was read before. The next reading says whether it did.
+    pub fn set_mode(&mut self, numbers: &Value) -> Result<(), String> {
+        self.ask(json!({"ask": "set_mode", "mode": numbers})).map(|_| ())
+    }
+
+    pub fn native_mode(&mut self) -> Result<(), String> {
+        self.ask(json!({"ask": "native_mode"})).map(|_| ())
     }
 
     pub fn renew(&mut self) -> Result<(), String> {

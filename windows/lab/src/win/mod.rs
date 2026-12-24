@@ -5,6 +5,7 @@ pub mod bench;
 pub mod env;
 pub mod input;
 pub mod own;
+pub mod registry;
 pub mod run;
 pub mod selftest;
 pub mod session;
@@ -16,7 +17,9 @@ pub mod windows_on_screen;
 
 use windows::Win32::Foundation::HWND;
 use windows::Win32::System::Com::{COINIT_APARTMENTTHREADED, CoInitializeEx};
-use windows::Win32::UI::WindowsAndMessaging::{DispatchMessageW, MSG, PM_REMOVE, PeekMessageW, TranslateMessage};
+use windows::Win32::UI::WindowsAndMessaging::{
+    DispatchMessageW, GetMessageW, MSG, PM_REMOVE, PeekMessageW, TranslateMessage,
+};
 
 /// Exit code of a run that stopped because somebody used the machine.
 pub const EXIT_HUMAN: i32 = 4;
@@ -40,6 +43,18 @@ pub fn window(handle: u64) -> HWND {
 pub fn start_com() -> Result<(), String> {
     // SAFETY: no pointer is passed.
     unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED) }.ok().map_err(|error| error.to_string())
+}
+
+/// Handles messages until the thread is asked to end.
+pub fn run_messages() {
+    let mut message = MSG::default();
+    // SAFETY: message is valid for writes.
+    unsafe {
+        while GetMessageW(&mut message, None, 0, 0).0 > 0 {
+            let _ = TranslateMessage(&message);
+            DispatchMessageW(&message);
+        }
+    }
 }
 
 /// Lets COM and the framework deliver what they posted to this thread.

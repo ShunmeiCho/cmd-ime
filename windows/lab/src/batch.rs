@@ -99,8 +99,8 @@ pub struct Identity {
     pub lab: String,
 }
 
-/// What the self tests established, by host, source and target, with the id of the self test.
-pub type Calibrations = BTreeMap<(String, String, String), (String, Calibrated)>;
+/// What the self test of each cell's host and pair established, by cell, with the id of the self test.
+pub type Calibrations = BTreeMap<String, (String, Calibrated)>;
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum Ended {
@@ -128,11 +128,8 @@ pub fn run(
     identity: &Identity,
     deadline: Stamp,
 ) -> Ended {
-    let result = Batch { bench, journal, protocol, calibrations, identity, deadline, sequence: 0 }.whole(jobs);
-    match result {
-        Ok(ended) => ended,
-        Err(error) => Ended::Fault(error),
-    }
+    let mut batch = Batch { bench, journal, protocol, calibrations, identity, deadline, sequence: 0 };
+    batch.whole(jobs).unwrap_or_else(Ended::Fault)
 }
 
 struct Batch<'a> {
@@ -173,8 +170,7 @@ impl Batch<'_> {
 
     fn block(&mut self, cell: &Cell, progress: &mut Progress) -> Result<Option<Ended>, String> {
         let (host, source, target) = (&cell.dims.host, &cell.dims.source, &cell.dims.target);
-        let Some((calibration, calibrated)) = self.calibrations.get(&(host.clone(), source.clone(), target.clone()))
-        else {
+        let Some((calibration, calibrated)) = self.calibrations.get(&cell.dims.id) else {
             return self.give_up(cell, progress, "skip", "not calibrated: this host and pair passed no self test");
         };
         if matches!(cell.dims.path, Path::Control | Path::Product) {
