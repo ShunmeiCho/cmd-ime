@@ -176,6 +176,11 @@ final class EventTapMonitorTests: XCTestCase {
         XCTAssertFalse(monitor.handleKeyDownForTesting(freshPress) == nil)
     }
 
+    /// The handler hands the event back unretained, so it has to outlive the check.
+    private func isPassedOn(_ event: CGEvent, by handle: (CGEvent) -> Unmanaged<CGEvent>?) -> Bool {
+        withExtendedLifetime(event) { handle(event) != nil }
+    }
+
     private func makeRepeat(keyCode: Int, flags: CGEventFlags) -> CGEvent {
         let event = makeKeyboardEvent(keyCode: keyCode, flags: flags)
         event.setIntegerValueField(.keyboardEventAutorepeat, value: 1)
@@ -236,14 +241,14 @@ final class EventTapMonitorTests: XCTestCase {
         let service = StubInputSourceService(sources: makeSwitchSources())
         let monitor = EventTapMonitor(config: .default, inputSources: service)
 
-        XCTAssertNotNil(monitor.handleKeyDownForTesting(makeKeyboardEvent(keyCode: 38)))
+        XCTAssertTrue(isPassedOn(makeKeyboardEvent(keyCode: 38), by: monitor.handleKeyDownForTesting))
         for _ in 0..<3 {
             XCTAssertNil(monitor.handleKeyDownForTesting(makeRepeat(keyCode: 38, flags: .maskAlternate)))
         }
         drainMainQueue()
 
         XCTAssertEqual(service.selectedIDs, [])
-        XCTAssertNotNil(monitor.handleKeyUpForTesting(makeKeyboardEvent(keyCode: 38, keyDown: false)))
+        XCTAssertTrue(isPassedOn(makeKeyboardEvent(keyCode: 38, keyDown: false), by: monitor.handleKeyUpForTesting))
     }
 
     func testAHeldRemappedKeyKeepsRepeating() throws {
