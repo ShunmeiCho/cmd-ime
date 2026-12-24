@@ -2,8 +2,10 @@
 
 pub mod batch;
 pub mod calibration;
+pub mod cli;
 pub mod clock;
 pub mod engine;
+pub mod files;
 pub mod ingest;
 pub mod judge;
 pub mod model;

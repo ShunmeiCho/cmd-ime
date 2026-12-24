@@ -158,6 +158,7 @@ fn j04_report_refuses_attempts_measured_before_the_self_test_passed() {
     assert!(change(&|test| test["runs"][0]["calibrations"][0]["finished"] = late.clone()).is_err());
     assert!(change(&|test| test["runs"][0]["sentinels"][1]["finished"] = late.clone()).is_err());
     assert!(change(&|test| test["exe_sha256"] = json!("bb22")).is_err(), "another exe");
+    assert!(change(&|test| test["runs"][0]["trial"] = json!(true)).is_err(), "a trial run proves nothing");
     assert!(change(&|test| test["runs"][0]["calibrations"][0]["host"] = json!("vscode")).is_err());
     assert!(change(&|test| test["runs"][0]["calibrations"][0]["probe"]["expect_source"] = json!("nihao")).is_err());
 }

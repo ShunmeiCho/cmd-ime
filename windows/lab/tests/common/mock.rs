@@ -2,7 +2,7 @@
 
 use lab::engine::{Depth, Desk};
 use lab::model::{Call, Commit, Path, Session, StateReading};
-use serde_json::Value;
+use serde_json::{Value, json};
 
 use super::PINYIN;
 
@@ -23,6 +23,7 @@ pub struct Mock {
     pub human_at: Option<usize>,
     pub asked_human: usize,
     pub log: Vec<Event>,
+    pub messages: Vec<Value>,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -37,6 +38,7 @@ pub enum Event {
 impl Mock {
     fn commit_composition(&mut self) {
         let typed = std::mem::take(&mut self.composing);
+        self.messages.push(json!({"kind": "composition", "preedit": null, "result": typed}));
         self.document += match typed.as_str() {
             "nihao" => "你好",
             "ihao" => "爱好",
@@ -128,7 +130,7 @@ impl Desk for Mock {
         Commit { confirmed: self.composing.is_empty(), by: "mock".into() }
     }
     fn composition(&mut self) -> Option<Vec<Value>> {
-        None
+        Some(std::mem::take(&mut self.messages))
     }
     fn renew(&mut self) -> Result<(), String> {
         self.log.push(Event::Renew);

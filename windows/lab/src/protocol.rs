@@ -152,8 +152,8 @@ pub const HOSTS: [&str; 5] = ["own", "notepad", "chromium", "vscode", "terminal"
 /// Set 1 scan code of a key; 0xe0xx for the extended ones.
 pub fn scan_code(key: &str) -> Option<u16> {
     const LETTERS: [u16; 26] = [
-        0x1e, 0x30, 0x2e, 0x20, 0x12, 0x21, 0x22, 0x23, 0x17, 0x24, 0x25, 0x26, 0x32, 0x31, 0x18,
-        0x19, 0x10, 0x13, 0x1f, 0x14, 0x16, 0x2f, 0x11, 0x2d, 0x15, 0x2c,
+        0x1e, 0x30, 0x2e, 0x20, 0x12, 0x21, 0x22, 0x23, 0x17, 0x24, 0x25, 0x26, 0x32, 0x31, 0x18, 0x19, 0x10, 0x13,
+        0x1f, 0x14, 0x16, 0x2f, 0x11, 0x2d, 0x15, 0x2c,
     ];
     if let [letter @ b'a'..=b'z'] = key.as_bytes() {
         return Some(LETTERS[usize::from(letter - b'a')]);
@@ -215,6 +215,13 @@ impl Protocol {
             if matches!(cell.path, Path::NotSwitched | Path::Held) {
                 return Err(format!("cell {}: a self-test path is not a cell", cell.id));
             }
+            if cell.start != Start::Typed && cell.host != "own" {
+                return Err(format!("cell {}: this start state needs the own window", cell.id));
+            }
+            let target = &self.sources[&self.pairs[&cell.pair].target];
+            if cell.start == Start::LatinMode && target.mode_key.is_none() {
+                return Err(format!("cell {}: the target has no mode key", cell.id));
+            }
         }
         for id in &self.expand.always {
             if !ids.contains(id) {
@@ -236,6 +243,60 @@ fn check_keys(keys: &[String]) -> Result<(), String> {
         Some(key) => Err(format!("unknown key {key}")),
         None => Ok(()),
     }
+}
+
+/// The tables PROTOCOL.md shows, as Markdown.
+pub fn table(protocol: &Protocol) -> String {
+    let quoted = |texts: &[String]| texts.iter().map(|text| format!("{text:?}")).collect::<Vec<_>>().join(", ");
+    let mut lines = vec![
+        "| source | kind | name | id | baseline keys | baseline text |".to_string(),
+        "|---|---|---|---|---|---|".into(),
+    ];
+    for (id, source) in &protocol.sources {
+        let kind = if source.kind == SourceKind::Tip { "text service" } else { "layout" };
+        lines.push(format!(
+            "| {id} | {kind} | {} | {} | {} | {:?} |",
+            source.name,
+            source.id,
+            source.baseline_keys.join(" "),
+            source.baseline_text
+        ));
+    }
+    lines.push(String::new());
+    lines.push("| pair | from | to | probe keys | text on the source | text on the target | first key leaked |".into());
+    lines.push("|---|---|---|---|---|---|---|".into());
+    for (id, pair) in &protocol.pairs {
+        let leak = match &pair.leak {
+            None => "cannot be told apart".into(),
+            Some(Leak { head, tail: None }) => format!("{head:?}, then what the self test saw"),
+            Some(Leak { head, tail: Some(tail) }) => format!("{head:?}, then {}", quoted(tail)),
+        };
+        lines.push(format!(
+            "| {id} | {} | {} | {} | {:?} | {} | {leak} |",
+            pair.source,
+            pair.target,
+            pair.keys.join(" "),
+            pair.expect_source,
+            quoted(&pair.expect_target)
+        ));
+    }
+    lines.push(String::new());
+    lines.push("| cell | tier | path | host | pair | start | interval ms | decidable attempts |".into());
+    lines.push("|---|---|---|---|---|---|---|---|".into());
+    for cell in &protocol.cells {
+        lines.push(format!(
+            "| {} | {:?} | {:?} | {} | {} | {} | {} | {} |",
+            cell.id,
+            cell.tier,
+            cell.path,
+            cell.host,
+            cell.pair,
+            cell.start.name(),
+            cell.interval_ms,
+            cell.n
+        ));
+    }
+    lines.join("\n") + "\n"
 }
 
 impl Pair {

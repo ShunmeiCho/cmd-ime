@@ -1,0 +1,434 @@
+//! The applications under test. Every document is a new file in a folder of our own, in a window that
+//! was not there before. Windows and profiles of the user are never used.
+
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
+use std::sync::atomic::{AtomicU32, Ordering};
+use std::time::Duration;
+
+use serde_json::json;
+use windows::Win32::Foundation::HWND;
+use windows::Win32::System::Registry::{HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE};
+
+use super::input;
+use super::own::{CLASS, Own};
+use super::sources::registry_text;
+use super::uia::{Pattern, Uia, read as read_element, runtime_id};
+use super::windows_on_screen::{
+    bring_to_front, child_of, class_of, close, exists, focused_control, foreground, text_of_control, title_of,
+    visible_windows, wait, wait_for,
+};
+use crate::clock;
+use crate::engine::Depth;
+
+/// What the window that takes the focus away contains, before and after.
+pub const DECOY_TEXT: &str = "do not touch";
+/// What a document starts with, so that reading it back proves it is ours.
+const FIRST_TEXT: &str = "lab";
+
+const LEFT_CONTROL: u16 = 0x1d;
+const KEY_S: u16 = 0x1f;
+const KEY_W: u16 = 0x11;
+const KEY_END: u16 = 0xe04f;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Role {
+    Main,
+    Decoy,
+}
+
+/// A folder for the files and profiles of one run.
+pub struct Place {
+    pub dir: PathBuf,
+}
+
+impl Place {
+    pub fn new() -> Result<Place, String> {
+        let dir = std::env::temp_dir().join(unique("run"));
+        fs::create_dir_all(&dir).map_err(|error| format!("no folder for the test documents: {error}"))?;
+        Ok(Place { dir })
+    }
+
+    /// Browsers and editors go on writing for a moment after their window is gone.
+    pub fn remove(&self) {
+        let _ = wait_for(Duration::from_secs(10), || fs::remove_dir_all(&self.dir).ok());
+    }
+
+    fn name(&self) -> String {
+        self.dir.file_name().unwrap_or_default().to_string_lossy().into_owned()
+    }
+}
+
+/// A name nothing else on the machine has. It never is the beginning of another one.
+pub fn unique(kind: &str) -> String {
+    static COUNT: AtomicU32 = AtomicU32::new(0);
+    let count = COUNT.fetch_add(1, Ordering::Relaxed);
+    format!("cmdime-{kind}-{}-{}-{count}-", clock::now_ms(), std::process::id())
+}
+
+enum Reader {
+    Own(Box<Own>),
+    /// An edit control of another process of this tool.
+    Edit(HWND),
+    Element(Pattern),
+    File(PathBuf),
+}
+
+pub struct Document {
+    pub top: HWND,
+    host: String,
+    role: Role,
+    control: HWND,
+    element: Option<Vec<i32>>,
+    /// Part of the window title as long as this document is the one shown.
+    mark: String,
+    reader: Reader,
+    /// What the reader adds after the end of the document.
+    excess: String,
+}
+
+/// The program and its arguments, and the class of its windows.
+struct Launch {
+    program: PathBuf,
+    args: Vec<String>,
+    class: &'static str,
+}
+
+impl Document {
+    pub fn own(title: &str, text: &str, other: Option<(&str, &str)>) -> Result<Document, String> {
+        let own = Own::start(title, text, other)?;
+        Ok(Document {
+            top: own.top,
+            host: "own".into(),
+            role: Role::Main,
+            control: own.edit,
+            element: None,
+            mark: title.into(),
+            reader: Reader::Own(Box::new(own)),
+            excess: String::new(),
+        })
+    }
+
+    /// The second window of a test window process, found by its title.
+    pub fn second_own(title: &str) -> Result<Document, String> {
+        let shown = || visible_windows().into_iter().find(|top| class_of(*top) == CLASS && title_of(*top) == title);
+        let top = wait_for(Duration::from_secs(5), shown).ok_or("the second test window did not show up")?;
+        let control = child_of(top).ok_or("the second test window has no text field")?;
+        Ok(Document {
+            top,
+            host: "own".into(),
+            role: Role::Decoy,
+            control,
+            element: None,
+            mark: title.into(),
+            reader: Reader::Edit(control),
+            excess: String::new(),
+        })
+    }
+
+    /// Opens a document in another application. Only windows that were not there before are looked at.
+    pub fn open(host: &str, role: Role, place: &Place, before: &[HWND], uia: &Uia) -> Result<Document, String> {
+        let program = installed(host).ok_or("not installed")?;
+        if host == "notepad" && before.iter().any(|top| class_of(*top) == "Notepad") {
+            return Err("Notepad is already running, and its windows are not ours to use".into());
+        }
+        let mark = unique(if role == Role::Main { "a" } else { "b" });
+        let text = if role == Role::Main { FIRST_TEXT } else { DECOY_TEXT };
+        let file = place.dir.join(format!("{mark}.txt"));
+        let launch = match host {
+            "notepad" => notepad(program, &file, text),
+            "chromium" => chromium(program, place, &mark, text),
+            "vscode" => vscode(program, place, &file, text, role),
+            "terminal" => terminal(program, place, &mark, &file, role),
+            _ => return Err(format!("no application is known as {host}")),
+        }
+        .map_err(|error| format!("the test document could not be written: {error}"))?;
+        Command::new(&launch.program)
+            .args(&launch.args)
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()
+            .map_err(|error| format!("it did not start: {error}"))?;
+
+        let shown = || {
+            let new = visible_windows().into_iter().filter(|top| !before.contains(top));
+            new.filter(|top| class_of(*top) == launch.class).find(|top| title_of(*top).contains(&mark))
+        };
+        let top = wait_for(Duration::from_secs(40), shown).ok_or("its window did not show the test document")?;
+        let reader = match host {
+            "vscode" | "terminal" => Reader::File(file),
+            _ => Reader::Element(Pattern::Value),
+        };
+        let mut document = Document {
+            top,
+            host: host.into(),
+            role,
+            control: HWND::default(),
+            element: None,
+            mark,
+            reader,
+            excess: String::new(),
+        };
+        document.settle(text, uia)?;
+        Ok(document)
+    }
+
+    /// Waits for the text field to have the focus and remembers which one it is.
+    fn settle(&mut self, text: &str, uia: &Uia) -> Result<(), String> {
+        bring_to_front(self.top)?;
+        wait(Duration::from_millis(1500));
+        if let Reader::Element(_) = self.reader {
+            let (pattern, excess) = wait_for(Duration::from_secs(15), || self.find_text(text, uia))
+                .ok_or("its text field cannot be read back")?;
+            (self.reader, self.excess) = (Reader::Element(pattern), excess);
+        }
+        self.control = focused_control(self.top).ok_or("no control in its window has the focus")?;
+        if self.role == Role::Main && matches!(self.host.as_str(), "notepad" | "vscode") {
+            self.focused(uia, Depth::Quick)?;
+            input::chord(&[LEFT_CONTROL, KEY_END]);
+            wait(Duration::from_millis(300));
+        }
+        let element = uia.focused().and_then(|element| runtime_id(&element));
+        self.element = Some(element.ok_or("the field with the focus cannot be told apart from others")?);
+        self.focused(uia, Depth::Full)
+    }
+
+    /// Which pattern reads the text the file was written with, and what it adds at the end.
+    fn find_text(&self, text: &str, uia: &Uia) -> Option<(Pattern, String)> {
+        if foreground() != self.top {
+            return None;
+        }
+        let element = uia.focused()?;
+        [Pattern::Value, Pattern::Text].into_iter().find_map(|pattern| {
+            let whole = read_element(&element, pattern).ok()?;
+            let rest = whole.strip_prefix(text)?;
+            let only_space = rest.chars().all(|letter| letter.is_whitespace());
+            // Somebody may have typed into a decoy by now; that must stay visible.
+            (only_space || self.role == Role::Decoy)
+                .then(|| (pattern, if only_space { rest.to_string() } else { String::new() }))
+        })
+    }
+
+    /// The keys would go into this document. Titles are read only of our own windows.
+    pub fn focused(&self, uia: &Uia, depth: Depth) -> Result<(), String> {
+        if foreground() != self.top {
+            return Err("another window is in front".into());
+        }
+        if focused_control(self.top) != Some(self.control) {
+            return Err("another control has the focus".into());
+        }
+        if !title_of(self.top).contains(&self.mark) {
+            return Err("the window shows another document".into());
+        }
+        if depth == Depth::Full && self.element.is_some() {
+            let now = uia.focused().and_then(|element| runtime_id(&element));
+            if now != self.element {
+                return Err("another field has the focus".into());
+            }
+        }
+        Ok(())
+    }
+
+    pub fn thread_control(&self) -> HWND {
+        self.control
+    }
+
+    pub fn own_window(&mut self) -> Option<&mut Own> {
+        match &mut self.reader {
+            Reader::Own(own) => Some(own),
+            _ => None,
+        }
+    }
+
+    pub fn renew(&mut self) -> Result<(), String> {
+        let Reader::Own(own) = &mut self.reader else {
+            return Err("only the own window can hand out an untouched field".into());
+        };
+        own.renew()?;
+        self.control = own.edit;
+        Ok(())
+    }
+
+    /// The whole document.
+    pub fn read(&mut self, uia: &Uia) -> Result<String, String> {
+        let text = match &mut self.reader {
+            Reader::Own(own) => own.read()?,
+            Reader::Edit(control) => text_of_control(*control).ok_or("the window did not answer")?,
+            Reader::File(path) => fs::read_to_string(path).map_err(|error| error.to_string())?,
+            Reader::Element(pattern) => {
+                let element = uia.focused().ok_or("nothing has the focus")?;
+                if runtime_id(&element) != self.element {
+                    return Err("another field has the focus".into());
+                }
+                read_element(&element, *pattern)?
+            }
+        };
+        Ok(text.strip_suffix(&self.excess).map(str::to_string).unwrap_or(text))
+    }
+
+    /// The page shows in its title whether something is being composed.
+    pub fn page_composes(&self) -> Option<bool> {
+        let title = title_of(self.top);
+        let state = title.split_once(&self.mark)?.1;
+        if state.starts_with("c0") { Some(false) } else { state.starts_with("c1").then_some(true) }
+    }
+
+    pub fn is_open(&self) -> bool {
+        exists(self.top)
+    }
+
+    /// Closes the document, and the window when it is ours. With typing, the shortcuts of the
+    /// application are used, so that nothing asks whether to save; without, somebody is at the
+    /// machine and only a request to close is sent.
+    pub fn close(self, uia: &Uia, typing: bool) -> Result<(), String> {
+        if let Reader::Own(_) | Reader::Edit(_) = self.reader {
+            return Ok(());
+        }
+        if let Reader::File(path) = &self.reader
+            && self.host == "terminal"
+        {
+            fs::write(path.with_extension("stop"), "").map_err(|error| error.to_string())?;
+            return self.wait_until_gone();
+        }
+        if typing {
+            bring_to_front(self.top)?;
+            wait(Duration::from_millis(300));
+            let save = (self.host == "notepad").then_some(KEY_S);
+            for key in save.into_iter().chain(Some(KEY_W)) {
+                self.focused(uia, Depth::Full)?;
+                input::chord(&[LEFT_CONTROL, key]);
+                wait(Duration::from_millis(700));
+            }
+        }
+        let still_ours = || self.is_open() && title_of(self.top).contains(&self.mark);
+        if self.is_open() && (self.role == Role::Main || still_ours()) {
+            close(self.top);
+        }
+        self.wait_until_gone()
+    }
+
+    fn wait_until_gone(&self) -> Result<(), String> {
+        let gone = || (!self.is_open() || !title_of(self.top).contains(&self.mark)).then_some(());
+        wait_for(Duration::from_secs(8), gone).ok_or_else(|| format!("the test window of {} is still open", self.host))
+    }
+}
+
+fn text_arg(path: &Path) -> String {
+    path.to_string_lossy().into_owned()
+}
+
+fn notepad(program: PathBuf, file: &Path, text: &str) -> std::io::Result<Launch> {
+    fs::write(file, text)?;
+    Ok(Launch { program, args: vec![text_arg(file)], class: "Notepad" })
+}
+
+/// The page keeps the state of the composition in its title, right after the mark.
+fn chromium(program: PathBuf, place: &Place, mark: &str, text: &str) -> std::io::Result<Launch> {
+    let page = place.dir.join(format!("{mark}.html"));
+    let html = format!(
+        r#"<!doctype html><meta charset="utf-8"><title>{mark}c0</title>
+<textarea autofocus autocomplete="off" autocorrect="off" spellcheck="false" writingsuggestions="false"
+ style="width:90%;height:80vh">{text}</textarea>
+<script>
+const field = document.querySelector("textarea");
+const say = composing => {{ document.title = "{mark}" + (composing ? "c1" : "c0"); }};
+field.addEventListener("compositionstart", () => say(true));
+field.addEventListener("compositionend", () => say(false));
+field.focus();
+field.setSelectionRange(field.value.length, field.value.length);
+</script>"#
+    );
+    fs::write(&page, html)?;
+    let args = vec![
+        format!("--user-data-dir={}", text_arg(&place.dir.join("browser"))),
+        "--no-first-run".into(),
+        "--no-default-browser-check".into(),
+        "--disable-extensions".into(),
+        "--disable-sync".into(),
+        "--force-renderer-accessibility".into(),
+        format!("file:///{}", text_arg(&page).replace('\\', "/")),
+    ];
+    Ok(Launch { program, args, class: "Chrome_WidgetWin_1" })
+}
+
+/// Read back from the file, which the editor saves a moment after every change.
+fn vscode(program: PathBuf, place: &Place, file: &Path, text: &str, role: Role) -> std::io::Result<Launch> {
+    fs::write(file, text)?;
+    let profile = place.dir.join("editor");
+    let settings = json!({
+        "window.title": "${activeEditorShort}",
+        "files.autoSave": "afterDelay",
+        "files.autoSaveDelay": 50,
+        "files.hotExit": "off",
+        "files.insertFinalNewline": false,
+        "files.trimTrailingWhitespace": false,
+        "editor.accessibilitySupport": "off",
+        "editor.quickSuggestions": false,
+        "editor.suggestOnTriggerCharacters": false,
+        "editor.wordBasedSuggestions": "off",
+        "editor.inlineSuggest.enabled": false,
+        "editor.autoIndent": "none",
+        "editor.formatOnType": false,
+        "chat.disableAIFeatures": true,
+        "security.workspace.trust.enabled": false,
+        "workbench.startupEditor": "none",
+        "workbench.enableExperiments": false,
+        "telemetry.telemetryLevel": "off",
+        "update.mode": "none"
+    });
+    fs::create_dir_all(profile.join("User"))?;
+    fs::write(profile.join("User").join("settings.json"), settings.to_string())?;
+    let args = vec![
+        format!("--user-data-dir={}", text_arg(&profile)),
+        format!("--extensions-dir={}", text_arg(&place.dir.join("extensions"))),
+        "--disable-extensions".into(),
+        "--skip-welcome".into(),
+        "--skip-release-notes".into(),
+        if role == Role::Main { "--new-window" } else { "--reuse-window" }.into(),
+        text_arg(file),
+    ];
+    Ok(Launch { program, args, class: "Chrome_WidgetWin_1" })
+}
+
+/// Runs this tool inside the terminal; it stores what the terminal hands to it.
+fn terminal(program: PathBuf, place: &Place, mark: &str, file: &Path, role: Role) -> std::io::Result<Launch> {
+    fs::write(file, if role == Role::Main { "" } else { DECOY_TEXT })?;
+    let lab = std::env::current_exe()?;
+    let args = ["-w", &place.name(), "new-tab", "--title", mark, "--suppressApplicationTitle"]
+        .map(str::to_string)
+        .into_iter()
+        .chain([text_arg(&lab), "sink".into(), text_arg(file)])
+        .collect();
+    Ok(Launch { program, args, class: "CASCADIA_HOSTING_WINDOW_CLASS" })
+}
+
+/// The program of a host, when it is on the machine.
+pub fn installed(host: &str) -> Option<PathBuf> {
+    let under = |variable: &str, rest: &str| std::env::var_os(variable).map(|base| PathBuf::from(base).join(rest));
+    // An execution alias cannot be opened, only looked at.
+    let present = |path: &PathBuf| path.symlink_metadata().is_ok();
+    match host {
+        "own" => std::env::current_exe().ok(),
+        "notepad" => under("SystemRoot", r"System32\notepad.exe").filter(present),
+        "chromium" => ["msedge.exe", "chrome.exe"].into_iter().find_map(app_path).filter(present),
+        "vscode" => [
+            under("LOCALAPPDATA", r"Programs\Microsoft VS Code\Code.exe"),
+            under("ProgramFiles", r"Microsoft VS Code\Code.exe"),
+        ]
+        .into_iter()
+        .flatten()
+        .find(present),
+        "terminal" => under("LOCALAPPDATA", r"Microsoft\WindowsApps\wt.exe").filter(present),
+        _ => None,
+    }
+}
+
+fn app_path(program: &str) -> Option<PathBuf> {
+    let key = format!(r"SOFTWARE\Microsoft\Windows\CurrentVersion\App Paths\{program}");
+    [HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE]
+        .into_iter()
+        .find_map(|root| registry_text(root, &key, ""))
+        .map(|path| PathBuf::from(path.trim_matches('"')))
+}

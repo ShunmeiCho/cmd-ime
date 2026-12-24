@@ -8,13 +8,7 @@ use lab::model::{Path, Raw, TextResult};
 use lab::protocol::{Protocol, Start};
 
 fn trial(protocol: &Protocol, path: Path, start: Start) -> Trial<'_> {
-    Trial {
-        path,
-        pair: &protocol.pairs["latin>zh"],
-        start,
-        interval_ms: 200,
-        native_mode: Some("open,native".into()),
-    }
+    Trial { path, pair: &protocol.pairs["latin>zh"], start, interval_ms: 200, native_mode: Some("open,native".into()) }
 }
 
 fn verdict(protocol: &Protocol, trial: &Trial, raw: &Raw) -> TextResult {
@@ -95,6 +89,16 @@ fn an_attempt_reads_only_what_came_after_the_switch() {
     assert_eq!(raw.keys.as_ref().unwrap().len(), 12);
     assert_eq!(verdict(&protocol, &trial, &raw), TextResult::Correct);
     assert_eq!(desk.log.iter().filter(|event| matches!(event, Event::Switch(_))).count(), 1);
+}
+
+#[test]
+fn an_attempt_keeps_only_the_composition_of_its_probe() {
+    let protocol = protocol();
+    let back = protocol.pairs["zh>latin"].clone();
+    let mut desk = Mock { source: "latin".into(), ..Mock::default() };
+    let trial = Trial { pair: &back, ..trial(&protocol, Path::NotSwitched, Start::Typed) };
+    let raw = attempt(&mut desk, &protocol, &trial).unwrap();
+    assert_eq!(raw.composition.unwrap().len(), 1, "the baseline composed as well");
 }
 
 #[test]

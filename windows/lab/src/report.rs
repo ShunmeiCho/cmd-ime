@@ -9,7 +9,7 @@ use crate::calibration::{SelfTest, SentinelKind};
 use crate::clock;
 use crate::ingest::{Attempt, CellKey, Counts, Intake};
 use crate::judge::{Calibrated, Expect, hkl_on_target, judge, off_target};
-use crate::model::{CallResult, Judged, OffTarget, Path, StartRow, StateResult, TextResult};
+use crate::model::{CallResult, Judged, OffTarget, Path, StateResult, TextResult};
 use crate::protocol::{Cell, Protocol, Tier};
 use crate::stats::{self, Clustering};
 
@@ -271,17 +271,10 @@ fn boots(rows: &[&Outcome]) -> Vec<BootCount> {
             _ => counts.push((time, 1)),
         }
     }
-    counts
-        .into_iter()
-        .map(|(boot, decidable)| BootCount { boot: clock::format_ms(boot), decidable })
-        .collect()
+    counts.into_iter().map(|(boot, decidable)| BootCount { boot: clock::format_ms(boot), decidable }).collect()
 }
 
-pub fn build(
-    protocols: &[Protocol],
-    intake: &Intake,
-    selftests: &[SelfTest],
-) -> Result<Summary, Vec<String>> {
+pub fn build(protocols: &[Protocol], intake: &Intake, selftests: &[SelfTest]) -> Result<Summary, Vec<String>> {
     let mut errors = Vec::new();
     let mut outcomes: BTreeMap<CellKey, Vec<Outcome>> = BTreeMap::new();
     let mut attempts = Vec::new();
@@ -307,9 +300,8 @@ pub fn build(
         }
     }
 
-    let known = |key: &CellKey| {
-        protocols.iter().any(|protocol| protocol.version == key.0 && protocol.cell(&key.1).is_some())
-    };
+    let known =
+        |key: &CellKey| protocols.iter().any(|protocol| protocol.version == key.0 && protocol.cell(&key.1).is_some());
     for key in intake.counts.keys().chain(intake.notes.keys()).filter(|key| !known(key)) {
         errors.push(format!("protocol {} has no cell {}", key.0, key.1));
     }
@@ -343,11 +335,7 @@ pub fn build(
 }
 
 /// Judges the raw fields again. The verdict stored with them has to be the same one.
-fn judge_attempt(
-    protocols: &[Protocol],
-    selftests: &[SelfTest],
-    attempt: &Attempt,
-) -> Result<Outcome, String> {
+fn judge_attempt(protocols: &[Protocol], selftests: &[SelfTest], attempt: &Attempt) -> Result<Outcome, String> {
     let start = &attempt.start;
     let protocol = protocols
         .iter()
@@ -366,7 +354,7 @@ fn judge_attempt(
     let at_ms = clock::parse_ms(&start.at).ok_or("the start time cannot be read")?;
     let boot_ms = clock::parse_ms(&start.boot).ok_or("the boot time cannot be read")?;
 
-    let calibrated = calibrated_before(protocol, selftests, start, at_ms)?;
+    let calibrated = calibrated_before(protocol, selftests, &start.exe_sha256, (&start.host, &start.pair), at_ms)?;
     let expect = Expect::new(protocol, cell.path, cell.start, &protocol.pairs[&cell.pair], calibrated);
     let judged = judge(&attempt.raw, &expect);
     if attempt.stored != Some(judged) {
@@ -383,19 +371,21 @@ fn judge_attempt(
     })
 }
 
-/// The newest self test of this exe that passed for this host and pair before the attempt began.
+/// The newest self test of this exe that passed for this host and pair before a moment.
 pub fn calibrated_before(
     protocol: &Protocol,
     selftests: &[SelfTest],
-    start: &StartRow,
+    exe_sha256: &str,
+    (host, pair): (&str, &str),
     at_ms: i64,
 ) -> Result<Calibrated, String> {
     let earlier = |finished: &str| clock::parse_ms(finished).filter(|finished| *finished < at_ms);
     let runs = || {
         selftests
             .iter()
-            .filter(|test| test.exe_sha256.eq_ignore_ascii_case(&start.exe_sha256))
+            .filter(|test| test.exe_sha256.eq_ignore_ascii_case(exe_sha256))
             .flat_map(|test| &test.runs)
+            .filter(|run| !run.trial)
     };
 
     let mut sentinels: BTreeMap<(&str, SentinelKind), (i64, bool)> = BTreeMap::new();
@@ -410,15 +400,15 @@ pub fn calibrated_before(
         return Err(format!("the {kind:?} focus test failed in {host}; nothing may be measured with this exe"));
     }
     for kind in [SentinelKind::OtherWindow, SentinelKind::SameApp] {
-        if !sentinels.contains_key(&(start.host.as_str(), kind)) {
-            return Err(format!("no {kind:?} focus test passed in {} beforehand", start.host));
+        if !sentinels.contains_key(&(host, kind)) {
+            return Err(format!("no {kind:?} focus test passed in {host} beforehand"));
         }
     }
 
     let mut newest: Option<(i64, Calibrated)> = None;
     let mut why = "no self test of this exe, host and pair finished beforehand".to_string();
     for calibration in runs().flat_map(|run| &run.calibrations) {
-        if calibration.host != start.host || calibration.pair != start.pair {
+        if calibration.host != host || calibration.pair != pair {
             continue;
         }
         let Some(finished) = earlier(&calibration.finished) else { continue };

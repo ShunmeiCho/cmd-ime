@@ -13,7 +13,7 @@ use crate::report::{Summary, Verdict};
 
 pub trait Bench: Desk {
     /// Brings a test application to the front, opening it first if needed.
-    fn enter(&mut self, host: &str) -> Result<(), String>;
+    fn enter(&mut self, host: &str, pair: &str) -> Result<(), String>;
 }
 
 pub trait Journal {
@@ -69,16 +69,11 @@ fn missing(protocol: &Protocol, summary: &Summary, cell: &Cell, choice: &Choice)
         .iter()
         .flat_map(|row| &row.boots)
         .filter(|boot| {
-            clock::parse_ms(&boot.boot)
-                .is_some_and(|boot| (boot - choice.boot_ms).abs() <= clock::SAME_BOOT_MS)
+            clock::parse_ms(&boot.boot).is_some_and(|boot| (boot - choice.boot_ms).abs() <= clock::SAME_BOOT_MS)
         })
         .map(|boot| boot.decidable)
         .sum::<u32>();
-    protocol
-        .expand
-        .n
-        .saturating_sub(done)
-        .max(protocol.expand.per_boot.saturating_sub(this_boot))
+    protocol.expand.n.saturating_sub(done).max(protocol.expand.per_boot.saturating_sub(this_boot))
 }
 
 #[derive(Clone, Debug)]
@@ -162,7 +157,7 @@ impl Batch<'_> {
         let Some(calibrated) = self.calibrated.get(&key) else {
             return self.give_up(cell, progress, "skip", "not calibrated: this host and pair passed no self test");
         };
-        if let Err(why) = self.bench.enter(&cell.host) {
+        if let Err(why) = self.bench.enter(&cell.host, &cell.pair) {
             return self.give_up(cell, progress, "skip", &why);
         }
         for _ in 0..self.protocol.block {
@@ -230,13 +225,7 @@ impl Batch<'_> {
 
         let pair = &self.protocol.pairs[&cell.pair];
         let native_mode = calibrated.target_state.as_ref().and_then(|state| state.mode.clone());
-        let trial = Trial {
-            path: cell.path,
-            pair,
-            start: cell.start,
-            interval_ms: cell.interval_ms,
-            native_mode,
-        };
+        let trial = Trial { path: cell.path, pair, start: cell.start, interval_ms: cell.interval_ms, native_mode };
         let (raw, ended) = match attempt(self.bench, self.protocol, &trial) {
             Ok(raw) => (raw, None),
             Err(Halt::Focus(raw, why)) => (*raw, Some(Ended::Focus(why))),
@@ -253,13 +242,7 @@ impl Batch<'_> {
         })
     }
 
-    fn record(
-        &mut self,
-        cell: &Cell,
-        id: &str,
-        raw: Raw,
-        calibrated: &Calibrated,
-    ) -> Result<TextResult, String> {
+    fn record(&mut self, cell: &Cell, id: &str, raw: Raw, calibrated: &Calibrated) -> Result<TextResult, String> {
         let pair = &self.protocol.pairs[&cell.pair];
         let expect = Expect::new(self.protocol, cell.path, cell.start, pair, calibrated.clone());
         let judged = judge(&raw, &expect);

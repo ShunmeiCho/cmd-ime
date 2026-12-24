@@ -11,7 +11,8 @@ use lab::report::{Summary, build};
 use serde_json::Value;
 
 impl Bench for Mock {
-    fn enter(&mut self, host: &str) -> Result<(), String> {
+    fn enter(&mut self, host: &str, pair: &str) -> Result<(), String> {
+        assert!(pair.contains('>'), "the pair is named: {pair}");
         if host == "notepad" { Err("already running".into()) } else { Ok(()) }
     }
 }
@@ -41,11 +42,7 @@ fn go(desk: &mut Mock, jobs: &[Job], deadline_us: u64) -> (Ended, Lines) {
         .map(|host| ((host.to_string(), "latin>zh".to_string()), calibrated()))
         .into_iter()
         .collect::<BTreeMap<_, _>>();
-    let identity = Identity {
-        batch: "b1".into(),
-        boot: "2026-12-31T20:00:00.000Z".into(),
-        exe_sha256: "aa11".into(),
-    };
+    let identity = Identity { batch: "b1".into(), boot: "2026-12-31T20:00:00.000Z".into(), exe_sha256: "aa11".into() };
     let mut lines = Lines::default();
     let ended = run(desk, &mut lines, &protocol(), &calibrations, jobs, &identity, deadline_us);
     (ended, lines)
@@ -107,8 +104,7 @@ fn a_cell_is_given_up_after_twenty_bad_attempts_in_a_row_and_the_others_go_on() 
     let identity = Identity { batch: "b1".into(), boot: "x".into(), exe_sha256: "y".into() };
     let mut lines = Lines::default();
     let jobs = [job("back-own", 30), job("A-own", 1)];
-    let ended =
-        run(&mut desk, &mut lines, &protocol(), &calibrations.into(), &jobs, &identity, u64::MAX);
+    let ended = run(&mut desk, &mut lines, &protocol(), &calibrations.into(), &jobs, &identity, u64::MAX);
     assert_eq!(ended, Ended::Done);
     let launched = lines.of("start").iter().filter(|row| row["cell"] == "back-own").count();
     assert_eq!(launched, 20);

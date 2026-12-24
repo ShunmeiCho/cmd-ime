@@ -4,9 +4,7 @@
 use serde_json::Value;
 
 use crate::judge::{normalise, settled_text};
-use crate::model::{
-    Baseline, Call, Commit, FocusCheck, KeyEvent, Path, Raw, ReadBack, Session, StateReading,
-};
+use crate::model::{Baseline, Call, Commit, FocusCheck, KeyEvent, Path, Raw, ReadBack, Session, StateReading};
 use crate::protocol::{Pair, Protocol, Start, scan_code, scan_name};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -35,6 +33,7 @@ pub trait Desk {
     /// The whole test document.
     fn read(&mut self) -> Result<String, String>;
     fn commit(&mut self, text: &str) -> Commit;
+    /// Composition messages since the last call, where the application reports them.
     fn composition(&mut self) -> Option<Vec<Value>>;
     /// Replaces the text field by one that was never typed into.
     fn renew(&mut self) -> Result<(), String>;
@@ -85,6 +84,8 @@ impl Run<'_> {
         self.check("start", Depth::Full)?;
         self.raw.session = Some(self.desk.session());
         let Some(before) = self.prepare()? else { return Ok(()) };
+        // The baseline may have composed too.
+        self.desk.composition();
 
         let switched = self.switch()?;
         self.wait_until("interval", switched + u64::from(self.trial.interval_ms) * 1000)?;
@@ -169,8 +170,7 @@ impl Run<'_> {
         }
         let good = held
             || self.trial.start == Start::Fresh
-            || text.as_deref().map(normalise).as_ref()
-                == Some(&self.protocol.sources[source].baseline_text);
+            || text.as_deref().map(normalise).as_ref() == Some(&self.protocol.sources[source].baseline_text);
         self.raw.baseline = Some(Baseline { text, state: Some(self.desk.state()) });
         if !good {
             // Whatever is still being composed must not run into the next attempt.

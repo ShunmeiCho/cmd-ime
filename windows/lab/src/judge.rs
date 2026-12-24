@@ -2,9 +2,7 @@
 //!
 //! The text alone decides whether the switch worked. What the system reported is kept beside it.
 
-use crate::model::{
-    CallResult, Judged, OffTarget, Path, Raw, ReadBack, StateReading, StateResult, TextResult,
-};
+use crate::model::{CallResult, Judged, OffTarget, Path, Raw, ReadBack, StateReading, StateResult, TextResult};
 use crate::protocol::{Pair, Protocol, Settle, SourceKind, Start};
 
 /// Everything the judgement compares an attempt with.
@@ -22,13 +20,7 @@ pub struct Expect<'a> {
 }
 
 impl<'a> Expect<'a> {
-    pub fn new(
-        protocol: &'a Protocol,
-        path: Path,
-        start: Start,
-        pair: &'a Pair,
-        calibrated: Calibrated,
-    ) -> Expect<'a> {
+    pub fn new(protocol: &'a Protocol, path: Path, start: Start, pair: &'a Pair, calibrated: Calibrated) -> Expect<'a> {
         let source = &protocol.sources[&pair.source];
         Expect {
             path,
@@ -58,11 +50,7 @@ pub fn normalise(text: &str) -> String {
 }
 
 pub fn judge(raw: &Raw, expect: &Expect) -> Judged {
-    Judged {
-        text: text_result(raw, expect),
-        call: call_result(raw, expect.path),
-        state: state_result(raw, expect),
-    }
+    Judged { text: text_result(raw, expect), call: call_result(raw, expect.path), state: state_result(raw, expect) }
 }
 
 fn text_result(raw: &Raw, expect: &Expect) -> TextResult {
@@ -94,8 +82,7 @@ fn text_result(raw: &Raw, expect: &Expect) -> TextResult {
 /// whether any is missing.
 fn is_invalid(raw: &Raw, expect: &Expect) -> bool {
     let focus_lost = raw.focus.iter().flatten().any(|check| !check.ok);
-    let no_session =
-        raw.session.as_ref().is_some_and(|session| !session.interactive || session.target_elevated);
+    let no_session = raw.session.as_ref().is_some_and(|session| !session.interactive || session.target_elevated);
     let not_injected = match (raw.events_expected, raw.events_injected) {
         (Some(expected), Some(injected)) => injected < expected,
         _ => false,
@@ -189,23 +176,17 @@ fn state_result(raw: &Raw, expect: &Expect) -> StateResult {
 }
 
 /// The readings that say whether an input source of this kind is active.
-fn required<'a>(state: Option<&'a StateReading>, kind: SourceKind) -> Vec<Option<&'a str>> {
+fn required(state: Option<&StateReading>, kind: SourceKind) -> Vec<Option<&str>> {
     let hkl = state.and_then(|state| state.hkl.as_deref());
     match kind {
         SourceKind::Layout => vec![hkl],
-        SourceKind::Tip => vec![
-            hkl,
-            state.and_then(|state| state.tsf.as_deref()),
-            state.and_then(|state| state.mode.as_deref()),
-        ],
+        SourceKind::Tip => {
+            vec![hkl, state.and_then(|state| state.tsf.as_deref()), state.and_then(|state| state.mode.as_deref())]
+        }
     }
 }
 
-fn compare(
-    read: Option<&StateReading>,
-    wanted: Option<&StateReading>,
-    kind: SourceKind,
-) -> StateResult {
+fn compare(read: Option<&StateReading>, wanted: Option<&StateReading>, kind: SourceKind) -> StateResult {
     let mut result = StateResult::Target;
     for (read, wanted) in required(read, kind).into_iter().zip(required(wanted, kind)) {
         match (read, wanted) {
@@ -231,9 +212,7 @@ pub fn off_target(raw: &Raw, expect: &Expect) -> Option<OffTarget> {
         _ => false,
     };
     // HKL and TSF identity name the input source; the third reading is its internal mode.
-    let differs = |index: usize| {
-        read[index].is_some() && wanted[index].is_some() && !same(read[index], wanted[index])
-    };
+    let differs = |index: usize| read[index].is_some() && wanted[index].is_some() && !same(read[index], wanted[index]);
     let identity = (0..read.len().min(2)).filter(|index| differs(*index)).collect::<Vec<_>>();
     if identity.is_empty() {
         return Some(OffTarget::Mode);

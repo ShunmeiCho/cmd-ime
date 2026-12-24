@@ -123,8 +123,18 @@ fn j01_text_undecided_when_it_may_not_be_committed() {
 #[test]
 fn j01_text_undecided_when_a_raw_field_is_missing_or_mistyped() {
     let fields = [
-        "session", "baseline", "calls", "state_before", "state_after", "keys", "events_expected",
-        "events_injected", "commit_at_us", "focus", "reads", "commit",
+        "session",
+        "baseline",
+        "calls",
+        "state_before",
+        "state_after",
+        "keys",
+        "events_expected",
+        "events_injected",
+        "commit_at_us",
+        "focus",
+        "reads",
+        "commit",
     ];
     for field in fields {
         assert_eq!(text_of(without(raw_json("nihao "), field)), TextResult::Undecided, "{field} missing");

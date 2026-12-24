@@ -1,8 +1,10 @@
 //! The self test's record, and whether a host and pair may be measured on the strength of it.
 
+use std::collections::BTreeSet;
+
 use serde::{Deserialize, Serialize};
 
-use crate::judge::{Calibrated, Expect, judge, settled_text};
+use crate::judge::{Calibrated, Expect, judge, normalise, settled_text};
 use crate::model::{CallResult, Path, Raw, StateReading, TextResult};
 use crate::protocol::{Pair, Protocol, SourceKind, Start};
 
@@ -26,6 +28,9 @@ pub struct SelfTest {
 pub struct SelfRun {
     pub at: String,
     pub protocol: u32,
+    /// Made where nothing may be measured, for example elevated on a build machine.
+    #[serde(default)]
+    pub trial: bool,
     pub sentinels: Vec<Sentinel>,
     pub calibrations: Vec<Calibration>,
 }
@@ -91,10 +96,8 @@ impl Calibration {
             rows.iter().map(|row| judge(row, &expect)).collect::<Vec<_>>()
         };
         let pretended = results(&self.not_switched, Path::NotSwitched, &self.probe);
-        let seen = pretended
-            .iter()
-            .filter(|judged| judged.text == TextResult::Old && judged.call == CallResult::Ok)
-            .count();
+        let seen =
+            pretended.iter().filter(|judged| judged.text == TextResult::Old && judged.call == CallResult::Ok).count();
         if pretended.len() != GROUP || seen != GROUP {
             return Err(format!("not switched: {seen} of {} read as old, {GROUP} wanted", pretended.len()));
         }
@@ -106,8 +109,8 @@ impl Calibration {
 
         let mut target_state = agreed(&self.held);
         let in_latin_mode = results(&self.latin_mode, Path::Held, &self.probe);
-        let typed_latin = !in_latin_mode.is_empty()
-            && in_latin_mode.iter().all(|judged| judged.text == TextResult::Old);
+        let typed_latin =
+            !in_latin_mode.is_empty() && in_latin_mode.iter().all(|judged| judged.text == TextResult::Old);
         let is_tip = protocol.sources[&self.probe.target].kind == SourceKind::Tip;
         if is_tip && !(typed_latin && mode_moved(&self.latin_mode, &target_state)) {
             // A reading that stays the same in both modes cannot say which one is active.
@@ -140,6 +143,38 @@ impl Calibration {
         let agree = self.tail.iter().all(|row| judge(row, &expect).text == TextResult::Correct);
         let distinct = !tail.is_empty() && !self.probe.is_expected(&format!("{}{tail}", leak.head));
         if self.tail.len() == TAIL_GROUP && agree && distinct { vec![tail] } else { Vec::new() }
+    }
+}
+
+/// What the tool's own window saw of a pair's texts. Some applications do not say whether a text is
+/// still being composed; there a text counts as committed when the own window saw the same keys
+/// commit it and never saw it during a composition.
+#[derive(Clone, Debug, Default)]
+pub struct Committed {
+    texts: BTreeSet<String>,
+    while_composing: BTreeSet<String>,
+    leaked_key: Option<String>,
+}
+
+impl Committed {
+    pub fn learn(&mut self, calibration: &Calibration, protocol: &Protocol) {
+        if calibration.host != "own" {
+            return;
+        }
+        for raw in [&calibration.not_switched, &calibration.held, &calibration.tail].into_iter().flatten() {
+            if raw.commit.as_ref().is_some_and(|commit| commit.confirmed) {
+                self.texts.extend(settled_text(raw, &protocol.settle).filter(|text| !text.is_empty()));
+            }
+            let events = raw.composition.iter().flatten();
+            self.while_composing.extend(events.filter_map(|event| event["preedit"].as_str()).map(normalise));
+        }
+        self.leaked_key = calibration.probe.leak.as_ref().map(|leak| leak.head.clone());
+    }
+
+    pub fn covers(&self, text: &str) -> bool {
+        let known = |text: &str| self.texts.contains(text) && !self.while_composing.contains(text);
+        let after_leak = self.leaked_key.as_deref().and_then(|key| text.strip_prefix(key));
+        known(text) || after_leak.is_some_and(known)
     }
 }
 
