@@ -401,7 +401,7 @@ mod app_memory_tracker_website_tests {
     }
 
     fn reading(tracker: &Tracker, sequence: i64, context: PageContext) -> Reading {
-        Reading { pid: CHROME_PID, generation: tracker.generation(), sequence, context, pane: None }
+        Reading { pid: CHROME_PID, generation: tracker.generation(), sequence, context, pane: None, is_focus_outside_page: false }
     }
 
     fn read_page(tracker: &mut Tracker, sequence: i64, context: PageContext, source: &str, moment: Moment) -> Restore {
@@ -442,7 +442,7 @@ mod app_memory_tracker_website_tests {
         activate_chrome(&mut tracker, QUIET);
         let generation = tracker.generation();
 
-        let other_pid = Reading { pid: 9, generation, sequence: 1, context: rule(JA_SITE), pane: None };
+        let other_pid = Reading { pid: 9, generation, sequence: 1, context: rule(JA_SITE), pane: None, is_focus_outside_page: false };
         assert_eq!(tracker.page_read(Browser, &other_pid, &Seen::default(), Some(ABC), QUIET, &slot_of), Restore::None);
         assert!(tracker.is_holding());
 
@@ -451,7 +451,7 @@ mod app_memory_tracker_website_tests {
 
         tracker.app_activated(&to(TERMINAL), Some(PINYIN), QUIET, &no_slots);
         activate_chrome(&mut tracker, QUIET);
-        let old = Reading { pid: CHROME_PID, generation, sequence: 6, context: rule(JA_SITE), pane: None };
+        let old = Reading { pid: CHROME_PID, generation, sequence: 6, context: rule(JA_SITE), pane: None, is_focus_outside_page: false };
         assert_eq!(tracker.page_read(Browser, &old, &Seen::default(), Some(ABC), QUIET, &slot_of), Restore::None);
         assert!(tracker.is_holding());
     }
@@ -756,7 +756,14 @@ mod app_memory_tracker_website_tests {
         assert_eq!(
             tracker.page_read(
                 Browser,
-                &Reading { pid: 777, generation: tracker.generation(), sequence: 2, context: rule(JA_SITE), pane: None },
+                &Reading {
+                    pid: 777,
+                    generation: tracker.generation(),
+                    sequence: 2,
+                    context: rule(JA_SITE),
+                    pane: None,
+                    is_focus_outside_page: false
+                },
                 &Seen::default(),
                 Some(ABC),
                 QUIET,
@@ -909,7 +916,14 @@ mod app_memory_tracker_program_tests {
 
     fn read(tracker: &mut Tracker, sequence: i64, program: PageContext, pane: Option<&str>, source: &str, moment: Moment) -> Restore {
         let generation = tracker.generation();
-        let reading = Reading { pid: GHOSTTY_PID, generation, sequence, context: program, pane: pane.map(str::to_owned) };
+        let reading = Reading {
+            pid: GHOSTTY_PID,
+            generation,
+            sequence,
+            context: program,
+            pane: pane.map(str::to_owned),
+            is_focus_outside_page: false,
+        };
         tracker.page_read(Terminal, &reading, &Seen::default(), Some(source), moment, &slot_of)
     }
 
@@ -1103,8 +1117,14 @@ mod app_memory_tracker_program_tests {
     fn hand_switch_does_not_retire_a_read() {
         let mut tracker = make_tracker();
         activate_ghostty(&mut tracker, ABC);
-        let on_its_way =
-            Reading { pid: GHOSTTY_PID, generation: tracker.generation(), sequence: 1, context: rule("claude"), pane: Some("A".into()) };
+        let on_its_way = Reading {
+            pid: GHOSTTY_PID,
+            generation: tracker.generation(),
+            sequence: 1,
+            context: rule("claude"),
+            pane: Some("A".into()),
+            is_focus_outside_page: false,
+        };
 
         tracker.source_changed(KOTOERI, QUIET, 0.0);
 
@@ -1116,7 +1136,14 @@ mod app_memory_tracker_program_tests {
         let mut tracker = make_tracker();
         activate_ghostty(&mut tracker, ABC);
         read(&mut tracker, 1, rule("claude"), Some("A"), ABC, QUIET);
-        let old = Reading { pid: GHOSTTY_PID, generation: tracker.generation(), sequence: 2, context: rule("zsh"), pane: Some("A".into()) };
+        let old = Reading {
+            pid: GHOSTTY_PID,
+            generation: tracker.generation(),
+            sequence: 2,
+            context: rule("zsh"),
+            pane: Some("A".into()),
+            is_focus_outside_page: false,
+        };
 
         focus(&mut tracker, "B", 1.0);
 
@@ -1141,8 +1168,14 @@ mod app_memory_tracker_program_tests {
     fn trigger_retires_a_read_on_its_way() {
         let mut tracker = make_tracker();
         activate_ghostty(&mut tracker, ABC);
-        let old =
-            Reading { pid: GHOSTTY_PID, generation: tracker.generation(), sequence: 1, context: rule("claude"), pane: Some("A".into()) };
+        let old = Reading {
+            pid: GHOSTTY_PID,
+            generation: tracker.generation(),
+            sequence: 1,
+            context: rule("claude"),
+            pane: Some("A".into()),
+            is_focus_outside_page: false,
+        };
 
         tracker.trigger_confirmed(KOTOERI, Some(GHOSTTY), true, terminal_at(GHOSTTY_PID), OWN_PENDING, 1.0);
 
@@ -1203,7 +1236,14 @@ mod app_memory_tracker_program_tests {
         activate_ghostty(&mut tracker, ABC);
         read(&mut tracker, 1, rule("claude"), Some("A"), ABC, QUIET);
         tracker.switch_confirmed(PINYIN, RESTORE_PENDING);
-        let old = Reading { pid: GHOSTTY_PID, generation: tracker.generation(), sequence: 2, context: rule("zsh"), pane: Some("A".into()) };
+        let old = Reading {
+            pid: GHOSTTY_PID,
+            generation: tracker.generation(),
+            sequence: 2,
+            context: rule("zsh"),
+            pane: Some("A".into()),
+            is_focus_outside_page: false,
+        };
         let mut changed = settings_with(Some(ghostty_rule()), false, false);
         changed.program_rules = vec![ProgramRule::new("claude", to_slot("japanese"))];
 
@@ -1217,8 +1257,14 @@ mod app_memory_tracker_program_tests {
     fn rules_changed_elsewhere() {
         let mut tracker = make_tracker();
         activate_ghostty(&mut tracker, ABC);
-        let old =
-            Reading { pid: GHOSTTY_PID, generation: tracker.generation(), sequence: 1, context: rule("claude"), pane: Some("A".into()) };
+        let old = Reading {
+            pid: GHOSTTY_PID,
+            generation: tracker.generation(),
+            sequence: 1,
+            context: rule("claude"),
+            pane: Some("A".into()),
+            is_focus_outside_page: false,
+        };
         tracker.app_activated(&to(WECHAT), Some(ABC), QUIET, &no_slots);
         let mut changed = settings_with(Some(ghostty_rule()), false, false);
         changed.program_rules = vec![ProgramRule::new("claude", to_slot("japanese"))];
@@ -1252,7 +1298,14 @@ mod app_memory_tracker_program_tests {
         tracker.pane_focused(GHOSTTY_PID, "B", 1.0, &seen(WECHAT, None));
 
         assert_eq!(tracker.generation(), generation);
-        let reading = Reading { pid: GHOSTTY_PID, generation, sequence: 1, context: rule("claude"), pane: Some("A".into()) };
+        let reading = Reading {
+            pid: GHOSTTY_PID,
+            generation,
+            sequence: 1,
+            context: rule("claude"),
+            pane: Some("A".into()),
+            is_focus_outside_page: false,
+        };
         assert_eq!(tracker.page_read(Terminal, &reading, &seen(WECHAT, None), Some(ABC), QUIET, &slot_of), Restore::None);
     }
 }
@@ -1285,7 +1338,14 @@ mod app_memory_tracker_program_ordering_tests {
 
     fn read(state: &mut Tracker, sequence: i64, program: PageContext, pane: Option<&str>, source: &str, moment: Moment) -> Restore {
         let generation = state.generation();
-        let reading = Reading { pid: GHOSTTY_PID, generation, sequence, context: program, pane: pane.map(str::to_owned) };
+        let reading = Reading {
+            pid: GHOSTTY_PID,
+            generation,
+            sequence,
+            context: program,
+            pane: pane.map(str::to_owned),
+            is_focus_outside_page: false,
+        };
         state.page_read(Terminal, &reading, &in_front(), Some(source), moment, &slot_of)
     }
 
@@ -1466,7 +1526,14 @@ mod app_memory_tracker_program_ordering_tests {
     fn pane_wait_round_trip() {
         let mut state = on_claude_in_a();
         focus(&mut state, "B", 1.0);
-        let old = Reading { pid: GHOSTTY_PID, generation: state.generation(), sequence: 2, context: rule("zsh"), pane: Some("B".into()) };
+        let old = Reading {
+            pid: GHOSTTY_PID,
+            generation: state.generation(),
+            sequence: 2,
+            context: rule("zsh"),
+            pane: Some("B".into()),
+            is_focus_outside_page: false,
+        };
         state.app_activated(&to("editor"), Some(PINYIN), QUIET, &no_slots);
 
         activate(&mut state);
@@ -1645,7 +1712,7 @@ mod app_memory_tracker_program_ordering_tests {
         fn page(web: &mut Tracker, sequence: i64, context: PageContext, source: &str, moment: Moment) -> Restore {
             web.page_read(
                 Browser,
-                &Reading { pid: 900, generation: web.generation(), sequence, context, pane: None },
+                &Reading { pid: 900, generation: web.generation(), sequence, context, pane: None, is_focus_outside_page: false },
                 &Seen::default(),
                 Some(source),
                 moment,
@@ -1694,7 +1761,14 @@ mod app_memory_tracker_program_ordering_tests {
         state.app_activated(&to_browser(browser, browser_pid), Some(ABC), QUIET, &slot_of);
         state.page_read(
             Browser,
-            &Reading { pid: browser_pid, generation: state.generation(), sequence: 50, context: NoRule, pane: None },
+            &Reading {
+                pid: browser_pid,
+                generation: state.generation(),
+                sequence: 50,
+                context: NoRule,
+                pane: None,
+                is_focus_outside_page: false,
+            },
             &Seen::default(),
             Some(ABC),
             QUIET,
@@ -1708,7 +1782,14 @@ mod app_memory_tracker_program_ordering_tests {
         assert_eq!(
             state.page_read(
                 Browser,
-                &Reading { pid: browser_pid, generation: state.generation(), sequence: 51, context: rule("example.jp"), pane: None },
+                &Reading {
+                    pid: browser_pid,
+                    generation: state.generation(),
+                    sequence: 51,
+                    context: rule("example.jp"),
+                    pane: None,
+                    is_focus_outside_page: false
+                },
                 &Seen::default(),
                 Some(PINYIN),
                 QUIET,
@@ -1732,7 +1813,14 @@ mod app_memory_tracker_program_ordering_tests {
         state.app_activated(&to_browser(browser, browser_pid), Some(ABC), QUIET, &slot_of);
         state.page_read(
             Browser,
-            &Reading { pid: browser_pid, generation: state.generation(), sequence: 1, context: rule("example.jp"), pane: None },
+            &Reading {
+                pid: browser_pid,
+                generation: state.generation(),
+                sequence: 1,
+                context: rule("example.jp"),
+                pane: None,
+                is_focus_outside_page: false,
+            },
             &Seen::default(),
             Some(ABC),
             QUIET,
@@ -1743,7 +1831,14 @@ mod app_memory_tracker_program_ordering_tests {
         assert_eq!(
             state.page_read(
                 Browser,
-                &Reading { pid: browser_pid, generation: state.generation(), sequence: 2, context: rule("example.jp"), pane: None },
+                &Reading {
+                    pid: browser_pid,
+                    generation: state.generation(),
+                    sequence: 2,
+                    context: rule("example.jp"),
+                    pane: None,
+                    is_focus_outside_page: false
+                },
                 &Seen::default(),
                 Some(ABC),
                 QUIET,
@@ -1757,7 +1852,14 @@ mod app_memory_tracker_program_ordering_tests {
         assert_eq!(
             state.page_read(
                 Browser,
-                &Reading { pid: browser_pid, generation: state.generation(), sequence: 3, context: rule("example.jp"), pane: None },
+                &Reading {
+                    pid: browser_pid,
+                    generation: state.generation(),
+                    sequence: 3,
+                    context: rule("example.jp"),
+                    pane: None,
+                    is_focus_outside_page: false
+                },
                 &Seen::default(),
                 Some(ABC),
                 QUIET,
@@ -1987,8 +2089,14 @@ mod app_memory_tracker_launcher_tests {
 
         tracker.app_activated(&to_terminal(GHOSTTY, GHOSTTY_PID), Some(ABC), QUIET, &slot_of);
         assert_eq!(tracker.watch(Terminal).map(|w| w.0), Some(GHOSTTY_PID));
-        let reading =
-            Reading { pid: GHOSTTY_PID, generation: tracker.generation(), sequence: 1, context: rule("claude"), pane: Some("A".into()) };
+        let reading = Reading {
+            pid: GHOSTTY_PID,
+            generation: tracker.generation(),
+            sequence: 1,
+            context: rule("claude"),
+            pane: Some("A".into()),
+            is_focus_outside_page: false,
+        };
         assert_eq!(tracker.page_read(Terminal, &reading, &Seen::default(), Some(ABC), QUIET, &slot_of), select_slot("chinese"));
     }
 

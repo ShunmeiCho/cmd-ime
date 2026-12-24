@@ -152,6 +152,9 @@ pub struct Reading {
     pub context: PageContext,
     /// For a terminal, the pane that was read, when it has a name.
     pub pane: Option<String>,
+    /// The context is unknown because the focus was seen to be outside a page, in the address bar or
+    /// among the tabs, and not because the page could not be read.
+    pub is_focus_outside_page: bool,
 }
 
 impl Json for Reading {
@@ -163,6 +166,7 @@ impl Json for Reading {
             sequence: f.need("sequence")?,
             context: f.need("context")?,
             pane: f.maybe("paneID")?,
+            is_focus_outside_page: f.or("isFocusOutsidePage", false)?,
         })
     }
     fn write(&self) -> Value {
@@ -172,6 +176,7 @@ impl Json for Reading {
             .put("sequence", &self.sequence)
             .put("context", &self.context)
             .put_some("paneID", &self.pane)
+            .put("isFocusOutsidePage", &self.is_focus_outside_page)
             .done()
     }
 }
@@ -260,6 +265,11 @@ pub struct Tracker {
     last_sequence: Option<i64>,
     /// The generation that began with the user's own choice: its first read only records the page.
     record_only: Option<i64>,
+    /// The last read found the focus outside a page.
+    is_outside_page: bool,
+    /// The user chose there: the choice is for what they type there, and a page entered next still
+    /// gets its rule.
+    chose_outside_page: bool,
     /// The rules changed, or another pane is in focus: the next read decides afresh.
     is_page_stale: bool,
     /// The switch on its way was asked for by a page or program rule.
@@ -300,6 +310,8 @@ impl Tracker {
             hold: None,
             last_sequence: None,
             record_only: None,
+            is_outside_page: false,
+            chose_outside_page: false,
             is_page_stale: false,
             is_rule_switch_in_flight: false,
             is_decision_deferred: false,
@@ -586,6 +598,8 @@ impl Tracker {
         self.is_page_stale = false;
         self.hold = None;
         self.record_only = None;
+        self.is_outside_page = false;
+        self.chose_outside_page = false;
         self.pane = None;
         self.before_retired = None;
         self.unjudged_pane = None;
@@ -604,6 +618,7 @@ impl Tracker {
         self.unjudged_pane = None;
         self.is_decision_deferred = false;
         self.hold = None;
+        self.chose_outside_page = self.is_outside_page;
         self.generation += 1;
         self.record_only = Some(self.generation);
     }
@@ -663,8 +678,20 @@ impl Tracker {
             other => other.clone(),
         };
         let is_known = page != PageContext::Unknown;
+        // The page the user chose on is left. It is known, so the next one is compared with it.
+        self.is_outside_page = reading.is_focus_outside_page && !is_known;
+        if self.is_outside_page && !self.chose_outside_page && self.page.is_some() {
+            self.record_only = None;
+        }
+        let enters_rule = self.chose_outside_page && matches!(page, PageContext::Rule(_));
+        if is_known {
+            self.chose_outside_page = false;
+        }
+        if enters_rule {
+            self.record_only = None;
+        }
         let previous = if self.is_page_stale || self.is_decision_deferred { None } else { self.page.clone() };
-        let is_new = previous.as_ref() != Some(&page);
+        let is_new = enters_rule || previous.as_ref() != Some(&page);
         let hold = self.hold.take();
         if is_known {
             self.page = Some(page.clone());
@@ -878,6 +905,8 @@ impl Json for Tracker {
             hold: f.maybe("hold")?,
             last_sequence: f.maybe("lastSequence")?,
             record_only: f.maybe("recordOnly")?,
+            is_outside_page: f.or("isOutsidePage", false)?,
+            chose_outside_page: f.or("choseOutsidePage", false)?,
             is_page_stale: f.or("isPageStale", false)?,
             is_rule_switch_in_flight: f.or("isRuleSwitchInFlight", false)?,
             is_decision_deferred: f.or("isDecisionDeferred", false)?,
@@ -905,6 +934,8 @@ impl Json for Tracker {
             .put_some("hold", &self.hold)
             .put_some("lastSequence", &self.last_sequence)
             .put_some("recordOnly", &self.record_only)
+            .put("isOutsidePage", &self.is_outside_page)
+            .put("choseOutsidePage", &self.chose_outside_page)
             .put("isPageStale", &self.is_page_stale)
             .put("isRuleSwitchInFlight", &self.is_rule_switch_in_flight)
             .put("isDecisionDeferred", &self.is_decision_deferred)
