@@ -120,7 +120,7 @@ pub fn import(file: &[u8]) -> Imported {
         Err(error) => Imported::Unreadable(error.to_string()),
         Ok((config, _)) => {
             let imported = Config { has_completed_setup: true, ..config.migrated() };
-            Imported::Ready { text: json::pretty(&imported.write()), config }
+            Imported::Ready { text: json::pretty(&imported.write()), config: imported }
         }
     }
 }
