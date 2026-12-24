@@ -185,6 +185,12 @@ final class AppModel: ObservableObject {
         slotNotices[role] = message
     }
 
+    /// A Switch button that did nothing shows on its slot, and counts as a failed switch like any other.
+    private func reportSwitchFailure(_ message: String, for role: InputRole) {
+        reportSlotFailure(message, for: role)
+        switchEnded(.failed(message))
+    }
+
     static var currentVersion: String {
         Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "0.0.0"
     }
@@ -262,7 +268,7 @@ final class AppModel: ObservableObject {
             syncSystemInputIndicator()
         case .unreadable:
             // Kept as is: a later save here copies the file aside before replacing it.
-            if let failure = notices.failure { statusText = failure }
+            if let failure = notices.failure(.configReload) { statusText = failure }
         case let .apply(next):
             applyConfigFromDisk(next)
             statusText = String(localized: "Applied the changes made to config.json")
@@ -1264,8 +1270,8 @@ final class AppModel: ObservableObject {
         }
     }
 
-    func dismissFailure() {
-        notices.dismissFailure()
+    func dismissFailure(_ kind: SettingsNotices.FailureKind) {
+        notices.dismissFailure(kind)
     }
 
     func dismissBoardNotice() {
@@ -1402,7 +1408,7 @@ final class AppModel: ObservableObject {
             scan()
         }
         guard let source = matchedSource(for: role) else {
-            reportSlotFailure(String(localized: "No input source matched this slot"), for: role)
+            reportSwitchFailure(String(localized: "No input source matched this slot"), for: role)
             return
         }
         settingsSwitchDeadline = Date(timeIntervalSinceNow: Self.settingsSwitchBudget)
@@ -1422,7 +1428,7 @@ final class AppModel: ObservableObject {
         do {
             let current = try inputSources.selectInputSourceAndConfirm(id: source.id)
             guard current?.id == source.id else {
-                reportSlotFailure(InputSourceInfo.verificationMessage(requested: source, current: current), for: role)
+                reportSwitchFailure(InputSourceInfo.verificationMessage(requested: source, current: current), for: role)
                 return
             }
             showSwitchIndicator(for: role, source: source)
@@ -1430,7 +1436,7 @@ final class AppModel: ObservableObject {
             switchEnded(.confirmed)
             statusText = String(localized: "Selected \(source.localizedName)")
         } catch {
-            reportSlotFailure(error.localizedDescription, for: role)
+            reportSwitchFailure(error.localizedDescription, for: role)
         }
     }
 

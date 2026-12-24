@@ -46,8 +46,8 @@ struct ContentView: View {
             guard navigation.selection != .slots, case let .failed(reason)? = notice else { return }
             SetupGuideNavigation.announce(reason)
         }
-        .onChange(of: model.notices.failure) { failure in
-            if let failure { SetupGuideNavigation.announce(failure) }
+        .onChange(of: model.notices.failures) { [announced = model.notices.failures] failures in
+            for failure in failures where !announced.contains(failure) { SetupGuideNavigation.announce(failure.text) }
         }
         .onAppear {
             resetDrafts()
@@ -65,8 +65,8 @@ struct ContentView: View {
                                   isSetupGuideReopened: setupSession.isReopened && navigation.selection == .setup)
                 // Failures from while nobody was looking: settings reset or not read again, a switch
                 // that did not happen. Every page shows them until dismissed or put right.
-                if let failure = model.notices.failure {
-                    WindowFailureBar(message: failure, onDismiss: model.dismissFailure)
+                ForEach(model.notices.failures) { failure in
+                    WindowFailureBar(message: failure.text) { model.dismissFailure(failure.kind) }
                 }
                 // Saving and the login item report failures through the board notice, which
                 // the Slots page shows itself; every other page shows them here.

@@ -25,18 +25,22 @@ public struct SettingsNotices: Equatable, Sendable {
         case switching
     }
 
-    private struct Failure: Equatable, Sendable {
-        let kind: FailureKind
-        let text: String
+    public struct Failure: Equatable, Sendable, Identifiable {
+        public let kind: FailureKind
+        public let text: String
+        public var id: FailureKind { kind }
     }
 
     public var board: BoardNotice?
-    private var failures: [Failure] = []
+    /// What the settings window shows, oldest first, at most one of each kind. All of them show at
+    /// once: none may hide another that is still true.
+    public private(set) var failures: [Failure] = []
 
     public init() {}
 
-    /// The failure to show in the settings window: the latest one still standing.
-    public var failure: String? { failures.last?.text }
+    public func failure(_ kind: FailureKind) -> String? {
+        failures.first { $0.kind == kind }?.text
+    }
 
     public mutating func configWasReset(_ text: String) {
         report(.configReset, text)
@@ -64,9 +68,8 @@ public struct SettingsNotices: Equatable, Sendable {
         }
     }
 
-    /// Takes down the failure on show; an earlier one still standing shows next.
-    public mutating func dismissFailure() {
-        _ = failures.popLast()
+    public mutating func dismissFailure(_ kind: FailureKind) {
+        failures.removeAll { $0.kind == kind }
     }
 
     private mutating func report(_ kind: FailureKind, _ text: String) {

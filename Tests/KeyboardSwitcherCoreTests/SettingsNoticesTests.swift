@@ -18,7 +18,7 @@ final class SettingsNoticesTests: XCTestCase {
 
         notices.board = .found(sourceID: "com.apple.keylayout.French", name: "French")
 
-        XCTAssertEqual(notices.failure, reset)
+        XCTAssertEqual(notices.failure(.configReset), reset)
     }
 
     func testOnlyTheUserTakesTheResetFailureDown() throws {
@@ -27,22 +27,22 @@ final class SettingsNoticesTests: XCTestCase {
 
         notices.configReloaded(.apply(.default))
         notices.switchEnded(.confirmed)
-        XCTAssertEqual(notices.failure, reset)
+        XCTAssertEqual(notices.failure(.configReset), reset)
 
-        notices.dismissFailure()
-        XCTAssertNil(notices.failure)
+        notices.dismissFailure(.configReset)
+        XCTAssertEqual(notices.failures, [])
     }
 
     func testAConfigThatNoLongerReadsIsShown() throws {
         var notices = SettingsNotices()
         notices.configReloaded(reload("{\"version\": 3, \"bind"))
-        XCTAssertTrue(try XCTUnwrap(notices.failure).hasPrefix("config.json changed but could not be read"))
+        XCTAssertTrue(try XCTUnwrap(notices.failure(.configReload)).hasPrefix("config.json changed but could not be read"))
     }
 
     func testANewValidConfigEndsTheReloadFailure() throws {
         var notices = SettingsNotices()
         notices.configReloaded(reload("{"))
-        XCTAssertNotNil(notices.failure)
+        XCTAssertNotNil(notices.failure(.configReload))
         var edited = SwitcherConfig.default
         edited.rememberInputSourcePerApp.toggle()
 
@@ -50,29 +50,34 @@ final class SettingsNoticesTests: XCTestCase {
         XCTAssertEqual(decision, .apply(edited))
         notices.configReloaded(decision)
 
-        XCTAssertNil(notices.failure)
+        XCTAssertNil(notices.failure(.configReload))
     }
 
     func testPuttingTheOldConfigBackEndsTheReloadFailure() throws {
         var notices = SettingsNotices()
         notices.configReloaded(reload("{"))
-        XCTAssertNotNil(notices.failure)
+        XCTAssertNotNil(notices.failure(.configReload))
 
         let decision = reload(try encoded(.default))
         XCTAssertEqual(decision, .unchanged)
         notices.configReloaded(decision)
 
-        XCTAssertNil(notices.failure)
+        XCTAssertNil(notices.failure(.configReload))
     }
 
-    func testDismissingALaterFailureShowsTheEarlierOneAgain() {
+    func testALaterFailureHidesNoneThatStillStands() {
+        let noMatch = "No input method matched this switch slot."
         var notices = SettingsNotices()
         notices.configWasReset(reset)
-        notices.switchEnded(.failed("No input method matched this switch slot."))
-        XCTAssertEqual(notices.failure, "No input method matched this switch slot.")
+        notices.configReloaded(reload("{"))
+        notices.switchEnded(.failed("an earlier switch"))
+        notices.switchEnded(.failed(noMatch))
+        XCTAssertEqual(notices.failures.map(\.kind), [.configReset, .configReload, .switching])
+        XCTAssertEqual(notices.failure(.configReset), reset)
+        XCTAssertEqual(notices.failure(.switching), noMatch)
 
-        notices.dismissFailure()
-        XCTAssertEqual(notices.failure, reset)
+        notices.dismissFailure(.configReload)
+        XCTAssertEqual(notices.failures.map(\.text), [reset, noMatch])
     }
 
     func testAFailureLeavesTheRemovedSlotNoticeAndItsUndo() {
@@ -80,7 +85,7 @@ final class SettingsNoticesTests: XCTestCase {
         notices.board = .removed(slotName: "Japanese")
 
         notices.switchEnded(.failed("No input method matched this switch slot."))
-        notices.dismissFailure()
+        notices.dismissFailure(.switching)
 
         XCTAssertEqual(notices.board, .removed(slotName: "Japanese"))
     }

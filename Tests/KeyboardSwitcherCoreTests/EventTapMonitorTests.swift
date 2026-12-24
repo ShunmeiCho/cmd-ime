@@ -186,11 +186,11 @@ final class EventTapMonitorTests: XCTestCase {
 
         monitor.requestSwitch(to: sources[2], reportingAs: .chinese)
         drainMainQueue()
-        XCTAssertNotNil(notices.failure)
+        XCTAssertNotNil(notices.failure(.switching))
 
         monitor.requestSwitch(to: sources[0], reportingAs: .english)
         drainMainQueue()
-        XCTAssertNil(notices.failure)
+        XCTAssertNil(notices.failure(.switching))
     }
 
     func testASwitchThatWorksIsNotShownAsAFailure() {
