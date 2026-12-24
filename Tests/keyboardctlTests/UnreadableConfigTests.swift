@@ -88,7 +88,10 @@ final class UnreadableConfigTests: XCTestCase {
         let outcome = try run(["show"])
 
         XCTAssertEqual(outcome.status, 1)
-        XCTAssertTrue(outcome.errorLines.contains { $0.hasPrefix("error:") && $0.contains(config.path) })
+        XCTAssertTrue(
+            outcome.errorLines.contains { $0.hasPrefix("error:") && $0.contains("\(config.path): no permission to read it") },
+            "\(outcome.errorLines)"
+        )
         XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: folder.path), ["settings.conf"])
         try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: config.path)
         XCTAssertEqual(try Data(contentsOf: config), bytes)

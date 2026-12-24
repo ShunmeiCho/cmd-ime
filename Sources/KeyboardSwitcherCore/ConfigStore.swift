@@ -108,6 +108,8 @@ public struct ConfigStore: Sendable {
             data = try Data(contentsOf: url)
         } catch let error as CocoaError where error.code == .fileReadNoSuchFile {
             return ConfigLoadResult(config: .default, recoveredBackupURL: nil, isFirstRun: true)
+        } catch let error as CocoaError where error.code == .fileReadNoPermission {
+            throw ConfigStoreError.unreadable(url, reason: "no permission to read it")
         } catch {
             throw ConfigStoreError.unreadable(url, reason: Self.oneLine(error.localizedDescription))
         }
