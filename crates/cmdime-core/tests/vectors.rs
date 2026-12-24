@@ -108,6 +108,12 @@ fn exceptions() -> BTreeMap<String, Exception> {
         .collect()
 }
 
+/// The value on one line for every reader: some take these characters for the end of a line.
+fn one_line(value: &Value) -> String {
+    let escape = |text: String, c: char| text.replace(c, &format!("\\u{:04x}", c as u32));
+    ['\u{85}', '\u{2028}', '\u{2029}'].into_iter().fold(value.to_string(), escape)
+}
+
 /// Where the evidence goes: the folder the acceptance check names, else cargo's own.
 fn evidence(name: &str) -> PathBuf {
     let folder = std::env::var_os("CMD_IME_EVIDENCE_DIR").map_or_else(|| PathBuf::from(env!("CARGO_TARGET_TMPDIR")), PathBuf::from);
@@ -125,10 +131,10 @@ fn every_recorded_case_comes_out_the_same_or_is_listed() {
     for case in recordings.iter().flat_map(|r| &r.cases) {
         let id = &case.id;
         let actual = answer(case);
-        results.push_str(&format!("{id}\t{actual}\n"));
+        results.push_str(&format!("{id}\t{}\n", one_line(&actual)));
         let is_same = same(&case.expected, &actual, tolerance(case));
         if !is_same {
-            differing.push_str(&format!("{id}\t{}\t{actual}\n", case.expected));
+            differing.push_str(&format!("{id}\t{}\t{}\n", one_line(&case.expected), one_line(&actual)));
         }
         match listed.get(id) {
             Some(_) if is_same => wrong.push(format!("{id} is listed and does not differ")),
