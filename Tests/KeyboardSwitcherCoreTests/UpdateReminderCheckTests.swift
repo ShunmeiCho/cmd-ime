@@ -6,6 +6,25 @@ final class UpdateReminderCheckTests: XCTestCase {
     private struct Offline: Error {}
     private let now = Date(timeIntervalSince1970: 1_000_000)
 
+    func testASkippedVersionIsNotOfferedAgain() {
+        XCTAssertFalse(UpdateReminderPolicy.shouldOffer(
+            latest: "0.19.0", state: .init(skippedVersion: "0.19.0"), askedByUser: false
+        ))
+    }
+
+    func testTheUsersOwnCheckStillShowsASkippedVersion() {
+        XCTAssertTrue(UpdateReminderPolicy.shouldOffer(
+            latest: "0.19.0", state: .init(skippedVersion: "0.19.0"), askedByUser: true
+        ))
+    }
+
+    func testAVersionNewerThanTheSkippedOneIsOffered() {
+        XCTAssertTrue(UpdateReminderPolicy.shouldOffer(
+            latest: "0.19.1", state: .init(skippedVersion: "0.19.0"), askedByUser: false
+        ))
+        XCTAssertTrue(UpdateReminderPolicy.shouldOffer(latest: "0.19.0", state: .init(), askedByUser: false))
+    }
+
     func testAFailedCheckDoesNotCountAsACheck() async {
         let reminder = UpdateReminderCheck()
         var state = UpdateReminderState()

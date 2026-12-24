@@ -80,6 +80,12 @@ public enum UpdateReminderPolicy {
         guard state.isEnabled, state.notifies, AppVersion(latest) > AppVersion(current) else { return false }
         return latest != state.lastNotifiedVersion && latest != state.skippedVersion
     }
+
+    /// Whether a found version is brought up. One the user skipped waits for a newer version, or for
+    /// the user's own Check for Updates.
+    public static func shouldOffer(latest: String, state: UpdateReminderState, askedByUser: Bool) -> Bool {
+        askedByUser || latest != state.skippedVersion
+    }
 }
 
 /// The background check itself: one at a time, and only an answered one counts as a check.

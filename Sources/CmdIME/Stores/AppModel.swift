@@ -969,7 +969,9 @@ final class AppModel: ObservableObject {
         Task {
             do {
                 let result = try await updates.check(currentVersion: currentVersion)
-                updateStatus = result.isUpdateAvailable
+                let offers = result.isUpdateAvailable
+                    && UpdateReminderPolicy.shouldOffer(latest: result.latestVersion, state: reminderState, askedByUser: true)
+                updateStatus = offers
                     ? .available(result)
                     : .upToDate(result)
                 statusText = updateStatus.message
@@ -1057,7 +1059,9 @@ final class AppModel: ObservableObject {
                 now: Date(), state: reminderState,
                 check: { try await self.updates.check(currentVersion: currentVersion) },
                 answered: { UserDefaults.standard.set(Date(), forKey: ReminderKey.lastCheck) }
-            ), result.isUpdateAvailable else { return }
+            ), result.isUpdateAvailable,
+                UpdateReminderPolicy.shouldOffer(latest: result.latestVersion, state: reminderState,
+                                                 askedByUser: false) else { return }
             updateStatus = .available(result)
             guard UpdateReminderPolicy.shouldNotify(latest: result.latestVersion, current: currentVersion,
                                                     state: reminderState) else { return }
