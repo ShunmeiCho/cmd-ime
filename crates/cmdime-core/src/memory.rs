@@ -206,20 +206,21 @@ struct Hold {
     arrival: Option<String>,
     /// The app came to the front: without a rule for the page or program, its own target applies.
     falls_back_to_app: bool,
-    /// What the app had before the launcher panel that just closed, if one did.
-    before_panel: Option<String>,
+    /// What the app gets back when nothing else says what it should have: its source from before
+    /// the launcher panel, or the password field, that it comes from.
+    gives_back: Option<String>,
 }
 
 impl Json for Hold {
     fn read(value: &Value) -> ReadResult<Self> {
         let f = Fields::of(value)?;
-        Ok(Hold { arrival: f.maybe("arrival")?, falls_back_to_app: f.need("fallsBackToApp")?, before_panel: f.maybe("beforePanel")? })
+        Ok(Hold { arrival: f.maybe("arrival")?, falls_back_to_app: f.need("fallsBackToApp")?, gives_back: f.maybe("givesBack")? })
     }
     fn write(&self) -> Value {
         Writer::default()
             .put_some("arrival", &self.arrival)
             .put("fallsBackToApp", &self.falls_back_to_app)
-            .put_some("beforePanel", &self.before_panel)
+            .put_some("givesBack", &self.gives_back)
             .done()
     }
 }
@@ -277,6 +278,9 @@ pub struct Tracker {
     /// What was current in the app in front just before that.
     before_forced: Option<Placed>,
     before_forced_at: f64,
+    /// The forced source is only what was current when the app came to the front under secure input,
+    /// not what the system put in its place.
+    is_forced_by_arrival: bool,
     last_source: Option<String>,
     /// The last source that was neither a step of a switch on its way nor forced by a password field.
     settled_source: Option<String>,
@@ -290,6 +294,9 @@ pub struct Tracker {
     /// The page or program in front, once read; Unknown never replaces a known one.
     page: Option<PageContext>,
     hold: Option<Hold>,
+    /// The app came to the front with a password field in focus, where nothing is selected: this is
+    /// settled when secure input ends.
+    deferred: Option<Hold>,
     last_sequence: Option<i64>,
     /// The generation that began with the user's own choice: its first read only records the page.
     record_only: Option<i64>,
@@ -331,6 +338,7 @@ impl Tracker {
             forced: None,
             before_forced: None,
             before_forced_at: 0.0,
+            is_forced_by_arrival: false,
             last_source: None,
             settled_source: None,
             under_panel: None,
@@ -338,6 +346,7 @@ impl Tracker {
             generation,
             page: None,
             hold: None,
+            deferred: None,
             last_sequence: None,
             record_only: None,
             is_outside_page: false,
@@ -369,10 +378,10 @@ impl Tracker {
         &self.remembered
     }
 
-    /// The system replaced the source for secure input and the replaced one should come back: the
-    /// platform watches for the end of it and calls secure_input_ended.
+    /// Something is to be selected when secure input ends: the platform watches for the end of it
+    /// and calls secure_input_ended for as long as this holds.
     pub fn awaits_secure_input_end(&self) -> bool {
-        self.settings.restores_after_password && self.before_forced.is_some()
+        self.deferred.is_some() || self.settings.restores_after_password && self.before_forced.is_some()
     }
 
     /// The pid to read now, with the generation to stamp reads with, for this kind of app.
@@ -449,6 +458,7 @@ impl Tracker {
         self.forced = None;
         self.before_forced = None;
         if previous.as_deref() != Some(source) {
+            self.deferred = None;
             // A multiplexer selects ASCII for its prefix key and puts the source back around a pane
             // switch, which looks like a switch by hand. In a terminal only a trigger is a choice.
             if self.is_terminal() {
@@ -498,14 +508,19 @@ impl Tracker {
             self.before_forced = None;
             self.before_restore = None;
         }
+        self.deferred = None;
         self.user_chose(at);
         self.is_rule_switch_in_flight = false;
         self.switch_confirmed(source, moment);
     }
 
-    /// Secure input ended with the same app in front. If the source is still the forced one, the one
-    /// it replaced comes back; a pane whose program has a slot rule gets that slot instead.
+    /// Secure input ended with the same app in front. An app that came to the front under it gets
+    /// what it would have got then. Otherwise, if the source is still the forced one, the one it
+    /// replaced comes back; a pane whose program has a slot rule gets that slot instead.
     pub fn secure_input_ended(&mut self, current: Option<&str>, moment: Moment, slot_of: SlotOf<'_>) -> Restore {
+        if self.deferred.is_some() {
+            return self.settle_deferred(current, moment, slot_of);
+        }
         let Some(forced) = self.forced.clone() else { return Restore::None };
         let Some(before) = self.before_forced.take() else { return Restore::None };
         let Some(current) = current else { return Restore::None };
@@ -534,6 +549,37 @@ impl Tracker {
             return Restore::SelectSlot(slot);
         }
         Restore::Select(before.source)
+    }
+
+    fn settle_deferred(&mut self, current: Option<&str>, moment: Moment, slot_of: SlotOf<'_>) -> Restore {
+        // Asked too early: it is kept, and awaits_secure_input_end stays true.
+        if moment.is_secure_input || moment.is_own_switch_pending {
+            return Restore::None;
+        }
+        let Some(app) = self.front.clone() else { return Restore::None };
+        let Some(hold) = self.take_deferred(current) else { return Restore::None };
+        let page = if self.any_watch().is_none() {
+            PageContext::Unknown
+        } else if let Some(page) = self.page.clone().filter(|_| !self.is_page_stale) {
+            page
+        } else {
+            // Nothing was read under the password field: the first read decides, or hold_expired.
+            self.hold = Some(hold);
+            return Restore::None;
+        };
+        self.hold = None;
+        self.is_decision_deferred = false;
+        self.decide(&page, &app, hold, current, moment, slot_of)
+    }
+
+    /// The source the system replaced belongs to the same decision, so it is not put back later.
+    fn take_deferred(&mut self, current: Option<&str>) -> Option<Hold> {
+        let mut hold = self.deferred.take()?;
+        let before = self.before_forced.take();
+        if self.settings.restores_after_password && current.is_some_and(|c| self.is_forced(c)) {
+            hold.gives_back = hold.gives_back.or(before.map(|b| b.source));
+        }
+        Some(hold)
     }
 
     /// An app came to the front.
@@ -568,6 +614,7 @@ impl Tracker {
         }
         self.before_forced = None;
         self.forced = current.filter(|_| moment.is_secure_input).map(|c| Placed { app: app.to_owned(), source: c.to_owned() });
+        self.is_forced_by_arrival = self.forced.is_some();
         // While a restore is pending the current source is its intermediate step.
         let pending = self.before_restore.clone().filter(|_| moment.is_restore_pending);
         let arrival = pending.clone().or_else(|| current.map(str::to_owned));
@@ -575,11 +622,15 @@ impl Tracker {
         let is_read = self.any_watch().is_some();
         let mut target = ActivationTarget::None;
         if can_restore && is_read {
-            self.hold = Some(Hold { arrival: arrival.clone(), falls_back_to_app: true, before_panel });
+            self.hold = Some(Hold { arrival: arrival.clone(), falls_back_to_app: true, gives_back: before_panel });
         } else if can_restore {
             target = self.own_target(app, before_panel);
-        } else if moment.is_trigger_pending() && is_read {
-            self.record_only = Some(self.generation);
+        } else if moment.is_trigger_pending() {
+            if is_read {
+                self.record_only = Some(self.generation);
+            }
+        } else if !is_own && (is_read || self.own_target(app, before_panel.clone()) != ActivationTarget::None) {
+            self.deferred = Some(Hold { arrival: None, falls_back_to_app: true, gives_back: before_panel });
         }
         if let Some(restore) = self.toward(target, arrival.as_deref(), current, slot_of) {
             return restore;
@@ -645,8 +696,9 @@ impl Tracker {
         };
         if self.settings.leaves_source_alone(&app) || self.is_on_kept_page() {
             self.before_forced = None;
-        } else if self.forced.as_ref().is_none_or(|f| f.app != app) {
+        } else if self.is_forced_by_arrival || self.forced.as_ref().is_none_or(|f| f.app != app) {
             // Only the first forced change in this app knows what the user had.
+            self.is_forced_by_arrival &= previous == Some(source);
             self.before_forced = previous.filter(|p| *p != source).map(|p| Placed { app: app.clone(), source: p.to_owned() });
             self.before_forced_at = at;
         }
@@ -668,6 +720,8 @@ impl Tracker {
         self.page = None;
         self.is_page_stale = false;
         self.hold = None;
+        self.deferred = None;
+        self.is_forced_by_arrival = false;
         self.record_only = None;
         self.is_outside_page = false;
         self.chose_outside_page = false;
@@ -782,6 +836,7 @@ impl Tracker {
             }
             return Restore::None;
         }
+        let hold = self.take_deferred(current).or(hold);
         if is_known {
             self.is_decision_deferred = false;
         }
@@ -808,7 +863,7 @@ impl Tracker {
         }
         // A page that lost its rule gets the browser's own target; a program without a rule changes
         // nothing.
-        let hold = Hold { arrival: None, falls_back_to_app: !self.is_terminal(), before_panel: None };
+        let hold = Hold { arrival: None, falls_back_to_app: !self.is_terminal(), gives_back: None };
         self.decide(&page, &app, hold, current, moment, slot_of)
     }
 
@@ -875,7 +930,7 @@ impl Tracker {
             self.before_forced = None;
         }
         if self.hold.is_none() {
-            self.hold = Some(Hold { arrival: None, falls_back_to_app: false, before_panel: None });
+            self.hold = Some(Hold { arrival: None, falls_back_to_app: false, gives_back: None });
         }
     }
 
@@ -893,7 +948,7 @@ impl Tracker {
         };
         let is_ruled = rule.is_some();
         let target =
-            rule.unwrap_or_else(|| if hold.falls_back_to_app { self.own_target(app, hold.before_panel) } else { ActivationTarget::None });
+            rule.unwrap_or_else(|| if hold.falls_back_to_app { self.own_target(app, hold.gives_back) } else { ActivationTarget::None });
         if let Some(restore) = self.toward(target, arrival.as_deref(), current, slot_of) {
             self.is_rule_switch_in_flight = is_ruled;
             return restore;
@@ -963,6 +1018,7 @@ impl Json for Tracker {
             forced: f.maybe("forced")?,
             before_forced: f.maybe("beforeForced")?,
             before_forced_at: f.or("beforeForcedAt", 0.0)?,
+            is_forced_by_arrival: f.or("isForcedByArrival", false)?,
             last_source: f.maybe("lastSource")?,
             settled_source: f.maybe("settledSource")?,
             under_panel: f.maybe("underPanel")?,
@@ -971,6 +1027,7 @@ impl Json for Tracker {
             surface: f.maybe("surface")?,
             page: f.maybe("page")?,
             hold: f.maybe("hold")?,
+            deferred: f.maybe("deferred")?,
             last_sequence: f.maybe("lastSequence")?,
             record_only: f.maybe("recordOnly")?,
             is_outside_page: f.or("isOutsidePage", false)?,
@@ -994,6 +1051,7 @@ impl Json for Tracker {
             .put_some("forced", &self.forced)
             .put_some("beforeForced", &self.before_forced)
             .put("beforeForcedAt", &self.before_forced_at)
+            .put("isForcedByArrival", &self.is_forced_by_arrival)
             .put_some("lastSource", &self.last_source)
             .put_some("settledSource", &self.settled_source)
             .put_some("underPanel", &self.under_panel)
@@ -1002,6 +1060,7 @@ impl Json for Tracker {
             .put_some("surface", &self.surface)
             .put_some("page", &self.page)
             .put_some("hold", &self.hold)
+            .put_some("deferred", &self.deferred)
             .put_some("lastSequence", &self.last_sequence)
             .put_some("recordOnly", &self.record_only)
             .put("isOutsidePage", &self.is_outside_page)
