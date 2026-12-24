@@ -3,12 +3,11 @@
 pub mod mock;
 
 use lab::judge::{Calibrated, Expect};
-use lab::model::{Path, Raw, StateReading};
-use lab::protocol::{Protocol, SourceKind, Start};
+use lab::model::{Path, Raw, Reading, SourceKind, Start, UNREAD};
+use lab::protocol::{Pair, Protocol};
 use serde_json::{Value, json};
 
 pub const PINYIN: &str = "0804:{81d4e9c9-1d3b-41bc-9e6c-4b40bf79e35e}{fa550b04-5ad7-411f-a5ac-ca038ec515d7}";
-pub const SPACE_AT: u64 = 1_000_000;
 
 pub fn protocol() -> Protocol {
     Protocol::parse(&protocol_json().to_string()).expect("the test protocol is valid")
@@ -16,49 +15,48 @@ pub fn protocol() -> Protocol {
 
 pub fn protocol_json() -> Value {
     json!({
-        "version": 7,
+        "version": "7",
         "sources": {
             "latin": {"kind": "layout", "name": "US", "id": "0409:00000409",
                       "baseline_keys": ["enter", "a", "b", "c"], "baseline_text": "\nabc"},
-            "zh": {"kind": "tip", "name": "Microsoft Pinyin", "id": PINYIN,
+            "zh": {"kind": "ime", "name": "Microsoft Pinyin", "id": PINYIN,
                    "baseline_keys": ["enter", "n", "i", "h", "a", "o", "space"],
                    "baseline_text": "\n你好", "mode_key": "lshift"},
             "ru": {"kind": "layout", "name": "Russian", "id": "0419:00000419",
                    "baseline_keys": ["enter", "a"], "baseline_text": "\nф"}
         },
-        "pairs": {
-            "latin>zh": {"source": "latin", "target": "zh",
-                         "keys": ["n", "i", "h", "a", "o", "space"],
-                         "expect_source": "nihao ", "expect_target": ["你好", "拟好"],
-                         "leak": {"head": "n", "tail": ["爱好"]}},
-            "latin>ru": {"source": "latin", "target": "ru",
-                         "keys": ["g", "h", "space"],
-                         "expect_source": "gh ", "expect_target": ["пр "],
-                         "leak": {"head": "g", "tail": ["р "]}},
-            "zh>latin": {"source": "zh", "target": "latin",
-                         "keys": ["n", "i", "h", "a", "o", "space"],
-                         "expect_source": "你好", "expect_target": ["nihao "], "leak": null}
-        },
+        "pairs": [
+            {"source": "latin", "target": "zh", "keys": ["n", "i", "h", "a", "o", "space"],
+             "expected_source": "nihao ", "expected_target": "你好", "leak": {"head": "n", "tail": "爱好"}},
+            {"source": "latin", "target": "ru", "keys": ["g", "h", "space"],
+             "expected_source": "gh ", "expected_target": "пр ", "leak": {"head": "g", "tail": "р "}},
+            {"source": "zh", "target": "latin", "keys": ["n", "i", "h", "a", "o", "space"],
+             "expected_source": "你好", "expected_target": "nihao ", "leak": null}
+        ],
         "settle": {"poll_ms": 100, "same_reads": 3, "span_ms": 400, "timeout_ms": 3000},
         "key_gap_ms": 30,
-        "expand": {"n": 100, "min_boots": 2, "per_boot": 30, "always": ["A-notepad"]},
+        "expand": {"n": 100, "min_boots": 2, "per_boot": 30, "hosts": ["notepad"]},
         "bound": {"min_n": 100, "min_boots": 2, "per_boot": 30},
         "stop_after_bad": 20,
         "block": 10,
         "cells": [
-            cell("A-own", "A", "own", "latin>zh"),
-            cell("B-own", "B", "own", "latin>zh"),
-            cell("C-own", "C", "own", "latin>zh"),
-            cell("A-notepad", "A", "notepad", "latin>zh"),
-            cell("ru-own", "C", "own", "latin>ru"),
-            cell("back-own", "C", "own", "zh>latin")
+            cell("A-lab", "甲", "lab", ("latin", "zh"), "拉丁到中文"),
+            cell("B-lab", "乙", "lab", ("latin", "zh"), "拉丁到中文"),
+            cell("C-lab", "丙", "lab", ("latin", "zh"), "拉丁到中文"),
+            cell("A-notepad", "甲", "notepad", ("latin", "zh"), "拉丁到中文"),
+            cell("ru-lab", "丙", "lab", ("latin", "ru"), "拉丁到俄文"),
+            cell("back-lab", "丙", "lab", ("zh", "latin"), "中文到拉丁")
         ]
     })
 }
 
-fn cell(id: &str, path: &str, host: &str, pair: &str) -> Value {
-    json!({"id": id, "tier": "main", "path": path, "host": host, "pair": pair,
-           "start": "typed", "interval_ms": 200, "n": 30})
+fn cell(id: &str, path: &str, host: &str, (source, target): (&str, &str), direction: &str) -> Value {
+    json!({"id": id, "version": "7", "path": path, "source": source, "target": target, "host": host,
+           "state": "刚打过拉丁字母", "delay": 200, "direction": direction, "main": true, "n": 30})
+}
+
+pub fn pinyin_pair(protocol: &Protocol) -> &Pair {
+    protocol.pair("latin", "zh").expect("the pair of the test protocol")
 }
 
 pub fn on_latin() -> Value {
@@ -69,50 +67,59 @@ pub fn on_pinyin() -> Value {
     json!({"hkl": "0x08040804", "tsf": PINYIN, "mode": "open,native"})
 }
 
-pub fn reading(value: Value) -> Option<StateReading> {
-    Some(serde_json::from_value(value).expect("a state reading"))
+pub fn unread() -> Value {
+    json!({"hkl": UNREAD, "tsf": UNREAD, "mode": UNREAD})
+}
+
+pub fn state(value: Value) -> Reading {
+    serde_json::from_value(value).expect("a state reading")
 }
 
 pub fn calibrated() -> Calibrated {
-    Calibrated {
-        source_state: reading(on_latin()),
-        target_state: reading(on_pinyin()),
-        leak_tails: vec!["爱好".into()],
-    }
+    Calibrated { source_state: state(on_latin()), target_state: state(on_pinyin()), leak_tail: Some("爱好".into()) }
 }
 
-pub fn post(ret: &str) -> Value {
-    json!({"api": "PostMessageW", "ret": ret, "at_us": 700_000, "done_us": 700_010})
+/// So many milliseconds after the commit key was sent.
+pub fn after_commit(ms: i64) -> Value {
+    json!(lab::clock::Stamp(1_798_765_200_000_000 + ms * 1000))
 }
 
-pub fn activate(hresult: &str) -> Value {
-    json!({"api": "ActivateProfile", "ret": hresult, "at_us": 700_000, "done_us": 700_010})
+pub fn read_at(ms: i64, text: &str) -> Value {
+    json!({"time": after_commit(ms), "ok": true, "text": text})
+}
+
+pub fn failed_read_at(ms: i64) -> Value {
+    json!({"time": after_commit(ms), "ok": false, "text": ""})
 }
 
 /// The same text read until it is settled.
 pub fn reads(text: &str) -> Value {
-    json!([
-        {"at_us": SPACE_AT + 100_000, "ok": true, "text": text},
-        {"at_us": SPACE_AT + 300_000, "ok": true, "text": text},
-        {"at_us": SPACE_AT + 500_000, "ok": true, "text": text}
-    ])
+    json!([read_at(100, text), read_at(300, text), read_at(500, text)])
 }
 
-/// A complete, valid attempt on path A that ended with this text.
+pub fn focus(step: &str, ok: bool) -> Value {
+    json!({"step": step, "ok": ok, "window": "0x1 lab", "control": "0x2", "document": "cmdime-a-1-"})
+}
+
+/// A complete, valid attempt on the message path that ended with this text.
 pub fn raw_json(text: &str) -> Value {
     json!({
-        "session": {"interactive": true, "tool_elevated": false, "target_elevated": false},
-        "baseline": {"text": "\nabc", "state": on_latin()},
-        "calls": [post("0x1")],
-        "state_before": on_pinyin(),
-        "state_after": on_pinyin(),
-        "keys": [{"scan": "0x31", "up": false, "at_us": 900_000}, {"scan": "0x31", "up": true, "at_us": 900_000}],
-        "events_expected": 12,
-        "events_injected": 12,
-        "commit_at_us": SPACE_AT,
-        "focus": [{"step": "start", "ok": true}, {"step": "end", "ok": true}],
+        "permission": "target not above tool",
+        "focus": [focus("start", true), focus("end", true)],
+        "baseline_text": "\nabc",
+        "baseline_state": on_latin(),
+        "returns": ["0x1"],
+        "pre": on_pinyin(),
+        "post": on_pinyin(),
+        "scancodes": [0x31, 0x17, 0x23, 0x1e, 0x18, 0x39],
+        "expected_events": 12,
+        "injected_events": 12,
+        "submit_time": after_commit(0),
         "reads": reads(text),
-        "commit": {"confirmed": true, "by": "composition-messages"}
+        "stable": true,
+        "committed": true,
+        "commit_evidence": "composition messages",
+        "composition": []
     })
 }
 
@@ -131,14 +138,7 @@ pub fn without(mut value: Value, key: &str) -> Value {
 }
 
 pub fn expect(protocol: &Protocol, path: Path) -> Expect<'_> {
-    Expect {
-        path,
-        start: Start::Typed,
-        pair: &protocol.pairs["latin>zh"],
-        settle: &protocol.settle,
-        source_kind: SourceKind::Layout,
-        target_kind: SourceKind::Tip,
-        baseline_text: "\nabc",
-        calibrated: calibrated(),
-    }
+    let expect = Expect::new(protocol, path, Start::Typed, pinyin_pair(protocol), calibrated());
+    assert_eq!((expect.source_kind, expect.target_kind), (SourceKind::Layout, SourceKind::Tip));
+    expect
 }

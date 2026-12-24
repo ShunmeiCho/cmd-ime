@@ -1,140 +1,177 @@
 mod common;
 
-use std::collections::BTreeMap;
-
 use common::mock::Mock;
 use common::{calibrated, protocol};
-use lab::batch::{Bench, Choice, Ended, Identity, Job, Journal, plan, run};
-use lab::ingest::Intake;
-use lab::protocol::Tier;
-use lab::report::{Summary, build};
+use lab::batch::{Bench, Calibrations, Choice, EXTRA, Ended, Identity, Job, Journal, MAIN, plan, run};
+use lab::clock::Stamp;
+use lab::ingest::{Intake, NoReboot};
+use lab::report::{BootCount, Summary, build};
 use serde_json::Value;
 
 impl Bench for Mock {
-    fn enter(&mut self, host: &str, pair: &str) -> Result<(), String> {
-        assert!(pair.contains('>'), "the pair is named: {pair}");
+    fn enter(&mut self, host: &str, pair: Option<(&str, &str)>) -> Result<(), String> {
+        assert!(pair.is_some(), "the pair is named");
         if host == "notepad" { Err("already running".into()) } else { Ok(()) }
     }
 }
 
 #[derive(Default)]
-struct Lines(Vec<Value>);
+struct Lines {
+    rows: Vec<Value>,
+    notes: Vec<Value>,
+}
 
 impl Journal for Lines {
     fn write(&mut self, row: &Value) -> Result<(), String> {
-        self.0.push(row.clone());
+        self.rows.push(row.clone());
+        Ok(())
+    }
+    fn note(&mut self, note: &Value) -> Result<(), String> {
+        self.notes.push(note.clone());
         Ok(())
     }
 }
 
 impl Lines {
-    fn of(&self, kind: &str) -> Vec<&Value> {
-        self.0.iter().filter(|row| row["kind"] == kind).collect()
+    fn started(&self) -> Vec<&Value> {
+        self.rows.iter().filter(|row| row["event"] == "开始").collect()
+    }
+    fn ended(&self) -> Vec<&Value> {
+        self.rows.iter().filter(|row| row["event"] == "结束").collect()
+    }
+    fn started_in(&self, cell: &str) -> usize {
+        self.started().iter().filter(|row| row["id"] == cell).count()
+    }
+    fn noted(&self, kind: &str) -> Vec<&Value> {
+        self.notes.iter().filter(|note| note["kind"] == kind).collect()
     }
 }
 
 fn job(cell: &str, missing: u32) -> Job {
-    Job { cell: cell.into(), missing }
+    Job { cell: cell.into(), missing, bad_in_a_row: 0 }
 }
 
-fn go(desk: &mut Mock, jobs: &[Job], deadline_us: u64) -> (Ended, Lines) {
-    let calibrations = ["own", "notepad"]
-        .map(|host| ((host.to_string(), "latin>zh".to_string()), calibrated()))
-        .into_iter()
-        .collect::<BTreeMap<_, _>>();
-    let identity = Identity { batch: "b1".into(), boot: "2026-12-31T20:00:00.000Z".into(), exe_sha256: "aa11".into() };
+/// Self tests that passed for these hosts, from latin to zh and back.
+fn calibrations(hosts: &[&str]) -> Calibrations {
+    let ends = |host: &&str| {
+        [("latin", "zh"), ("zh", "latin")]
+            .map(|(source, target)| (host.to_string(), source.to_string(), target.to_string()))
+    };
+    hosts.iter().flat_map(ends).map(|key| (key, ("c1".to_string(), calibrated()))).collect()
+}
+
+fn identity() -> Identity {
+    Identity { batch: "b1".into(), boot: Stamp(1), lab: "aa11".into() }
+}
+
+const NEVER: Stamp = Stamp(i64::MAX);
+
+fn go(desk: &mut Mock, jobs: &[Job], deadline: Stamp) -> (Ended, Lines) {
     let mut lines = Lines::default();
-    let ended = run(desk, &mut lines, &protocol(), &calibrations, jobs, &identity, deadline_us);
+    let calibrations = calibrations(&["lab", "notepad"]);
+    let ended = run(desk, &mut lines, &protocol(), &calibrations, jobs, &identity(), deadline);
     (ended, lines)
 }
 
 fn empty_summary() -> Summary {
-    build(&[protocol()], &Intake::default(), &[]).unwrap()
+    build(&protocol(), &Intake::default(), &[]).unwrap()
 }
 
 fn choice() -> Choice {
-    Choice { tiers: vec![Tier::Main], hosts: vec![], cells: vec![], expand: false, boot_ms: 0 }
+    Choice { groups: vec![MAIN.into()], hosts: vec![], cells: vec![], expand: false, boot: Stamp(0) }
 }
 
 #[test]
 fn a_batch_writes_a_start_and_an_end_line_for_every_attempt() {
     let mut desk = Mock { source: "latin".into(), ..Mock::default() };
-    let (ended, lines) = go(&mut desk, &[job("C-own", 12)], u64::MAX);
+    let (ended, lines) = go(&mut desk, &[job("C-lab", 12)], NEVER);
     assert_eq!(ended, Ended::Done);
-    assert_eq!((lines.of("start").len(), lines.of("end").len()), (12, 12));
-    for pair in lines.0.chunks(2) {
+    assert_eq!((lines.started().len(), lines.ended().len()), (12, 12));
+    for pair in lines.rows.chunks(2) {
         assert_eq!(pair[0]["attempt"], pair[1]["attempt"]);
-        assert_eq!(pair[1]["judged"]["text"], "correct");
+        assert_eq!(
+            (&pair[1]["typing"], &pair[1]["call"], &pair[1]["pre_state"]),
+            (&"正确".into(), &"成功".into(), &"是目标".into())
+        );
     }
+    assert!(lines.notes.is_empty());
 }
 
 #[test]
 fn cells_take_turns_in_blocks_and_the_order_flips() {
     let mut desk = Mock { source: "latin".into(), ..Mock::default() };
-    let (_, lines) = go(&mut desk, &[job("A-own", 20), job("C-own", 20)], u64::MAX);
-    let cells = lines.of("start").iter().map(|row| row["cell"].as_str().unwrap()).collect::<Vec<_>>();
+    let (_, lines) = go(&mut desk, &[job("A-lab", 20), job("C-lab", 20)], NEVER);
+    let cells = lines.started().iter().map(|row| row["id"].as_str().unwrap()).collect::<Vec<_>>();
     let blocks = cells.chunks(10).map(|block| block[0]).collect::<Vec<_>>();
-    assert_eq!(blocks, ["A-own", "C-own", "C-own", "A-own"]);
+    assert_eq!(blocks, ["A-lab", "C-lab", "C-lab", "A-lab"]);
 }
 
 #[test]
 fn a_lost_focus_ends_the_batch_with_an_invalid_attempt() {
     let mut desk = Mock { source: "latin".into(), lose_focus_at: Some(40), ..Mock::default() };
-    let (ended, lines) = go(&mut desk, &[job("C-own", 30)], u64::MAX);
+    let (ended, lines) = go(&mut desk, &[job("C-lab", 30)], NEVER);
     assert_eq!(ended, Ended::Focus("another window".into()));
-    assert_eq!(lines.0.last().unwrap()["judged"]["text"], "invalid");
+    assert_eq!(lines.rows.last().unwrap()["typing"], "无效");
 }
 
 #[test]
 fn a_person_ends_the_batch_and_the_attempt_has_no_end_line() {
     let mut desk = Mock { source: "latin".into(), human_at: Some(40), ..Mock::default() };
-    let (ended, lines) = go(&mut desk, &[job("C-own", 30)], u64::MAX);
+    let (ended, lines) = go(&mut desk, &[job("C-lab", 30)], NEVER);
     assert_eq!(ended, Ended::Human("the mouse moved".into()));
-    assert_eq!(lines.of("start").len(), lines.of("end").len() + 1);
+    assert_eq!(lines.started().len(), lines.ended().len() + 1);
+    assert_eq!(lines.noted("stop")[0]["attempt"], lines.rows.last().unwrap()["attempt"]);
 }
 
 #[test]
 fn a_cell_is_given_up_after_twenty_bad_attempts_in_a_row_and_the_others_go_on() {
     // On this desk the baseline of the other direction cannot be typed.
     let mut desk = Mock { source: "latin".into(), deaf_to: Some("zh".into()), ..Mock::default() };
-    let calibrations = [
-        (("own".to_string(), "zh>latin".to_string()), calibrated()),
-        (("own".to_string(), "latin>zh".to_string()), calibrated()),
-    ];
-    let identity = Identity { batch: "b1".into(), boot: "x".into(), exe_sha256: "y".into() };
-    let mut lines = Lines::default();
-    let jobs = [job("back-own", 30), job("A-own", 1)];
-    let ended = run(&mut desk, &mut lines, &protocol(), &calibrations.into(), &jobs, &identity, u64::MAX);
+    let (ended, lines) = go(&mut desk, &[job("back-lab", 30), job("A-lab", 1)], NEVER);
     assert_eq!(ended, Ended::Done);
-    let launched = lines.of("start").iter().filter(|row| row["cell"] == "back-own").count();
-    assert_eq!(launched, 20);
-    let stopped = lines.of("stop_cell");
-    assert_eq!(stopped[0]["cell"], "back-own");
+    assert_eq!(lines.started_in("back-lab"), 20);
+    let stopped = lines.noted("stop_cell");
+    assert_eq!((&stopped[0]["version"], &stopped[0]["id"]), (&"7".into(), &"back-lab".into()));
     assert!(stopped[0]["reason"].as_str().unwrap().contains("30 short"));
-    assert_eq!(lines.of("start").iter().filter(|row| row["cell"] == "A-own").count(), 1);
+    assert_eq!(lines.started_in("A-lab"), 1);
+}
+
+#[test]
+fn bad_attempts_of_the_batch_before_count_towards_the_twenty() {
+    let mut desk = Mock { source: "latin".into(), deaf_to: Some("zh".into()), ..Mock::default() };
+    let (_, lines) = go(&mut desk, &[Job { bad_in_a_row: 13, ..job("back-lab", 30) }], NEVER);
+    assert_eq!(lines.started_in("back-lab"), 7);
+
+    let mut summary = empty_summary();
+    summary.cells[0].bad_in_a_row = 19;
+    let first = plan(&protocol(), &summary, &choice()).remove(0);
+    assert_eq!(first, Job { bad_in_a_row: 19, ..job("A-lab", 30) });
+    summary.cells[0].bad_in_a_row = 20;
+    assert_eq!(plan(&protocol(), &summary, &choice())[0].cell, "B-lab", "A-lab was given up");
 }
 
 #[test]
 fn hosts_that_cannot_open_and_pairs_without_a_self_test_are_skipped_with_a_reason() {
     let mut desk = Mock { source: "latin".into(), ..Mock::default() };
-    let jobs = [job("A-notepad", 5), job("ru-own", 5), job("A-own", 1)];
-    let (ended, lines) = go(&mut desk, &jobs, u64::MAX);
+    let jobs = [job("A-notepad", 5), job("ru-lab", 5), job("A-lab", 1)];
+    // Nothing was calibrated from latin to ru.
+    let (ended, lines) = go(&mut desk, &jobs, NEVER);
     assert_eq!(ended, Ended::Done);
-    let skips = lines.of("skip");
+    let skips = lines.noted("skip");
     assert_eq!(skips.len(), 2);
     assert_eq!(skips[0]["reason"], "already running");
     assert!(skips[1]["reason"].as_str().unwrap().starts_with("not calibrated"));
-    assert_eq!(lines.of("start").len(), 1);
+    assert_eq!(lines.started().len(), 1);
 }
 
 #[test]
 fn a_batch_stops_between_attempts_when_its_time_is_up() {
     let mut desk = Mock { source: "latin".into(), ..Mock::default() };
-    let (ended, lines) = go(&mut desk, &[job("C-own", 30)], 6_000_000);
+    let (ended, lines) = go(&mut desk, &[job("C-lab", 30)], Stamp(6_000_000));
     assert_eq!(ended, Ended::OutOfTime);
-    let count = lines.of("start").len();
+    let count = lines.started().len();
     assert!((1..30).contains(&count));
-    assert_eq!(count, lines.of("end").len());
+    assert_eq!(count, lines.ended().len());
 }
 
 #[test]
@@ -144,10 +181,29 @@ fn the_plan_asks_for_what_is_missing() {
     summary.cells[0].decidable = 12;
     summary.cells[1].decidable = 30;
     let jobs = plan(&protocol, &summary, &choice());
-    assert_eq!(jobs[0], job("A-own", 18));
-    assert_eq!(jobs[1], job("C-own", 30), "B-own is complete");
+    assert_eq!(jobs[0], job("A-lab", 18));
+    assert_eq!(jobs[1], job("C-lab", 30), "B-own is complete");
     let only = Choice { hosts: vec!["notepad".into()], ..choice() };
     assert_eq!(plan(&protocol, &summary, &only), [job("A-notepad", 30)]);
+    let extra = Choice { groups: vec![EXTRA.into(), "delay".into()], ..choice() };
+    assert_eq!(plan(&protocol, &summary, &extra), [], "every cell of the test protocol is a main one");
+}
+
+#[test]
+fn factor_cells_are_asked_for_by_the_factor_they_vary() {
+    let mut json = common::protocol_json();
+    json["cells"][1]["main"] = false.into();
+    json["cells"][1]["factors"] = serde_json::json!(["delay"]);
+    json["cells"][4]["main"] = false.into();
+    let protocol = lab::protocol::Protocol::parse(&json.to_string()).unwrap();
+    let summary = build(&protocol, &Intake::default(), &[]).unwrap();
+    let asked = |group: &str| {
+        let jobs = plan(&protocol, &summary, &Choice { groups: vec![group.into()], ..choice() });
+        jobs.into_iter().map(|job| job.cell).collect::<Vec<_>>()
+    };
+    assert_eq!(asked("delay"), ["B-lab"]);
+    assert_eq!(asked(EXTRA), ["ru-lab"]);
+    assert_eq!(asked(MAIN), ["A-lab", "C-lab", "A-notepad", "back-lab"]);
 }
 
 #[test]
@@ -155,13 +211,37 @@ fn the_second_round_expands_failing_and_listed_cells_across_boots() {
     let protocol = protocol();
     let mut summary = empty_summary();
     let expand = Choice { expand: true, ..choice() };
-    assert_eq!(plan(&protocol, &summary, &expand), [job("A-notepad", 100)]);
+    // Thirty of the hundred wait for the second boot.
+    assert_eq!(plan(&protocol, &summary, &expand), [job("A-notepad", 70)]);
 
-    summary.cells[2].wide.verdict = lab::report::Verdict::Detected;
+    let (now, yesterday) = (Stamp(60_000_000), Stamp(-86_400_000_000));
+    let mut left = |boots: &[(Stamp, u32)]| {
+        let row = &mut summary.cells[2];
+        row.wide_fail = 1;
+        row.decidable = boots.iter().map(|(_, count)| count).sum();
+        row.boots = boots.iter().map(|&(boot, decidable)| BootCount { boot, decidable }).collect();
+        plan(&protocol, &summary, &expand).iter().find(|job| job.cell == "C-lab").map_or(0, |job| job.missing)
+    };
+    assert_eq!(left(&[(now, 30)]), 40, "the first round was in this boot");
+    assert_eq!(left(&[(now, 90)]), 0, "the rest waits for another boot");
+    assert_eq!(left(&[(yesterday, 90)]), 30, "ten would do for the hundred, not for the boot");
+    assert_eq!(left(&[(yesterday, 30), (now, 30)]), 40);
+    assert_eq!(left(&[(yesterday, 70), (now, 30)]), 0);
+
+    summary.cells[2].boots = vec![BootCount { boot: now, decidable: 90 }];
     summary.cells[2].decidable = 90;
-    let boot = |boot: &str, decidable| lab::report::BootCount { boot: boot.into(), decidable };
-    summary.cells[2].boots = vec![boot("1970-01-02T00:00:00.000Z", 90)];
-    assert_eq!(plan(&protocol, &summary, &expand)[0], job("C-own", 30), "thirty in this boot");
-    summary.cells[2].boots = vec![boot("1970-01-01T00:01:00.000Z", 90)];
-    assert_eq!(plan(&protocol, &summary, &expand)[0], job("C-own", 10), "ten to a hundred");
+    summary.cells[2].no_reboot = Some(NoReboot { reference: "Q1".into(), answer: "no reboot".into() });
+    assert!(plan(&protocol, &summary, &expand).contains(&job("C-lab", 10)), "there will be no other boot");
+}
+
+#[test]
+fn a_switch_the_tool_cannot_make_is_skipped() {
+    let mut json = common::protocol_json();
+    json["cells"][2]["path"] = "对照".into();
+    let protocol = lab::protocol::Protocol::parse(&json.to_string()).unwrap();
+    let mut desk = Mock { source: "latin".into(), ..Mock::default() };
+    let mut lines = Lines::default();
+    let calibrations = calibrations(&["lab"]);
+    run(&mut desk, &mut lines, &protocol, &calibrations, &[job("C-lab", 5)], &identity(), NEVER);
+    assert_eq!((lines.rows.len(), lines.noted("skip").len()), (0, 1));
 }

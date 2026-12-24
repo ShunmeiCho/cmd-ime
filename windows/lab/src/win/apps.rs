@@ -11,16 +11,19 @@ use serde_json::json;
 use windows::Win32::Foundation::HWND;
 use windows::Win32::System::Registry::{HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE};
 
+use super::handle;
 use super::input;
 use super::own::{CLASS, Own};
+use super::session::tool_elevated;
 use super::sources::registry_text;
 use super::uia::{Pattern, Uia, read as read_element, runtime_id};
 use super::windows_on_screen::{
     bring_to_front, child_of, class_of, close, exists, focused_control, foreground, text_of_control, title_of,
     visible_windows, wait, wait_for,
 };
-use crate::clock;
-use crate::engine::Depth;
+use crate::clock::Stamp;
+use crate::engine::{Depth, Focus};
+use crate::protocol::OWN;
 
 /// What the window that takes the focus away contains, before and after.
 pub const DECOY_TEXT: &str = "do not touch";
@@ -64,7 +67,7 @@ impl Place {
 pub fn unique(kind: &str) -> String {
     static COUNT: AtomicU32 = AtomicU32::new(0);
     let count = COUNT.fetch_add(1, Ordering::Relaxed);
-    format!("cmdime-{kind}-{}-{}-{count}-", clock::now_ms(), std::process::id())
+    format!("cmdime-{kind}-{}-{}-{count}-", Stamp::now().0, std::process::id())
 }
 
 enum Reader {
@@ -100,7 +103,7 @@ impl Document {
         let own = Own::start(title, text, other)?;
         Ok(Document {
             top: own.top,
-            host: "own".into(),
+            host: OWN.into(),
             role: Role::Main,
             control: own.edit,
             element: None,
@@ -117,7 +120,7 @@ impl Document {
         let control = child_of(top).ok_or("the second test window has no text field")?;
         Ok(Document {
             top,
-            host: "own".into(),
+            host: OWN.into(),
             role: Role::Decoy,
             control,
             element: None,
@@ -129,6 +132,11 @@ impl Document {
 
     /// Opens a document in another application. Only windows that were not there before are looked at.
     pub fn open(host: &str, role: Role, place: &Place, before: &[HWND], uia: &Uia) -> Result<Document, String> {
+        // Where a program is found depends on entries and folders the user can write to. Nothing
+        // from there is started with more rights than the user has.
+        if tool_elevated() {
+            return Err("the tool runs elevated and starts no other program".into());
+        }
         let program = installed(host).ok_or("not installed")?;
         if host == "notepad" && before.iter().any(|top| class_of(*top) == "Notepad") {
             return Err("Notepad is already running, and its windows are not ours to use".into());
@@ -211,24 +219,37 @@ impl Document {
         })
     }
 
-    /// The keys would go into this document. Titles are read only of our own windows.
-    pub fn focused(&self, uia: &Uia, depth: Depth) -> Result<(), String> {
-        if foreground() != self.top {
-            return Err("another window is in front".into());
+    /// Where the next key would go. Of a window that is not ours only the handles are recorded.
+    pub fn focus(&self, uia: &Uia, depth: Depth) -> Focus {
+        let window = foreground();
+        let control = focused_control(window);
+        let is_ours = window == self.top;
+        let shows_it = is_ours && title_of(self.top).contains(&self.mark);
+        let another_field = || {
+            let now = || uia.focused().and_then(|element| runtime_id(&element));
+            depth == Depth::Full && self.element.is_some() && now() != self.element
+        };
+        let problem = if !is_ours {
+            Some("another window is in front")
+        } else if control != Some(self.control) {
+            Some("another control has the focus")
+        } else if !shows_it {
+            Some("the window shows another document")
+        } else {
+            another_field().then_some("another field has the focus")
+        };
+        let number = |hwnd: HWND| format!("0x{:x}", handle(hwnd));
+        Focus {
+            window: number(window),
+            control: control.map_or_else(|| "none".into(), number),
+            document: if shows_it { self.mark.clone() } else { "not ours".into() },
+            problem: problem.map(str::to_string),
         }
-        if focused_control(self.top) != Some(self.control) {
-            return Err("another control has the focus".into());
-        }
-        if !title_of(self.top).contains(&self.mark) {
-            return Err("the window shows another document".into());
-        }
-        if depth == Depth::Full && self.element.is_some() {
-            let now = uia.focused().and_then(|element| runtime_id(&element));
-            if now != self.element {
-                return Err("another field has the focus".into());
-            }
-        }
-        Ok(())
+    }
+
+    /// The keys would go into this document.
+    fn focused(&self, uia: &Uia, depth: Depth) -> Result<(), String> {
+        self.focus(uia, depth).problem.map_or(Ok(()), Err)
     }
 
     pub fn thread_control(&self) -> HWND {
@@ -410,7 +431,7 @@ pub fn installed(host: &str) -> Option<PathBuf> {
     // An execution alias cannot be opened, only looked at.
     let present = |path: &PathBuf| path.symlink_metadata().is_ok();
     match host {
-        "own" => std::env::current_exe().ok(),
+        OWN => std::env::current_exe().ok(),
         "notepad" => under("SystemRoot", r"System32\notepad.exe").filter(present),
         "chromium" => ["msedge.exe", "chrome.exe"].into_iter().find_map(app_path).filter(present),
         "vscode" => [
@@ -427,7 +448,8 @@ pub fn installed(host: &str) -> Option<PathBuf> {
 
 fn app_path(program: &str) -> Option<PathBuf> {
     let key = format!(r"SOFTWARE\Microsoft\Windows\CurrentVersion\App Paths\{program}");
-    [HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE]
+    // The entry only an administrator can change comes first.
+    [HKEY_LOCAL_MACHINE, HKEY_CURRENT_USER]
         .into_iter()
         .find_map(|root| registry_text(root, &key, ""))
         .map(|path| PathBuf::from(path.trim_matches('"')))

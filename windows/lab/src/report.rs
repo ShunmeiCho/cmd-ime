@@ -1,44 +1,36 @@
-//! Turns raw attempts into the per-cell numbers and verdicts.
+//! Turns raw attempts into the per-cell numbers and conclusions.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 
 use serde::Serialize;
 use serde_json::Value;
 
-use crate::calibration::{SelfTest, SentinelKind};
-use crate::clock;
-use crate::ingest::{Attempt, CellKey, Counts, Intake};
-use crate::judge::{Calibrated, Expect, hkl_on_target, judge, off_target};
-use crate::model::{CallResult, Judged, OffTarget, Path, StateResult, TextResult};
-use crate::protocol::{Cell, Protocol, Tier};
+use crate::calibration::{SelfTest, calibrated};
+use crate::clock::Stamp;
+use crate::ingest::{Attempt, CellKey, Counts, Intake, NoReboot, key_of};
+use crate::judge::{Expect, hkl_on_target, judge, off_target};
+use crate::model::{CallResult, Dims, Judged, OffTarget, StateResult, TextResult};
+use crate::protocol::{Cell, Protocol, readback};
 use crate::stats::{self, Clustering};
 
 /// Fewer attempts than this never read as "not detected".
 pub const MIN_N: u32 = 30;
 
+pub const DETECTED: &str = "测到了";
+
 #[derive(Clone, Debug)]
 pub struct Outcome {
     pub attempt: String,
-    pub batch: String,
-    pub at_ms: i64,
-    pub boot_ms: i64,
+    pub time: Stamp,
+    pub boot: Stamp,
     pub judged: Judged,
     pub off_target: Option<OffTarget>,
     pub hkl_on_target: bool,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
-#[serde(rename_all = "snake_case")]
-pub enum Verdict {
-    Detected,
-    NotDetected,
-    Unmeasurable,
-}
-
 #[derive(Clone, Debug, Serialize)]
 pub struct Summary {
-    pub schema: u32,
-    pub protocols: Vec<u32>,
+    pub version: String,
     pub unattributed_bad_lines: Vec<String>,
     pub cells: Vec<CellSummary>,
     pub attempts: Vec<AttemptSummary>,
@@ -46,65 +38,70 @@ pub struct Summary {
 
 #[derive(Clone, Debug, Serialize)]
 pub struct AttemptSummary {
-    pub attempt: String,
-    pub protocol: u32,
+    pub id: String,
+    pub version: String,
     pub cell: String,
-    #[serde(flatten)]
-    pub judged: Judged,
+    pub typing: TextResult,
+    pub call: CallResult,
+    pub state: StateResult,
 }
 
 #[derive(Clone, Debug, Serialize)]
 pub struct CellSummary {
-    pub protocol: u32,
-    pub cell: String,
-    pub tier: Tier,
-    pub path: Path,
-    pub host: String,
-    pub source: String,
-    pub target: String,
-    pub start: String,
-    pub interval_ms: u32,
-    pub launched: u32,
+    #[serde(flatten)]
+    pub cell: Dims,
+    pub direction: String,
+    pub started: u32,
     pub interrupted: u32,
-    pub bad_lines: u32,
-    pub text: BTreeMap<String, u32>,
+    pub bad: u32,
+    /// Attempts per result of the text.
+    #[serde(flatten)]
+    pub typing: BTreeMap<String, u32>,
     /// Attempts whose text could be judged at all.
     pub decidable: u32,
-    /// Decidable attempts whose switching call was refused.
+    /// Attempts whose switching call was refused, whatever the text.
     pub rejected: u32,
-    pub wanted: u32,
-    pub short_by: u32,
-    pub wide: Scope,
-    pub strict: Scope,
+    pub wide_n: u32,
+    pub wide_fail: u32,
+    pub wide_longest: u32,
+    pub wide_conclusion: String,
+    pub strict_n: u32,
+    pub strict_fail: u32,
+    pub strict_longest: u32,
+    pub strict_conclusion: String,
     /// Among the wide failures: the state before typing.
     pub wide_by_state: BTreeMap<String, u32>,
     /// Among the wide failures: the thread's HKL already was the target's.
-    pub wide_hkl_on_target: u32,
+    pub wide_hkl_target: u32,
+    /// Decidable attempts still wanted, and why they are missing.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub shortfall: Option<u32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub boot_shortfall: Option<u32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub reason: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub no_reboot: Option<NoReboot>,
+    pub boots: Vec<BootCount>,
+    /// Invalid and undecided attempts in a row at the end.
+    pub bad_in_a_row: u32,
     /// Among decidable attempts: what a state that was not the target looked like.
     pub off_target: BTreeMap<String, u32>,
     /// Text against state, among decidable attempts whose call succeeded.
-    pub text_by_state: BTreeMap<String, BTreeMap<String, u32>>,
-    pub boots: Vec<BootCount>,
+    pub typing_by_state: BTreeMap<String, BTreeMap<String, u32>>,
+    pub wide_clusters: Clustering,
+    pub strict_clusters: Clustering,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub wide_upper_bound: Option<UpperBound>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub strict_upper_bound: Option<UpperBound>,
     pub notes: Vec<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct BootCount {
-    pub boot: String,
+    pub boot: Stamp,
     pub decidable: u32,
-}
-
-#[derive(Clone, Debug, Serialize)]
-pub struct Scope {
-    pub failures: u32,
-    pub n: u32,
-    pub verdict: Verdict,
-    /// Why nothing can be concluded.
-    pub reasons: Vec<String>,
-    pub longest_run: u32,
-    pub clustering: Clustering,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub upper_bound: Option<UpperBound>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize)]
@@ -113,90 +110,100 @@ pub struct UpperBound {
     pub note: String,
 }
 
-pub fn summarise(
-    protocol: &Protocol,
-    cell: &Cell,
-    counts: Counts,
-    outcomes: &[Outcome],
-    notes: &[String],
-) -> Result<CellSummary, String> {
+/// Everything the raw files hold about one cell.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Collected<'a> {
+    pub counts: Counts,
+    pub outcomes: &'a [Outcome],
+    pub lost: &'a [Stamp],
+    pub notes: &'a [String],
+    pub no_reboot: Option<&'a NoReboot>,
+}
+
+pub fn summarise(protocol: &Protocol, cell: &Cell, collected: Collected) -> Result<CellSummary, String> {
+    let Collected { counts, outcomes, lost, notes, no_reboot } = collected;
     let judged = outcomes.len() as u32;
-    if counts.ended != judged || counts.launched != judged + counts.interrupted + counts.bad_lines {
+    if counts.ended != judged || counts.started != judged + counts.interrupted + counts.bad {
         return Err(format!(
-            "cell {}: {} launched, but {} judged of {} ended, {} interrupted and {} bad lines",
-            cell.id, counts.launched, judged, counts.ended, counts.interrupted, counts.bad_lines
+            "cell {}: {} started, but {} judged of {} ended, {} interrupted and {} bad lines",
+            cell.dims.id, counts.started, judged, counts.ended, counts.interrupted, counts.bad
         ));
     }
     let mut ordered = outcomes.iter().collect::<Vec<_>>();
-    ordered.sort_by(|a, b| (a.at_ms, &a.attempt).cmp(&(b.at_ms, &b.attempt)));
+    ordered.sort_by(|a, b| (a.time, &a.attempt).cmp(&(b.time, &b.attempt)));
 
     let count = |text: TextResult| outcomes.iter().filter(|row| row.judged.text == text).count() as u32;
-    let text = TextResult::ALL.map(|result| (name_of(&result), count(result))).into_iter().collect();
+    let typing = TextResult::ALL.map(|result| (name_of(&result), count(result))).into_iter().collect();
     let decidable = ordered.iter().copied().filter(|row| row.judged.text.decidable()).collect::<Vec<_>>();
-    let rejected = decidable.iter().filter(|row| row.judged.call == CallResult::Rejected).count() as u32;
-
     let accepted = decidable.iter().copied().filter(|row| row.judged.call == CallResult::Ok).collect::<Vec<_>>();
     let wide = accepted.iter().copied().filter(|row| row.judged.text.names_a_language()).collect::<Vec<_>>();
     let strict = wide.iter().copied().filter(|row| row.judged.state == StateResult::Target).collect::<Vec<_>>();
     let wide_failures = wide.iter().copied().filter(|row| failed(row)).collect::<Vec<_>>();
-    let by_state = tally(
-        [StateResult::Target, StateResult::NotTarget, StateResult::Partial],
-        wide_failures.iter().map(|row| row.judged.state),
-    );
+    let unread = |rows: &[&Outcome]| rows.iter().any(|row| row.judged.state == StateResult::Partial);
 
-    let lost = counts.interrupted
-        + counts.bad_lines
+    let losses = counts.interrupted
+        + counts.bad
         + [TextResult::Invalid, TextResult::Undecided, TextResult::Empty, TextResult::Other]
             .map(count)
             .iter()
             .sum::<u32>();
-    let mut blockers = Vec::new();
-    if counts.launched == 0 {
-        blockers.push("no_data");
-    } else if lost * 5 > counts.launched {
-        blockers.push("too_many_lost");
-    }
-    let unread = if by_state["partial"] > 0 { Some("wide_failure_with_unread_state") } else { None };
-    let strict_blockers = blockers.iter().copied().chain(unread).collect::<Vec<_>>();
+    let blocked =
+        if counts.started == 0 { Some("no_data") } else { (losses * 5 > counts.started).then_some("too_many_lost") };
+    let state_unread = unread(&wide_failures) || (strict.len() < MIN_N as usize && unread(&wide));
+    let strict_blocked = blocked.or(state_unread.then_some("读不全"));
 
-    let mut text_by_state = BTreeMap::new();
-    for result in TextResult::ALL.into_iter().filter(|result| result.decidable()) {
-        let states = accepted.iter().filter(|row| row.judged.text == result).map(|row| row.judged.state);
-        text_by_state.insert(
-            name_of(&result),
-            tally([StateResult::Target, StateResult::NotTarget, StateResult::Partial], states),
-        );
-    }
+    let states = [StateResult::Target, StateResult::NotTarget, StateResult::Partial];
+    let typing_by_state = TextResult::ALL.into_iter().filter(|result| result.decidable()).map(|result| {
+        let rows = accepted.iter().filter(|row| row.judged.text == result);
+        (name_of(&result), tally(states, rows.map(|row| row.judged.state)))
+    });
 
-    let pair = &protocol.pairs[&cell.pair];
+    let boots = boots(&decidable);
+    let expanded = protocol.expands(cell, !wide_failures.is_empty());
+    let wanted = if expanded { protocol.expand.n } else { cell.n };
+    let shortfall = wanted.saturating_sub(decidable.len() as u32);
+    let full_boots = boots.iter().filter(|boot| boot.decidable >= protocol.expand.per_boot).count() as u32;
+    let boot_shortfall = protocol.expand.min_boots.saturating_sub(full_boots);
+    let short_of_boots = expanded && !decidable.is_empty() && boot_shortfall > 0;
+    let short = shortfall > 0 || (short_of_boots && no_reboot.is_none());
+    let reason = if notes.is_empty() { "not collected yet".to_string() } else { notes.join("; ") };
+
+    let row = |rows: &[&Outcome], blocked: Option<&str>| Scope::new(rows, blocked, protocol);
+    let (in_wide, in_strict) = (row(&wide, blocked), row(&strict, strict_blocked));
     Ok(CellSummary {
-        protocol: protocol.version,
-        cell: cell.id.clone(),
-        tier: cell.tier,
-        path: cell.path,
-        host: cell.host.clone(),
-        source: pair.source.clone(),
-        target: pair.target.clone(),
-        start: cell.start.name().into(),
-        interval_ms: cell.interval_ms,
-        launched: counts.launched,
+        cell: cell.dims.clone(),
+        direction: cell.direction.clone(),
+        started: counts.started,
         interrupted: counts.interrupted,
-        bad_lines: counts.bad_lines,
-        text,
+        bad: counts.bad,
+        typing,
         decidable: decidable.len() as u32,
-        rejected,
-        wanted: cell.n,
-        short_by: cell.n.saturating_sub(decidable.len() as u32),
-        wide: scope(&wide, &blockers, protocol),
-        strict: scope(&strict, &strict_blockers, protocol),
-        wide_hkl_on_target: wide_failures.iter().filter(|row| row.hkl_on_target).count() as u32,
-        wide_by_state: by_state,
+        rejected: outcomes.iter().filter(|row| row.judged.call == CallResult::Rejected).count() as u32,
+        wide_n: in_wide.n,
+        wide_fail: in_wide.failures,
+        wide_longest: in_wide.longest,
+        wide_conclusion: in_wide.conclusion,
+        strict_n: in_strict.n,
+        strict_fail: in_strict.failures,
+        strict_longest: in_strict.longest,
+        strict_conclusion: in_strict.conclusion,
+        wide_by_state: tally(states, wide_failures.iter().map(|row| row.judged.state)),
+        wide_hkl_target: wide_failures.iter().filter(|row| row.hkl_on_target).count() as u32,
+        shortfall: (shortfall > 0).then_some(shortfall),
+        boot_shortfall: (short_of_boots && no_reboot.is_none()).then_some(boot_shortfall),
+        reason: short.then_some(reason),
+        no_reboot: no_reboot.filter(|_| short_of_boots).cloned(),
+        boots,
+        bad_in_a_row: bad_in_a_row(&ordered, lost),
         off_target: tally(
             [OffTarget::Old, OffTarget::Third, OffTarget::Mode],
             decidable.iter().filter_map(|row| row.off_target),
         ),
-        text_by_state,
-        boots: boots(&decidable),
+        typing_by_state: typing_by_state.collect(),
+        wide_clusters: in_wide.clusters,
+        strict_clusters: in_strict.clusters,
+        wide_upper_bound: in_wide.upper_bound,
+        strict_upper_bound: in_strict.upper_bound,
         notes: notes.to_vec(),
     })
 }
@@ -224,110 +231,119 @@ where
     counts
 }
 
-fn scope(rows: &[&Outcome], blockers: &[&str], protocol: &Protocol) -> Scope {
-    let n = rows.len() as u32;
-    let failures = rows.iter().filter(|row| failed(row)).count() as u32;
-    let mut reasons = Vec::new();
-    let verdict = if failures > 0 {
-        Verdict::Detected
-    } else {
-        reasons.extend(blockers.iter().map(|reason| reason.to_string()));
-        if n < MIN_N && !blockers.contains(&"no_data") {
-            reasons.push("n_below_30".into());
+/// The wide or the strict half of a cell.
+struct Scope {
+    n: u32,
+    failures: u32,
+    longest: u32,
+    conclusion: String,
+    clusters: Clustering,
+    upper_bound: Option<UpperBound>,
+}
+
+impl Scope {
+    fn new(rows: &[&Outcome], blocked: Option<&str>, protocol: &Protocol) -> Scope {
+        let n = rows.len() as u32;
+        let order = rows.iter().map(|row| failed(row)).collect::<Vec<_>>();
+        let failures = order.iter().filter(|failed| **failed).count() as u32;
+        let why_not = blocked.or((n < MIN_N).then_some("n_below_30"));
+        let conclusion = match why_not {
+            _ if failures > 0 => DETECTED.to_string(),
+            Some(reason) => format!("测不了，{reason}"),
+            None => format!("没测到，{n} 次"),
+        };
+        let bound = &protocol.bound;
+        let full_boots = boots(rows).iter().filter(|boot| boot.decidable >= bound.per_boot).count() as u32;
+        let bounded = failures == 0 && why_not.is_none() && n >= bound.min_n && full_boots >= bound.min_boots;
+        Scope {
+            n,
+            failures,
+            longest: stats::longest_run(&order),
+            conclusion,
+            clusters: stats::clustering(&order),
+            upper_bound: bounded.then(|| UpperBound {
+                percent: stats::upper_bound_zero_failures(n),
+                note: "assumes that attempts are independent of each other".into(),
+            }),
         }
-        if reasons.is_empty() { Verdict::NotDetected } else { Verdict::Unmeasurable }
-    };
-    let order = rows.iter().map(|row| failed(row)).collect::<Vec<_>>();
-    // Attempts of different batches are not one after another.
-    let longest_run = rows
-        .chunk_by(|a, b| a.batch == b.batch)
-        .map(|batch| stats::longest_run(&batch.iter().map(|row| failed(row)).collect::<Vec<_>>()))
-        .max()
-        .unwrap_or(0);
-    let bound = &protocol.bound;
-    let full_boots = boots(rows).iter().filter(|boot| boot.decidable >= bound.per_boot).count() as u32;
-    let bounded = verdict == Verdict::NotDetected && n >= bound.min_n && full_boots >= bound.min_boots;
-    Scope {
-        failures,
-        n,
-        verdict,
-        reasons,
-        longest_run,
-        clustering: stats::clustering(&order),
-        upper_bound: bounded.then(|| UpperBound {
-            percent: stats::upper_bound_zero_failures(n),
-            note: "assumes that attempts are independent of each other".into(),
-        }),
     }
 }
 
 fn boots(rows: &[&Outcome]) -> Vec<BootCount> {
-    let mut times = rows.iter().map(|row| row.boot_ms).collect::<Vec<_>>();
+    let mut times = rows.iter().map(|row| row.boot).collect::<Vec<_>>();
     times.sort_unstable();
-    let mut counts: Vec<(i64, u32)> = Vec::new();
-    for time in times {
+    let mut counts: Vec<BootCount> = Vec::new();
+    for boot in times {
         match counts.last_mut() {
-            Some((boot, count)) if time - *boot <= clock::SAME_BOOT_MS => *count += 1,
-            _ => counts.push((time, 1)),
+            Some(last) if boot.same_boot(last.boot) => last.decidable += 1,
+            _ => counts.push(BootCount { boot, decidable: 1 }),
         }
     }
-    counts.into_iter().map(|(boot, decidable)| BootCount { boot: clock::format_ms(boot), decidable }).collect()
+    counts
 }
 
-pub fn build(protocols: &[Protocol], intake: &Intake, selftests: &[SelfTest]) -> Result<Summary, Vec<String>> {
-    let mut errors = Vec::new();
+/// An attempt without an end line says nothing about the cell, so it ends the row.
+fn bad_in_a_row(ordered: &[&Outcome], lost: &[Stamp]) -> u32 {
+    let last_lost = lost.iter().max();
+    let after = ordered.iter().rev().take_while(|row| last_lost.is_none_or(|lost| row.time > *lost));
+    after.take_while(|row| !row.judged.text.decidable()).count() as u32
+}
+
+pub fn build(protocol: &Protocol, intake: &Intake, selftests: &[SelfTest]) -> Result<Summary, Vec<String>> {
+    let mut errors = intake.errors.clone();
     let mut outcomes: BTreeMap<CellKey, Vec<Outcome>> = BTreeMap::new();
     let mut attempts = Vec::new();
-    let mut seen = BTreeSet::new();
     for attempt in &intake.attempts {
-        let id = &attempt.start.attempt;
-        if !seen.insert(id) {
-            errors.push(format!("{id}: the attempt id is used twice"));
-            continue;
-        }
-        match judge_attempt(protocols, selftests, attempt) {
+        let start = &attempt.start;
+        match judge_attempt(protocol, selftests, attempt, intake.verdict_optional) {
             Ok(outcome) => {
                 attempts.push(AttemptSummary {
-                    attempt: id.clone(),
-                    protocol: attempt.start.protocol,
-                    cell: attempt.start.cell.clone(),
-                    judged: outcome.judged,
+                    id: start.attempt.clone(),
+                    version: start.cell.version.clone(),
+                    cell: start.cell.id.clone(),
+                    typing: outcome.judged.text,
+                    call: outcome.judged.call,
+                    state: outcome.judged.state,
                 });
-                let cell = (attempt.start.protocol, attempt.start.cell.clone());
-                outcomes.entry(cell).or_default().push(outcome);
+                outcomes.entry(key_of(&start.cell)).or_default().push(outcome);
             }
-            Err(error) => errors.push(format!("{id}: {error}")),
+            Err(error) => errors.push(format!("{}: {error}", start.attempt)),
+        }
+    }
+    for (version, id) in intake.counts.keys().chain(intake.notes.keys()) {
+        if protocol.version(version).and_then(|protocol| protocol.cell(id)).is_none() {
+            errors.push(format!("protocol {version} has no cell {id}"));
         }
     }
 
-    let known =
-        |key: &CellKey| protocols.iter().any(|protocol| protocol.version == key.0 && protocol.cell(&key.1).is_some());
-    for key in intake.counts.keys().chain(intake.notes.keys()).filter(|key| !known(key)) {
-        errors.push(format!("protocol {} has no cell {}", key.0, key.1));
-    }
     let mut cells = Vec::new();
     // Rows that were refused above would only show up again as numbers that do not add up.
     if errors.is_empty() {
-        for (protocol, cell) in
-            protocols.iter().flat_map(|protocol| protocol.cells.iter().map(move |cell| (protocol, cell)))
-        {
-            let key = (protocol.version, cell.id.clone());
-            let counts = intake.counts.get(&key).copied().unwrap_or_default();
-            let rows = outcomes.get(&key).map(Vec::as_slice).unwrap_or_default();
-            let notes = intake.notes.get(&key).map(Vec::as_slice).unwrap_or_default();
-            match summarise(protocol, cell, counts, rows, notes) {
-                Ok(summary) => cells.push(summary),
-                Err(error) => errors.push(error),
+        let has_data = |version: &str| intake.counts.keys().any(|(used, _)| used == version);
+        let earlier = protocol.earlier.iter().filter(|protocol| has_data(&protocol.version));
+        for protocol in earlier.chain([protocol]) {
+            for cell in &protocol.cells {
+                let key = key_of(&cell.dims);
+                let collected = Collected {
+                    counts: intake.counts.get(&key).copied().unwrap_or_default(),
+                    outcomes: outcomes.get(&key).map(Vec::as_slice).unwrap_or_default(),
+                    lost: intake.lost.get(&key).map(Vec::as_slice).unwrap_or_default(),
+                    notes: intake.notes.get(&key).map(Vec::as_slice).unwrap_or_default(),
+                    no_reboot: intake.no_reboot.as_ref(),
+                };
+                match summarise(protocol, cell, collected) {
+                    Ok(summary) => cells.push(summary),
+                    Err(error) => errors.push(error),
+                }
             }
         }
     }
     if !errors.is_empty() {
         return Err(errors);
     }
-    attempts.sort_by(|a, b| a.attempt.cmp(&b.attempt));
+    attempts.sort_by(|a, b| a.id.cmp(&b.id));
     Ok(Summary {
-        schema: 1,
-        protocols: protocols.iter().map(|protocol| protocol.version).collect(),
+        version: protocol.version.clone(),
         unattributed_bad_lines: intake.unattributed.clone(),
         cells,
         attempts,
@@ -335,91 +351,42 @@ pub fn build(protocols: &[Protocol], intake: &Intake, selftests: &[SelfTest]) ->
 }
 
 /// Judges the raw fields again. The verdict stored with them has to be the same one.
-fn judge_attempt(protocols: &[Protocol], selftests: &[SelfTest], attempt: &Attempt) -> Result<Outcome, String> {
-    let start = &attempt.start;
-    let protocol = protocols
-        .iter()
-        .find(|protocol| protocol.version == start.protocol)
-        .ok_or_else(|| format!("protocol {} was not given", start.protocol))?;
-    let cell = protocol.cell(&start.cell).ok_or_else(|| format!("no cell {}", start.cell))?;
-    let same_cell = cell.path == start.path
-        && cell.host == start.host
-        && cell.pair == start.pair
-        && cell.start.name() == start.start
-        && cell.interval_ms == start.interval_ms
-        && attempt.end_cell == (start.protocol, start.cell.clone());
-    if !same_cell {
-        return Err(format!("it is not what cell {} of the protocol says", start.cell));
+fn judge_attempt(
+    protocol: &Protocol,
+    selftests: &[SelfTest],
+    attempt: &Attempt,
+    verdict_optional: bool,
+) -> Result<Outcome, String> {
+    let Attempt { start, end } = attempt;
+    let dims = &start.cell;
+    let protocol = protocol.version(&dims.version).ok_or_else(|| format!("no protocol {}", dims.version))?;
+    let cell = protocol.cell(&dims.id).ok_or_else(|| format!("no cell {}", dims.id))?;
+    let pair = protocol.pair_of(cell);
+    let as_planned = cell.dims == *dims
+        && (&end.version, &end.id) == (&dims.version, &dims.id)
+        && start.target_kind == protocol.sources[&dims.target].kind
+        && start.probe == pair.probe()
+        && start.readback == readback(&dims.host);
+    if !as_planned {
+        return Err(format!("it is not what cell {} of the protocol says", dims.id));
     }
-    let at_ms = clock::parse_ms(&start.at).ok_or("the start time cannot be read")?;
-    let boot_ms = clock::parse_ms(&start.boot).ok_or("the boot time cannot be read")?;
-
-    let calibrated = calibrated_before(protocol, selftests, &start.exe_sha256, (&start.host, &start.pair), at_ms)?;
-    let expect = Expect::new(protocol, cell.path, cell.start, &protocol.pairs[&cell.pair], calibrated);
-    let judged = judge(&attempt.raw, &expect);
-    if attempt.stored != Some(judged) {
-        return Err(format!("the raw fields give {judged:?}, the stored verdict is {:?}", attempt.stored));
+    if end.time < start.time {
+        return Err("it ended before it started".into());
+    }
+    let ends = (dims.host.as_str(), dims.source.as_str(), dims.target.as_str());
+    let (_, calibrated) = calibrated(protocol, selftests, &start.lab, ends, Some(&start.calibration), start.time)?;
+    let expect =
+        Expect { interactive: start.interactive, ..Expect::new(protocol, dims.path, dims.state, pair, calibrated) };
+    let judged = judge(&end.raw, &expect);
+    if !end.stores(&judged) && !(verdict_optional && end.stores_nothing()) {
+        return Err(format!("the raw fields give {judged:?}, and another verdict is stored"));
     }
     Ok(Outcome {
         attempt: start.attempt.clone(),
-        batch: start.batch.clone(),
-        at_ms,
-        boot_ms,
+        time: start.time,
+        boot: start.boot,
         judged,
-        off_target: off_target(&attempt.raw, &expect),
-        hkl_on_target: hkl_on_target(&attempt.raw, &expect),
+        off_target: off_target(&end.raw, &expect),
+        hkl_on_target: hkl_on_target(&end.raw, &expect),
     })
-}
-
-/// The newest self test of this exe that passed for this host and pair before a moment.
-pub fn calibrated_before(
-    protocol: &Protocol,
-    selftests: &[SelfTest],
-    exe_sha256: &str,
-    (host, pair): (&str, &str),
-    at_ms: i64,
-) -> Result<Calibrated, String> {
-    let earlier = |finished: &str| clock::parse_ms(finished).filter(|finished| *finished < at_ms);
-    let runs = || {
-        selftests
-            .iter()
-            .filter(|test| test.exe_sha256.eq_ignore_ascii_case(exe_sha256))
-            .flat_map(|test| &test.runs)
-            .filter(|run| !run.trial)
-    };
-
-    let mut sentinels: BTreeMap<(&str, SentinelKind), (i64, bool)> = BTreeMap::new();
-    for sentinel in runs().flat_map(|run| &run.sentinels) {
-        let Some(finished) = earlier(&sentinel.finished) else { continue };
-        let newest = sentinels.entry((&sentinel.host, sentinel.kind)).or_insert((finished, false));
-        if finished >= newest.0 {
-            *newest = (finished, sentinel.passed());
-        }
-    }
-    if let Some(((host, kind), _)) = sentinels.iter().find(|(_, (_, passed))| !passed) {
-        return Err(format!("the {kind:?} focus test failed in {host}; nothing may be measured with this exe"));
-    }
-    for kind in [SentinelKind::OtherWindow, SentinelKind::SameApp] {
-        if !sentinels.contains_key(&(host, kind)) {
-            return Err(format!("no {kind:?} focus test passed in {host} beforehand"));
-        }
-    }
-
-    let mut newest: Option<(i64, Calibrated)> = None;
-    let mut why = "no self test of this exe, host and pair finished beforehand".to_string();
-    for calibration in runs().flat_map(|run| &run.calibrations) {
-        if calibration.host != host || calibration.pair != pair {
-            continue;
-        }
-        let Some(finished) = earlier(&calibration.finished) else { continue };
-        match calibration.evaluate(protocol) {
-            Ok(calibrated) => {
-                if newest.as_ref().is_none_or(|(time, _)| finished >= *time) {
-                    newest = Some((finished, calibrated));
-                }
-            }
-            Err(error) => why = error,
-        }
-    }
-    newest.map(|(_, calibrated)| calibrated).ok_or(why)
 }

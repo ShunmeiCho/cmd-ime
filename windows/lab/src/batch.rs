@@ -4,21 +4,24 @@ use std::collections::BTreeMap;
 
 use serde_json::{Value, json};
 
-use crate::clock;
+use crate::clock::Stamp;
 use crate::engine::{Desk, Halt, Trial, attempt};
 use crate::judge::{Calibrated, Expect, judge};
-use crate::model::{EndRow, Raw, StartRow, TextResult};
-use crate::protocol::{Cell, Protocol, Tier};
-use crate::report::{Summary, Verdict};
+use crate::model::{END, EndRow, Path, Raw, START, StartRow, TextResult, known};
+use crate::protocol::{Cell, Protocol, readback};
+use crate::report::{CellSummary, Summary};
 
 pub trait Bench: Desk {
-    /// Brings a test application to the front, opening it first if needed.
-    fn enter(&mut self, host: &str, pair: &str) -> Result<(), String>;
+    /// Brings a test application to the front, opening it first if needed. The pair is the one that
+    /// is going to be typed there.
+    fn enter(&mut self, host: &str, pair: Option<(&str, &str)>) -> Result<(), String>;
 }
 
 pub trait Journal {
-    /// Appends one line and makes sure it is on disk.
+    /// Appends one line of an attempt and makes sure it is on disk.
     fn write(&mut self, row: &Value) -> Result<(), String>;
+    /// Appends a remark that belongs to no attempt, in a file of its own.
+    fn note(&mut self, note: &Value) -> Result<(), String>;
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -26,62 +29,78 @@ pub struct Job {
     pub cell: String,
     /// Decidable attempts still wanted.
     pub missing: u32,
+    /// Invalid and undecided attempts that the raw files end with.
+    pub bad_in_a_row: u32,
 }
+
+/// The groups a cell can be asked for by, besides the factors it varies.
+pub const MAIN: &str = "main";
+pub const EXTRA: &str = "extra";
 
 #[derive(Clone, Debug)]
 pub struct Choice {
-    pub tiers: Vec<Tier>,
+    pub groups: Vec<String>,
     /// Empty means all.
     pub hosts: Vec<String>,
     pub cells: Vec<String>,
     /// Second round: more attempts, spread over boots, for the cells the protocol expands.
     pub expand: bool,
-    pub boot_ms: i64,
+    pub boot: Stamp,
+}
+
+impl Choice {
+    fn takes(&self, cell: &Cell) -> bool {
+        let chosen = |list: &[String], name: &str| list.is_empty() || list.iter().any(|item| item == name);
+        let in_group = |group: &String| match group.as_str() {
+            MAIN => cell.main,
+            EXTRA => !cell.main && cell.factors.is_empty(),
+            factor => cell.factors.iter().any(|varied| varied == factor),
+        };
+        self.groups.iter().any(in_group) && chosen(&self.hosts, &cell.dims.host) && chosen(&self.cells, &cell.dims.id)
+    }
 }
 
 /// What is left to do, given what the raw files already hold.
 pub fn plan(protocol: &Protocol, summary: &Summary, choice: &Choice) -> Vec<Job> {
-    let chosen = |list: &[String], name: &str| list.is_empty() || list.iter().any(|item| item == name);
-    protocol
-        .cells
-        .iter()
-        .filter(|cell| choice.tiers.contains(&cell.tier))
-        .filter(|cell| chosen(&choice.hosts, &cell.host) && chosen(&choice.cells, &cell.id))
-        .filter_map(|cell| {
-            let missing = missing(protocol, summary, cell, choice);
-            (missing > 0).then(|| Job { cell: cell.id.clone(), missing })
-        })
-        .collect()
+    let jobs = protocol.cells.iter().filter(|cell| choice.takes(cell)).filter_map(|cell| {
+        let row = summary.cells.iter().find(|row| row.cell == cell.dims)?;
+        let missing = missing(protocol, row, cell, choice);
+        let given_up = row.bad_in_a_row >= protocol.stop_after_bad;
+        (missing > 0 && !given_up).then(|| Job { cell: cell.dims.id.clone(), missing, bad_in_a_row: row.bad_in_a_row })
+    });
+    jobs.collect()
 }
 
-fn missing(protocol: &Protocol, summary: &Summary, cell: &Cell, choice: &Choice) -> u32 {
-    let row = summary.cells.iter().find(|row| row.protocol == protocol.version && row.cell == cell.id);
-    let done = row.map_or(0, |row| row.decidable);
+fn missing(protocol: &Protocol, row: &CellSummary, cell: &Cell, choice: &Choice) -> u32 {
     if !choice.expand {
-        return cell.n.saturating_sub(done);
+        return cell.n.saturating_sub(row.decidable);
     }
-    let failed = row.is_some_and(|row| row.wide.verdict == Verdict::Detected);
-    let expanded = protocol.expand.always.contains(&cell.id) || (cell.tier == Tier::Main && failed);
-    if !expanded {
+    if !protocol.expands(cell, row.wide_fail > 0) {
         return 0;
     }
-    let this_boot = row
-        .iter()
-        .flat_map(|row| &row.boots)
-        .filter(|boot| {
-            clock::parse_ms(&boot.boot).is_some_and(|boot| (boot - choice.boot_ms).abs() <= clock::SAME_BOOT_MS)
-        })
-        .map(|boot| boot.decidable)
-        .sum::<u32>();
-    protocol.expand.n.saturating_sub(done).max(protocol.expand.per_boot.saturating_sub(this_boot))
+    let expand = &protocol.expand;
+    let (this, others): (Vec<_>, Vec<_>) = row.boots.iter().partition(|boot| boot.boot.same_boot(choice.boot));
+    let in_this_boot = this.iter().map(|boot| boot.decidable).sum::<u32>();
+    let full = others.iter().filter(|boot| boot.decidable >= expand.per_boot).count() as u32;
+    if full >= expand.min_boots || row.no_reboot.is_some() {
+        return expand.n.saturating_sub(row.decidable);
+    }
+    // The boots still to come after this one keep their share.
+    let later = expand.min_boots - full - 1;
+    let total = expand.n.saturating_sub(later * expand.per_boot).saturating_sub(row.decidable);
+    total.max(expand.per_boot.saturating_sub(in_this_boot))
 }
 
 #[derive(Clone, Debug)]
 pub struct Identity {
     pub batch: String,
-    pub boot: String,
-    pub exe_sha256: String,
+    pub boot: Stamp,
+    /// SHA-256 of the exe.
+    pub lab: String,
 }
+
+/// What the self tests established, by host, source and target, with the id of the self test.
+pub type Calibrations = BTreeMap<(String, String, String), (String, Calibrated)>;
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum Ended {
@@ -94,7 +113,7 @@ pub enum Ended {
 
 struct Progress {
     missing: u32,
-    launches_left: u32,
+    starts_left: u32,
     bad_in_a_row: u32,
 }
 
@@ -104,12 +123,12 @@ pub fn run(
     bench: &mut dyn Bench,
     journal: &mut dyn Journal,
     protocol: &Protocol,
-    calibrated: &BTreeMap<(String, String), Calibrated>,
+    calibrations: &Calibrations,
     jobs: &[Job],
     identity: &Identity,
-    deadline_us: u64,
+    deadline: Stamp,
 ) -> Ended {
-    let result = Batch { bench, journal, protocol, calibrated, identity, deadline_us, sequence: 0 }.whole(jobs);
+    let result = Batch { bench, journal, protocol, calibrations, identity, deadline, sequence: 0 }.whole(jobs);
     match result {
         Ok(ended) => ended,
         Err(error) => Ended::Fault(error),
@@ -120,9 +139,9 @@ struct Batch<'a> {
     bench: &'a mut dyn Bench,
     journal: &'a mut dyn Journal,
     protocol: &'a Protocol,
-    calibrated: &'a BTreeMap<(String, String), Calibrated>,
+    calibrations: &'a Calibrations,
     identity: &'a Identity,
-    deadline_us: u64,
+    deadline: Stamp,
     sequence: u32,
 }
 
@@ -134,8 +153,8 @@ impl Batch<'_> {
                 let left = Progress {
                     missing: job.missing,
                     // Room for attempts that turn out invalid, but not for ever.
-                    launches_left: 2 * job.missing + self.protocol.stop_after_bad,
-                    bad_in_a_row: 0,
+                    starts_left: 2 * job.missing + self.protocol.stop_after_bad,
+                    bad_in_a_row: job.bad_in_a_row,
                 };
                 self.protocol.cell(&job.cell).map(|cell| (cell, left))
             })
@@ -146,29 +165,33 @@ impl Batch<'_> {
                     return Ok(ended);
                 }
             }
-            todo.retain(|(_, progress)| progress.missing > 0 && progress.launches_left > 0);
+            todo.retain(|(_, progress)| progress.missing > 0 && progress.starts_left > 0);
             todo.reverse();
         }
         Ok(Ended::Done)
     }
 
     fn block(&mut self, cell: &Cell, progress: &mut Progress) -> Result<Option<Ended>, String> {
-        let key = (cell.host.clone(), cell.pair.clone());
-        let Some(calibrated) = self.calibrated.get(&key) else {
+        let (host, source, target) = (&cell.dims.host, &cell.dims.source, &cell.dims.target);
+        let Some((calibration, calibrated)) = self.calibrations.get(&(host.clone(), source.clone(), target.clone()))
+        else {
             return self.give_up(cell, progress, "skip", "not calibrated: this host and pair passed no self test");
         };
-        if let Err(why) = self.bench.enter(&cell.host, &cell.pair) {
+        if matches!(cell.dims.path, Path::Control | Path::Product) {
+            return self.give_up(cell, progress, "skip", "the tool does not make this switch itself");
+        }
+        if let Err(why) = self.bench.enter(host, Some((source, target))) {
             return self.give_up(cell, progress, "skip", &why);
         }
         for _ in 0..self.protocol.block {
-            if progress.missing == 0 || progress.launches_left == 0 {
+            if progress.missing == 0 || progress.starts_left == 0 {
                 break;
             }
-            if self.bench.now_us() >= self.deadline_us {
+            if self.bench.now() >= self.deadline {
                 return Ok(Some(Ended::OutOfTime));
             }
-            progress.launches_left -= 1;
-            let text = match self.one(cell, calibrated)? {
+            progress.starts_left -= 1;
+            let text = match self.one(cell, calibration, calibrated)? {
                 Ok(text) => text,
                 Err(ended) => return Ok(Some(ended)),
             };
@@ -196,64 +219,73 @@ impl Batch<'_> {
         kind: &str,
         why: &str,
     ) -> Result<Option<Ended>, String> {
-        progress.launches_left = 0;
-        self.journal.write(&json!({
-            "kind": kind, "protocol": self.protocol.version, "cell": cell.id, "reason": why
+        progress.starts_left = 0;
+        let time = self.bench.now();
+        self.journal.note(&json!({
+            "kind": kind, "time": time, "version": cell.dims.version, "id": cell.dims.id, "reason": why
         }))?;
         Ok(None)
     }
 
-    fn one(&mut self, cell: &Cell, calibrated: &Calibrated) -> Result<Result<TextResult, Ended>, String> {
+    fn one(
+        &mut self,
+        cell: &Cell,
+        calibration: &str,
+        calibrated: &Calibrated,
+    ) -> Result<Result<TextResult, Ended>, String> {
         self.sequence += 1;
         let id = format!("{}-{:05}", self.identity.batch, self.sequence);
+        let dims = &cell.dims;
+        let pair = self.protocol.pair_of(cell);
         let start = StartRow {
-            kind: "start".into(),
+            event: START.into(),
             attempt: id.clone(),
             batch: self.identity.batch.clone(),
-            boot: self.identity.boot.clone(),
-            at: clock::format_ms(clock::now_ms()),
-            exe_sha256: self.identity.exe_sha256.clone(),
-            protocol: self.protocol.version,
-            cell: cell.id.clone(),
-            path: cell.path,
-            host: cell.host.clone(),
-            pair: cell.pair.clone(),
-            start: cell.start.name().into(),
-            interval_ms: cell.interval_ms,
+            boot: self.identity.boot,
+            time: self.bench.now(),
+            lab: self.identity.lab.clone(),
+            cell: dims.clone(),
+            target_kind: self.protocol.sources[&dims.target].kind,
+            interactive: self.bench.interactive(),
+            calibration: calibration.into(),
+            probe: pair.probe(),
+            readback: readback(&dims.host).into(),
         };
         self.journal.write(&line(&start)?)?;
 
-        let pair = &self.protocol.pairs[&cell.pair];
-        let native_mode = calibrated.target_state.as_ref().and_then(|state| state.mode.clone());
-        let trial = Trial { path: cell.path, pair, start: cell.start, interval_ms: cell.interval_ms, native_mode };
+        let native_mode = known(&calibrated.target_state, "mode").map(str::to_string);
+        let trial = Trial { path: dims.path, pair, start: dims.state, delay_ms: dims.delay, native_mode };
         let (raw, ended) = match attempt(self.bench, self.protocol, &trial) {
             Ok(raw) => (raw, None),
             Err(Halt::Focus(raw, why)) => (*raw, Some(Ended::Focus(why))),
             Err(Halt::Human(why)) => {
                 // No end line: the attempt was interrupted, not measured.
-                self.journal.write(&json!({"kind": "stop", "attempt": id, "why": why}))?;
+                let time = self.bench.now();
+                self.journal.note(&json!({"kind": "stop", "time": time, "attempt": id, "why": why}))?;
                 return Ok(Err(Ended::Human(why)));
             }
         };
-        let text = self.record(cell, &id, raw, calibrated)?;
+        let expect = Expect {
+            interactive: start.interactive,
+            ..Expect::new(self.protocol, dims.path, dims.state, pair, calibrated.clone())
+        };
+        let text = self.record(&start, raw, &expect)?;
         Ok(match ended {
             Some(ended) => Err(ended),
             None => Ok(text),
         })
     }
 
-    fn record(&mut self, cell: &Cell, id: &str, raw: Raw, calibrated: &Calibrated) -> Result<TextResult, String> {
-        let pair = &self.protocol.pairs[&cell.pair];
-        let expect = Expect::new(self.protocol, cell.path, cell.start, pair, calibrated.clone());
-        let judged = judge(&raw, &expect);
+    fn record(&mut self, start: &StartRow, raw: Raw, expect: &Expect) -> Result<TextResult, String> {
+        let judged = judge(&raw, expect);
         let end = EndRow {
-            kind: "end".into(),
-            attempt: id.into(),
-            protocol: self.protocol.version,
-            cell: cell.id.clone(),
-            at: clock::format_ms(clock::now_ms()),
-            raw,
+            event: END.into(),
+            attempt: start.attempt.clone(),
+            id: start.cell.id.clone(),
+            version: start.cell.version.clone(),
+            time: self.bench.now(),
             judged,
+            raw,
         };
         self.journal.write(&line(&end)?)?;
         Ok(judged.text)

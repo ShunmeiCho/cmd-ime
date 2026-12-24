@@ -1,11 +1,18 @@
-//! The raw record of one attempt, and the names the judgement uses.
+//! The stored record of an attempt, and the three columns it is judged by.
 //!
-//! Raw fields are optional on purpose. A field that is absent or has the wrong type reads as
+//! Field names and values are those of the project's acceptance check, which reads the same files
+//! without using this code. The check is written in Chinese, and so are the values.
+//!
+//! The measured fields are optional on purpose. One that is absent or has the wrong type reads as
 //! None, and the judge calls that attempt undecided; it never guesses the missing part.
+
+use std::collections::BTreeMap;
 
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::Value;
+
+use crate::clock::Stamp;
 
 fn lenient<'de, D, T>(deserializer: D) -> Result<Option<T>, D::Error>
 where
@@ -19,34 +26,57 @@ where
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 pub enum Path {
     /// WM_INPUTLANGCHANGEREQUEST posted to the foreground window.
-    A,
+    #[serde(rename = "甲")]
+    Message,
     /// ITfInputProcessorProfileMgr::ActivateProfile.
-    B,
-    /// B, then A.
-    C,
+    #[serde(rename = "乙")]
+    Profile,
+    /// The profile, then the message.
+    #[serde(rename = "丙")]
+    Both,
     /// The system's own switching keys. Nothing is called, so nothing reports success.
-    #[serde(rename = "control")]
+    #[serde(rename = "对照")]
     Control,
     /// The product, triggered from outside through its own keyboard hook.
-    #[serde(rename = "product")]
+    #[serde(rename = "产品")]
     Product,
     /// Self test: the tool claims a switch and makes none.
-    #[serde(rename = "not_switched")]
-    NotSwitched,
+    #[serde(rename = "假切")]
+    Pretended,
     /// Self test: the target was selected beforehand and nothing is switched.
-    #[serde(rename = "held")]
-    Held,
+    #[serde(rename = "预切")]
+    Preset,
+}
+
+/// What the source was doing before the switch.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+pub enum Start {
+    /// The source's baseline keys were typed just before.
+    #[serde(rename = "刚打过拉丁字母")]
+    Typed,
+    /// Nothing was typed since the text field was created.
+    #[serde(rename = "没打过")]
+    Fresh,
+    /// As typed, and the target was left in its internal latin mode beforehand.
+    #[serde(rename = "输入法停在内部英文模式")]
+    LatinMode,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
 pub enum TextResult {
+    #[serde(rename = "无效")]
     Invalid,
+    #[serde(rename = "判不了")]
     Undecided,
+    #[serde(rename = "旧语言")]
     Old,
+    #[serde(rename = "正确")]
     Correct,
+    #[serde(rename = "首键漏出")]
     FirstKeyLeak,
+    #[serde(rename = "没出字")]
     Empty,
+    #[serde(rename = "别的文字")]
     Other,
 }
 
@@ -72,178 +102,223 @@ impl TextResult {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
 pub enum CallResult {
+    #[serde(rename = "没有调用")]
     None,
+    #[serde(rename = "成功")]
     Ok,
+    #[serde(rename = "被拒")]
     Rejected,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
 pub enum StateResult {
+    #[serde(rename = "不是目标")]
     NotTarget,
+    #[serde(rename = "读不全")]
     Partial,
+    #[serde(rename = "是目标")]
     Target,
 }
 
 /// What a state that is not the target looks like instead.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
 pub enum OffTarget {
     /// Still the source.
+    #[serde(rename = "旧的")]
     Old,
     /// Neither the source nor the target.
+    #[serde(rename = "第三种")]
     Third,
     /// The right input source, but its internal mode differs.
+    #[serde(rename = "内部英文模式")]
     Mode,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Judged {
+    #[serde(rename = "typing")]
     pub text: TextResult,
     pub call: CallResult,
+    #[serde(rename = "pre_state")]
     pub state: StateResult,
 }
 
-/// One reading of the target thread. null means "could not be read"; a key that is absent makes
-/// the whole reading missing.
-#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
-pub struct StateReading {
-    #[serde(deserialize_with = "Option::deserialize")]
-    pub hkl: Option<String>,
-    #[serde(deserialize_with = "Option::deserialize")]
-    pub tsf: Option<String>,
-    #[serde(deserialize_with = "Option::deserialize")]
-    pub mode: Option<String>,
-    /// Everything else that was read, for people; the judge does not look at it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum SourceKind {
+    /// A keyboard layout: only the HKL says which one is active.
+    #[serde(rename = "layout")]
+    Layout,
+    /// A text service: HKL, TSF identity and internal mode are three separate readings.
+    #[serde(rename = "ime")]
+    Tip,
+}
+
+/// One reading of the target thread, under the keys hkl, tsf and mode. A key that is absent was
+/// never asked for; one that could not be read says so.
+pub type Reading = BTreeMap<String, String>;
+
+pub const UNREAD: &str = "读不到";
+
+pub fn reading(hkl: Option<String>, tsf: Option<String>, mode: Option<String>) -> Reading {
+    let named = [("hkl", hkl), ("tsf", tsf), ("mode", mode)];
+    named.into_iter().map(|(key, value)| (key.to_string(), value.unwrap_or_else(|| UNREAD.into()))).collect()
+}
+
+/// The value read under a key, when there is one.
+pub fn known<'a>(reading: &'a Reading, key: &str) -> Option<&'a str> {
+    reading.get(key).map(String::as_str).filter(|value| *value != UNREAD)
+}
+
+/// Where an attempt belongs, in every file.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Dims {
+    pub id: String,
+    pub version: String,
+    pub path: Path,
+    pub source: String,
+    pub target: String,
+    pub host: String,
+    pub state: Start,
+    /// Milliseconds between the switch and the first key.
+    pub delay: u32,
+}
+
+pub const PERMISSION_NOT_ABOVE: &str = "target not above tool";
+pub const PERMISSION_TARGET_ABOVE: &str = "target above tool";
+
+/// What had the focus at one step.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct FocusCheck {
+    pub step: String,
+    pub ok: bool,
+    pub window: String,
+    pub control: String,
+    pub document: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub raw: Option<Value>,
-}
-
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-pub struct Session {
-    pub interactive: bool,
-    pub tool_elevated: bool,
-    /// The target window runs at a higher integrity level than the tool.
-    pub target_elevated: bool,
-}
-
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-pub struct Baseline {
-    /// What the baseline keys produced on the source; null when nothing was typed or nothing
-    /// could be read back.
-    #[serde(deserialize_with = "Option::deserialize")]
-    pub text: Option<String>,
-    #[serde(deserialize_with = "Option::deserialize")]
-    pub state: Option<StateReading>,
+    pub why: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub time: Option<Stamp>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Call {
     pub api: String,
-    /// The raw return value: BOOL for PostMessageW, HRESULT for ActivateProfile, as 0x… hex.
+    /// Hexadecimal, exactly as it came back.
     pub ret: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub last_error: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub args: Option<String>,
-    pub at_us: u64,
-    pub done_us: u64,
-}
-
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-pub struct KeyEvent {
-    pub scan: String,
-    pub up: bool,
-    pub at_us: u64,
-}
-
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-pub struct FocusCheck {
-    pub step: String,
-    pub ok: bool,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub why: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub at_us: Option<u64>,
+    pub time: Stamp,
+    pub done: Stamp,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct ReadBack {
-    pub at_us: u64,
+    pub time: Stamp,
     pub ok: bool,
-    /// Only what appeared after the switch.
-    #[serde(deserialize_with = "Option::deserialize")]
-    pub text: Option<String>,
+    /// Only what appeared after the switch; empty when the read failed.
+    pub text: String,
 }
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-pub struct Commit {
-    pub confirmed: bool,
-    pub by: String,
-}
-
-/// The measured half of an "end" line. Self-test groups store the same thing.
+/// The measured half of a 结束 line. The groups of the self test store the same thing.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct Raw {
     #[serde(default, deserialize_with = "lenient")]
-    pub session: Option<Session>,
-    #[serde(default, deserialize_with = "lenient")]
-    pub baseline: Option<Baseline>,
-    #[serde(default, deserialize_with = "lenient")]
-    pub calls: Option<Vec<Call>>,
-    #[serde(default, deserialize_with = "lenient")]
-    pub state_before: Option<StateReading>,
-    #[serde(default, deserialize_with = "lenient")]
-    pub state_after: Option<StateReading>,
-    #[serde(default, deserialize_with = "lenient")]
-    pub keys: Option<Vec<KeyEvent>>,
-    #[serde(default, deserialize_with = "lenient")]
-    pub events_expected: Option<u32>,
-    #[serde(default, deserialize_with = "lenient")]
-    pub events_injected: Option<u32>,
-    #[serde(default, deserialize_with = "lenient")]
-    pub commit_at_us: Option<u64>,
+    pub permission: Option<String>,
     #[serde(default, deserialize_with = "lenient")]
     pub focus: Option<Vec<FocusCheck>>,
+    /// What the baseline keys produced on the source; empty when nothing could be read.
+    #[serde(default, deserialize_with = "lenient")]
+    pub baseline_text: Option<String>,
+    #[serde(default, deserialize_with = "lenient")]
+    pub baseline_state: Option<Reading>,
+    /// What each call returned, in the order of the calls.
+    #[serde(default, deserialize_with = "lenient")]
+    pub returns: Option<Vec<String>>,
+    #[serde(default, deserialize_with = "lenient")]
+    pub pre: Option<Reading>,
+    #[serde(default, deserialize_with = "lenient")]
+    pub post: Option<Reading>,
+    /// One per key of the probe.
+    #[serde(default, deserialize_with = "lenient")]
+    pub scancodes: Option<Vec<u16>>,
+    #[serde(default, deserialize_with = "lenient")]
+    pub expected_events: Option<u32>,
+    #[serde(default, deserialize_with = "lenient")]
+    pub injected_events: Option<u32>,
+    /// When the last key of the probe was sent.
+    #[serde(default, deserialize_with = "lenient")]
+    pub submit_time: Option<Stamp>,
     #[serde(default, deserialize_with = "lenient")]
     pub reads: Option<Vec<ReadBack>>,
     #[serde(default, deserialize_with = "lenient")]
-    pub commit: Option<Commit>,
-    /// Composition messages, own window only. Kept for people.
+    pub stable: Option<bool>,
+    #[serde(default, deserialize_with = "lenient")]
+    pub committed: Option<bool>,
+    #[serde(default, deserialize_with = "lenient")]
+    pub commit_evidence: Option<String>,
+
+    // For people; the judge does not look at these.
+    #[serde(default, deserialize_with = "lenient", skip_serializing_if = "Option::is_none")]
+    pub calls: Option<Vec<Call>>,
+    #[serde(default, deserialize_with = "lenient", skip_serializing_if = "Option::is_none")]
+    pub key_times: Option<Vec<Stamp>>,
+    /// Composition messages, own window only.
     #[serde(default, deserialize_with = "lenient", skip_serializing_if = "Option::is_none")]
     pub composition: Option<Vec<Value>>,
+    /// The numbers behind the mode readings before and after typing.
+    #[serde(default, deserialize_with = "lenient", skip_serializing_if = "Option::is_none")]
+    pub mode_numbers: Option<Vec<Value>>,
 }
 
 /// Written before anything is done for the attempt.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct StartRow {
-    pub kind: String,
+    pub event: String,
     pub attempt: String,
     pub batch: String,
-    pub boot: String,
-    pub at: String,
-    pub exe_sha256: String,
-    pub protocol: u32,
-    pub cell: String,
-    pub path: Path,
-    pub host: String,
-    pub pair: String,
-    pub start: String,
-    pub interval_ms: u32,
+    pub boot: Stamp,
+    pub time: Stamp,
+    /// SHA-256 of the exe.
+    pub lab: String,
+    #[serde(flatten)]
+    pub cell: Dims,
+    pub target_kind: SourceKind,
+    /// Somebody could have typed on this desktop.
+    pub interactive: bool,
+    pub calibration: String,
+    pub probe: String,
+    pub readback: String,
 }
 
 /// Written when the attempt is over. The cell is repeated so that a torn start line can still be
 /// charged to it.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct EndRow {
-    pub kind: String,
+    pub event: String,
     pub attempt: String,
-    pub protocol: u32,
-    pub cell: String,
-    pub at: String,
+    pub id: String,
+    pub version: String,
+    pub time: Stamp,
+    #[serde(flatten)]
+    pub judged: Judged,
     #[serde(flatten)]
     pub raw: Raw,
-    pub judged: Judged,
 }
+
+/// Stands in for an end line that was torn, whose bytes were moved to a file of their own.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct BadRow {
+    pub event: String,
+    pub attempt: String,
+    pub time: Stamp,
+    pub file: String,
+    pub sha256: String,
+    pub reason: String,
+}
+
+pub const START: &str = "开始";
+pub const END: &str = "结束";
+pub const BAD_LINE: &str = "坏行";

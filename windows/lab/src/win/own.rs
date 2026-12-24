@@ -38,7 +38,7 @@ use windows::core::{PCWSTR, w};
 use super::sources::{Sources, hkl_text, layout_of};
 use super::windows_on_screen::child_of;
 use super::{handle, start_com, wide, window};
-use crate::model::StateReading;
+use crate::model::{Reading, reading};
 
 pub const CLASS: &str = "CmdImeLabWindow";
 const REQUEST: u32 = WM_APP + 1;
@@ -288,7 +288,7 @@ fn answer(question: &Value) -> Value {
     match question["ask"].as_str() {
         Some("where") => json!({"top": handle(top), "edit": handle(edit)}),
         Some("read") => json!({"text": edit_text(edit)}),
-        Some("state") => json!(state(edit)),
+        Some("state") => state(edit),
         Some("composing") => {
             let left = composition_text(edit, GCS_COMPSTR).unwrap_or_default();
             json!({"composing": with_ui(|ui| ui.composing), "preedit": left})
@@ -296,6 +296,7 @@ fn answer(question: &Value) -> Value {
         Some("events") => json!({"events": with_ui(|ui| std::mem::take(&mut ui.log))}),
         Some("renew") => renew(top, edit),
         Some("set_mode") => set_mode(edit, &question["mode"]),
+        Some("native_mode") => native_mode(edit),
         Some("quit") => {
             // SAFETY: the window belongs to this thread.
             let _ = unsafe { DestroyWindow(top) };
@@ -333,7 +334,7 @@ fn renew(top: HWND, old: HWND) -> Value {
 }
 
 /// The input state of this window's thread, read from inside it.
-fn state(edit: HWND) -> StateReading {
+fn state(edit: HWND) -> Value {
     let tsf = with_ui(|ui| ui.sources.as_ref().and_then(Sources::active)).flatten();
     let compartment = |id| {
         with_ui(|ui| {
@@ -345,18 +346,20 @@ fn state(edit: HWND) -> StateReading {
         .flatten()
     };
     let mode = internal_mode(edit);
-    StateReading {
-        hkl: layout_of(0).map(hkl_text),
-        tsf,
-        mode: mode.map(|(open, conversion, _)| mode_text(open, conversion)),
-        raw: Some(json!({
+    json!({
+        "state": reading(
+            layout_of(0).map(hkl_text),
+            tsf,
+            mode.map(|(open, conversion, _)| mode_text(open, conversion)),
+        ),
+        "numbers": {
             "open": mode.map(|mode| mode.0),
             "conversion": mode.map(|mode| mode.1),
             "sentence": mode.map(|mode| mode.2),
             "openclose_compartment": compartment(&GUID_COMPARTMENT_KEYBOARD_OPENCLOSE),
             "conversion_compartment": compartment(&GUID_COMPARTMENT_KEYBOARD_INPUTMODE_CONVERSION),
-        })),
-    }
+        },
+    })
 }
 
 /// Open status, conversion mode and sentence mode of the input method.
@@ -389,11 +392,23 @@ fn mode_text(open: bool, conversion: u32) -> String {
 
 fn set_mode(edit: HWND, mode: &Value) -> Value {
     let number = |key: &str| mode[key].as_u64().map(|value| value as u32);
-    let (Some(open), Some(conversion), Some(sentence)) =
-        (mode["open"].as_bool(), number("conversion"), number("sentence"))
-    else {
-        return json!({"error": "incomplete mode"});
-    };
+    match (mode["open"].as_bool(), number("conversion"), number("sentence")) {
+        (Some(open), Some(conversion), Some(sentence)) => put_mode(edit, open, conversion, sentence),
+        _ => json!({"error": "incomplete mode"}),
+    }
+}
+
+/// Some input methods start out closed or in their internal latin mode.
+fn native_mode(edit: HWND) -> Value {
+    match internal_mode(edit) {
+        Some((_, conversion, sentence)) => {
+            put_mode(edit, true, (conversion | IME_CMODE_NATIVE.0) & !IME_CMODE_KATAKANA.0, sentence)
+        }
+        None => json!({"error": "the mode cannot be read"}),
+    }
+}
+
+fn put_mode(edit: HWND, open: bool, conversion: u32, sentence: u32) -> Value {
     // SAFETY: the context is released.
     let done = unsafe {
         let context = ImmGetContext(edit);
@@ -464,8 +479,11 @@ impl Own {
         answer["text"].as_str().map(str::to_string).ok_or_else(|| "no text".into())
     }
 
-    pub fn state(&mut self) -> Result<StateReading, String> {
-        serde_json::from_value(self.ask(json!({"ask": "state"}))?).map_err(|error| error.to_string())
+    /// The state, and the numbers its mode was made of.
+    pub fn state(&mut self) -> Result<(Reading, Value), String> {
+        let mut answer = self.ask(json!({"ask": "state"}))?;
+        let state = serde_json::from_value(answer["state"].take()).map_err(|error| error.to_string())?;
+        Ok((state, answer["numbers"].take()))
     }
 
     pub fn renew(&mut self) -> Result<(), String> {

@@ -2,21 +2,28 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-use crate::model::{Judged, Raw, StartRow};
+use crate::calibration::SelfTest;
+use crate::clock::Stamp;
+use crate::model::{BAD_LINE, BadRow, Dims, END, Judged, Raw, START, StartRow};
+use crate::protocol::Protocol;
 
 /// Protocol version and cell.
-pub type CellKey = (u32, String);
+pub type CellKey = (String, String);
+
+pub fn key_of(cell: &Dims) -> CellKey {
+    (cell.version.clone(), cell.id.clone())
+}
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Counts {
-    pub launched: u32,
+    pub started: u32,
     /// Started, never ended.
     pub interrupted: u32,
     /// Started, and one of its lines cannot be read.
-    pub bad_lines: u32,
+    pub bad: u32,
     /// End lines read.
     pub ended: u32,
 }
@@ -24,76 +31,105 @@ pub struct Counts {
 #[derive(Clone, Debug)]
 pub struct Attempt {
     pub start: StartRow,
+    pub end: End,
+}
+
+/// An end line as it is found, which may lack anything that was measured.
+#[derive(Clone, Debug, Deserialize)]
+pub struct End {
+    pub attempt: String,
+    pub id: String,
+    pub version: String,
+    pub time: Stamp,
+    typing: Option<Value>,
+    call: Option<Value>,
+    pre_state: Option<Value>,
+    #[serde(flatten)]
     pub raw: Raw,
-    /// The cell the end line names; it has to be the start line's.
-    pub end_cell: CellKey,
-    pub ended_at: String,
-    /// The verdict stored when it was measured.
-    pub stored: Option<Judged>,
+}
+
+impl End {
+    /// The verdict stored when it was measured is this one.
+    pub fn stores(&self, judged: &Judged) -> bool {
+        let wanted = serde_json::to_value(judged).unwrap_or_default();
+        self.stored().into_iter().all(|(key, value)| value.as_ref() == Some(&wanted[key]))
+    }
+
+    pub fn stores_nothing(&self) -> bool {
+        self.stored().into_iter().all(|(_, value)| value.is_none())
+    }
+
+    fn stored(&self) -> [(&'static str, &Option<Value>); 3] {
+        [("typing", &self.typing), ("call", &self.call), ("pre_state", &self.pre_state)]
+    }
+}
+
+/// What the owner of the machine said when asked to restart it.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct NoReboot {
+    pub reference: String,
+    pub answer: String,
 }
 
 #[derive(Clone, Debug, Default)]
 pub struct Intake {
     pub attempts: Vec<Attempt>,
     pub counts: BTreeMap<CellKey, Counts>,
+    /// When the attempts began that have no end line to read.
+    pub lost: BTreeMap<CellKey, Vec<Stamp>>,
     /// Why a cell was not run, or was given up.
     pub notes: BTreeMap<CellKey, Vec<String>>,
-    /// Bad lines that cannot be tied to one attempt, as file:line. Each is charged to every cell
-    /// of its file.
+    pub no_reboot: Option<NoReboot>,
+    /// Lines nobody can read and that cannot be tied to one attempt, as file:line. Each is charged
+    /// to every cell of its file.
     pub unattributed: Vec<String>,
+    /// What cannot be true of a file this tool wrote.
+    pub errors: Vec<String>,
+    /// The end lines may leave out the verdict. True for hand-written cases only.
+    pub verdict_optional: bool,
+    seen: BTreeSet<String>,
 }
 
-enum Line {
+pub enum Line {
     Start(Box<StartRow>),
-    End(Box<EndLine>),
-    Note(Option<(CellKey, String)>),
-    Bad,
+    End(Box<End>),
+    Bad(BadRow),
+    Unreadable,
 }
 
-struct EndLine {
-    attempt: String,
-    cell: CellKey,
-    at: String,
-    raw: Raw,
-    stored: Option<Judged>,
-}
-
-/// Lines that carry no attempt. Those with a cell explain why it was not run.
-const NOTES: [&str; 6] = ["batch", "skip", "stop", "stop_cell", "restore", "note"];
-
-fn parse_line(line: &[u8]) -> Line {
-    let Ok(value) = serde_json::from_slice::<Value>(line) else { return Line::Bad };
-    let text = |key: &str| value.get(key).and_then(Value::as_str).map(str::to_string);
-    let cell = || {
-        let protocol = value.get("protocol").and_then(Value::as_u64)?;
-        Some((u32::try_from(protocol).ok()?, text("cell")?))
+pub fn parse_line(line: &[u8]) -> Line {
+    let Ok(value) = serde_json::from_slice::<Value>(line) else { return Line::Unreadable };
+    let row = match value["event"].as_str() {
+        Some(START) => serde_json::from_value(value).map(|start| Line::Start(Box::new(start))),
+        Some(END) => serde_json::from_value(value).map(|end| Line::End(Box::new(end))),
+        Some(BAD_LINE) => serde_json::from_value(value).map(Line::Bad),
+        _ => return Line::Unreadable,
     };
-    match text("kind").as_deref() {
-        Some("start") => match serde_json::from_value::<StartRow>(value) {
-            Ok(start) => Line::Start(Box::new(start)),
-            Err(_) => Line::Bad,
-        },
-        Some("end") => {
-            let (Some(attempt), Some(cell), Some(at)) = (text("attempt"), cell(), text("at")) else {
-                return Line::Bad;
-            };
-            let stored = value.get("judged").and_then(|judged| Judged::deserialize(judged).ok());
-            match serde_json::from_value::<Raw>(value) {
-                Ok(raw) => Line::End(Box::new(EndLine { attempt, cell, at, raw, stored })),
-                Err(_) => Line::Bad,
-            }
-        }
-        Some(kind) if NOTES.contains(&kind) => Line::Note(cell().zip(text("reason"))),
-        _ => Line::Bad,
+    row.unwrap_or(Line::Unreadable)
+}
+
+/// The attempts of one file that have begun and not ended yet, while it is read.
+#[derive(Default)]
+struct Open {
+    starts: Vec<StartRow>,
+    /// Unreadable lines since the last readable one.
+    unreadable: Vec<usize>,
+    /// The start line read last.
+    latest: String,
+}
+
+impl Open {
+    fn take(&mut self, attempt: &str) -> Option<StartRow> {
+        let index = self.starts.iter().position(|start| start.attempt == attempt)?;
+        Some(self.starts.remove(index))
     }
 }
 
 impl Intake {
-    /// Lines come in pairs, start then end, in the order they were written. A line that cannot be
-    /// read is charged to the attempt it stands in the place of.
+    /// An attempt writes its start line, then its end line. A line that cannot be read is charged to
+    /// the attempt it stands in the place of.
     pub fn add_file(&mut self, name: &str, bytes: &[u8]) {
-        let mut open: Option<Box<StartRow>> = None;
-        let mut bad: Vec<usize> = Vec::new();
+        let mut open = Open::default();
         let mut nobodys: Vec<usize> = Vec::new();
         let mut cells: BTreeSet<CellKey> = BTreeSet::new();
 
@@ -103,75 +139,132 @@ impl Intake {
                 continue;
             }
             match parse_line(line) {
-                Line::Bad => bad.push(number),
-                Line::Note(note) => {
-                    if let Some((cell, reason)) = note {
-                        self.notes.entry(cell).or_default().push(reason);
-                    }
-                }
+                Line::Unreadable => open.unreadable.push(number),
                 Line::Start(start) => {
-                    self.close(open.take(), &mut bad);
-                    nobodys.append(&mut bad);
-                    let cell = (start.protocol, start.cell.clone());
-                    cells.insert(cell.clone());
-                    self.counts.entry(cell).or_default().launched += 1;
-                    open = Some(start);
+                    self.charge(&mut open);
+                    nobodys.append(&mut open.unreadable);
+                    if !self.seen.insert(start.attempt.clone()) {
+                        self.errors.push(format!("{name}:{number}: attempt {} is started twice", start.attempt));
+                        continue;
+                    }
+                    cells.insert(key_of(&start.cell));
+                    self.count(key_of(&start.cell)).started += 1;
+                    open.latest.clone_from(&start.attempt);
+                    open.starts.push(*start);
                 }
                 Line::End(end) => {
-                    cells.insert(end.cell.clone());
-                    let matches = open.as_ref().is_some_and(|start| start.attempt == end.attempt);
-                    if matches {
-                        self.end(open.take(), *end);
+                    let cell = (end.version.clone(), end.id.clone());
+                    cells.insert(cell.clone());
+                    if let Some(start) = open.take(&end.attempt) {
+                        self.count(key_of(&start.cell)).ended += 1;
+                        self.attempts.push(Attempt { start, end: *end });
+                    } else if open.unreadable.pop().is_some() {
+                        // Its start line is the unreadable one just before it.
+                        let counts = self.count(cell.clone());
+                        counts.started += 1;
+                        counts.bad += 1;
+                        self.lost.entry(cell).or_default().push(end.time);
+                        self.charge(&mut open);
                     } else {
-                        // Its start line is missing: either it is the bad line just before, or
-                        // it was never written, and then the counts will not add up.
-                        let torn_start = bad.pop().is_some();
-                        self.close(open.take(), &mut Vec::new());
-                        let counts = self.counts.entry(end.cell.clone()).or_default();
-                        if torn_start {
-                            counts.launched += 1;
-                            counts.bad_lines += 1;
-                        } else {
-                            counts.ended += 1;
+                        self.errors.push(format!("{name}:{number}: attempt {} ends without a start", end.attempt));
+                    }
+                    nobodys.append(&mut open.unreadable);
+                }
+                Line::Bad(bad) => {
+                    match open.take(&bad.attempt) {
+                        Some(start) => self.lose(&start),
+                        None => {
+                            self.errors.push(format!("{name}:{number}: attempt {} ends without a start", bad.attempt));
                         }
                     }
-                    nobodys.append(&mut bad);
+                    nobodys.append(&mut open.unreadable);
                 }
             }
         }
-        self.close(open.take(), &mut bad);
-        nobodys.append(&mut bad);
+        self.charge(&mut open);
+        nobodys.append(&mut open.unreadable);
+        for start in open.starts {
+            let cell = key_of(&start.cell);
+            self.count(cell.clone()).interrupted += 1;
+            self.lost.entry(cell).or_default().push(start.time);
+        }
         for number in nobodys {
             self.unattributed.push(format!("{name}:{number}"));
             for cell in &cells {
-                let counts = self.counts.entry(cell.clone()).or_default();
-                counts.launched += 1;
-                counts.bad_lines += 1;
+                let counts = self.count(cell.clone());
+                counts.started += 1;
+                counts.bad += 1;
             }
         }
     }
 
-    /// An attempt without an end line: a bad line in its place means it was written and lost.
-    fn close(&mut self, open: Option<Box<StartRow>>, bad: &mut Vec<usize>) {
-        let Some(start) = open else { return };
-        let counts = self.counts.entry((start.protocol, start.cell)).or_default();
-        if bad.is_empty() {
-            counts.interrupted += 1;
-        } else {
-            bad.remove(0);
-            counts.bad_lines += 1;
+    fn count(&mut self, cell: CellKey) -> &mut Counts {
+        self.counts.entry(cell).or_default()
+    }
+
+    fn lose(&mut self, start: &StartRow) {
+        self.count(key_of(&start.cell)).bad += 1;
+        self.lost.entry(key_of(&start.cell)).or_default().push(start.time);
+    }
+
+    /// An unreadable line right after a start line stands where its end line would be.
+    fn charge(&mut self, open: &mut Open) {
+        if open.unreadable.is_empty() {
+            return;
+        }
+        let latest = open.latest.clone();
+        if let Some(start) = open.take(&latest) {
+            open.unreadable.remove(0);
+            self.lose(&start);
         }
     }
 
-    fn end(&mut self, open: Option<Box<StartRow>>, end: EndLine) {
-        let Some(start) = open else { return };
-        self.counts.entry((start.protocol, start.cell.clone())).or_default().ended += 1;
-        self.attempts.push(Attempt {
-            start: *start,
-            raw: end.raw,
-            end_cell: end.cell,
-            ended_at: end.at,
-            stored: end.stored,
-        });
+    /// Reads what the runs wrote down beside the attempts. Nothing here is counted, so a torn line
+    /// costs no more than the remark in it.
+    pub fn add_log(&mut self, bytes: &[u8]) {
+        for line in bytes.split(|byte| *byte == b'\n') {
+            let Ok(note) = serde_json::from_slice::<Value>(line) else { continue };
+            let text = |key: &str| note[key].as_str().map(str::to_string);
+            if note["kind"] == "no_reboot" {
+                self.no_reboot = NoReboot::deserialize(&note).ok().or(self.no_reboot.take());
+            } else if let (Some(version), Some(id), Some(reason)) = (text("version"), text("id"), text("reason")) {
+                let reasons = self.notes.entry((version, id)).or_default();
+                if !reasons.contains(&reason) {
+                    reasons.push(reason);
+                }
+            }
+        }
     }
+}
+
+pub const PROTOCOL: &str = "协议";
+pub const SELF_TEST: &str = "自检";
+
+/// One file with everything in it: lines with the protocol and the self tests, and between them the
+/// lines of the attempts. Written by hand to check the judgement.
+pub fn read_cases(name: &str, bytes: &[u8]) -> Result<(Protocol, Vec<SelfTest>, Intake), String> {
+    let mut protocol = None;
+    let mut tests = Vec::new();
+    let mut attempts = Vec::new();
+    for (index, line) in bytes.split(|byte| *byte == b'\n').enumerate() {
+        let at = |error: String| format!("{name}:{}: {error}", index + 1);
+        let mut value = serde_json::from_slice::<Value>(line).unwrap_or_default();
+        let event = value["event"].as_str().unwrap_or_default().to_string();
+        if event == PROTOCOL || event == SELF_TEST {
+            value.as_object_mut().map(|row| row.remove("event"));
+        }
+        if event == PROTOCOL {
+            if protocol.replace(Protocol::parse(&value.to_string()).map_err(at)?).is_some() {
+                return Err(at("a second protocol".into()));
+            }
+        } else if event == SELF_TEST {
+            tests.push(serde_json::from_value(value).map_err(|error| at(error.to_string()))?);
+        } else {
+            attempts.extend_from_slice(line);
+        }
+        attempts.push(b'\n');
+    }
+    let mut intake = Intake { verdict_optional: true, ..Intake::default() };
+    intake.add_file(name, &attempts);
+    Ok((protocol.ok_or_else(|| format!("{name}: no line holds the protocol"))?, tests, intake))
 }

@@ -8,7 +8,7 @@ use serde_json::{Value, json};
 use windows::Win32::Foundation::WIN32_ERROR;
 
 use super::apps::{Document, Place};
-use super::session::{interactive, runs_above_tool, tool_elevated};
+use super::session::{interactive, runs_above_tool};
 use super::sources::{ACTIVATE_FLAGS, Profile, Sources, hkl_text, layout_of, post_request};
 use super::uia::Uia;
 use super::watch::Watch;
@@ -16,9 +16,13 @@ use super::windows_on_screen::{bring_to_front, foreground, owner, visible_window
 use super::{apps, input, pump_messages};
 use crate::batch::Bench;
 use crate::calibration::Committed;
-use crate::engine::{Depth, Desk};
-use crate::model::{Call, Commit, Path, Session, StateReading};
-use crate::protocol::{Protocol, SourceKind};
+use crate::clock::Stamp;
+use crate::engine::{Commit, Depth, Desk, Focus};
+use crate::model::{Call, PERMISSION_NOT_ABOVE, PERMISSION_TARGET_ABOVE, Path, Reading, SourceKind, known, reading};
+use crate::protocol::{OWN, Protocol};
+
+/// Source and target.
+pub type Ends = (String, String);
 
 pub struct Machine {
     protocol: Protocol,
@@ -29,10 +33,12 @@ pub struct Machine {
     place: Place,
     documents: BTreeMap<String, Document>,
     host: String,
-    pair: String,
+    /// Source and target of the attempts that are typed now.
+    pair: Option<Ends>,
     /// What the own window saw committed, by pair.
-    pub committed: BTreeMap<String, Committed>,
-    began: Instant,
+    pub committed: BTreeMap<Ends, Committed>,
+    /// The time of day when the machine was opened. It goes on by the clock that is never set.
+    began: (Stamp, Instant),
     /// Called with the number of keys pressed so far.
     pub on_press: Option<fn(u32)>,
     pressed: u32,
@@ -62,9 +68,9 @@ impl Machine {
             place,
             documents: BTreeMap::new(),
             host: String::new(),
-            pair: String::new(),
+            pair: None,
             committed: BTreeMap::new(),
-            began: Instant::now(),
+            began: (Stamp::now(), Instant::now()),
             on_press: None,
             pressed: 0,
             second_title: None,
@@ -89,7 +95,7 @@ impl Machine {
             return Ok(());
         }
         self.documents.remove(host);
-        let document = if host == "own" {
+        let document = if host == OWN {
             let second = self.second_title.as_deref().map(|title| (title, apps::DECOY_TEXT));
             Document::own(&apps::unique("a"), "", second)?
         } else {
@@ -120,25 +126,26 @@ impl Machine {
     }
 
     fn is_active(&mut self, profile: &Profile) -> bool {
-        let state = self.state();
-        let same_layout = profile.hkl.map(hkl_text) == state.hkl;
+        let (state, _) = self.state();
+        let same_layout = profile.hkl.map(hkl_text).as_deref() == known(&state, "hkl");
         // Only the own window can tell two text services of one language apart.
-        let same_service = !profile.is_tip || self.host != "own" || state.tsf.as_deref() == Some(&profile.id);
+        let same_service = !profile.is_tip || self.host != OWN || known(&state, "tsf") == Some(&profile.id);
         same_layout && same_service
     }
 
     /// Reads what is active now, and the internal mode of every text service that will be used.
     /// Selects each of them for a moment.
     pub fn snapshot(&mut self) -> Result<Snapshot, String> {
-        self.enter("own", "")?;
+        self.enter(OWN, None)?;
         wait(Duration::from_millis(500));
-        let now = self.state();
-        let mut snapshot = Snapshot { source: now.tsf, hkl: now.hkl, modes: BTreeMap::new() };
+        let (now, _) = self.state();
+        let value = |key: &str| known(&now, key).map(str::to_string);
+        let mut snapshot = Snapshot { source: value("tsf"), hkl: value("hkl"), modes: BTreeMap::new() };
         for profile in self.services_in_use() {
             self.select_profile(&profile)?;
             wait(Duration::from_millis(300));
-            if let Some(raw) = self.state().raw {
-                snapshot.modes.insert(profile.id.clone(), raw);
+            if let Some(numbers) = self.state().1 {
+                snapshot.modes.insert(profile.id.clone(), numbers);
             }
         }
         self.back_to(&snapshot)?;
@@ -171,14 +178,14 @@ impl Machine {
             return wait_for(Duration::from_secs(2), is_back)
                 .ok_or_else(|| "the input source of the front window is not the one from before".into());
         }
-        self.enter("own", "")?;
+        self.enter(OWN, None)?;
         for (id, mode) in &snapshot.modes {
             let Some(profile) = self.profile_by_id(id) else { continue };
             self.select_profile(&profile)?;
             let own = self.document()?.own_window().ok_or("no own window")?;
             own.ask(json!({"ask": "set_mode", "mode": mode}))?;
             wait(Duration::from_millis(200));
-            let now = self.state().raw.unwrap_or_default();
+            let now = self.state().1.unwrap_or_default();
             if ["open", "conversion"].iter().any(|key| now[key] != mode[key]) {
                 return Err(format!("the internal mode of {id} was not put back"));
             }
@@ -198,20 +205,20 @@ impl Machine {
     }
 
     fn activate_call(&mut self, profile: &Profile) -> Call {
-        let at_us = self.now_us();
+        let time = self.now();
         let result = self.sources.activate(profile);
         Call {
             api: "ActivateProfile".into(),
             ret: format!("0x{:08x}", result.0),
             last_error: None,
             args: Some(format!("{} flags 0x{ACTIVATE_FLAGS:08x}", profile.id)),
-            at_us,
-            done_us: self.now_us(),
+            time,
+            done: self.now(),
         }
     }
 
     fn post_call(&mut self, profile: &Profile) -> Call {
-        let at_us = self.now_us();
+        let time = self.now();
         let posted = match (profile.hkl, self.document().map(|document| document.top)) {
             (Some(hkl), Ok(top)) => post_request(top, hkl),
             _ => Err(WIN32_ERROR(0)),
@@ -224,15 +231,16 @@ impl Machine {
                 "WM_INPUTLANGCHANGEREQUEST {}",
                 profile.hkl.map_or_else(|| "no layout of this language is loaded".into(), hkl_text)
             )),
-            at_us,
-            done_us: self.now_us(),
+            time,
+            done: self.now(),
         }
     }
 }
 
 impl Desk for Machine {
-    fn now_us(&mut self) -> u64 {
-        self.began.elapsed().as_micros() as u64
+    fn now(&mut self) -> Stamp {
+        let (time, clock) = self.began;
+        time.after(clock.elapsed().as_micros() as u64)
     }
 
     fn sleep_us(&mut self, us: u64) {
@@ -244,18 +252,24 @@ impl Desk for Machine {
         self.watch.interruption().or_else(|| input::blocked().map(str::to_string))
     }
 
-    fn session(&mut self) -> Session {
-        let target = self.document().map(|document| owner(document.top).1);
-        Session {
-            interactive: interactive(),
-            tool_elevated: tool_elevated(),
-            target_elevated: target.map_or(true, runs_above_tool),
-        }
+    fn interactive(&mut self) -> bool {
+        interactive()
     }
 
-    fn focus(&mut self, depth: Depth) -> Result<(), String> {
-        let document = self.documents.get(&self.host).ok_or("no test document is open")?;
-        document.focused(&self.uia, depth)
+    fn permission(&mut self) -> String {
+        let target = self.document().map(|document| owner(document.top).1);
+        let above = target.map_or(true, runs_above_tool);
+        if above { PERMISSION_TARGET_ABOVE } else { PERMISSION_NOT_ABOVE }.into()
+    }
+
+    fn focus(&mut self, depth: Depth) -> Focus {
+        let none = || Focus {
+            window: "none".into(),
+            control: "none".into(),
+            document: "none".into(),
+            problem: Some("no test document is open".into()),
+        };
+        self.documents.get(&self.host).map_or_else(none, |document| document.focus(&self.uia, depth))
     }
 
     fn press(&mut self, scan: u16) -> u32 {
@@ -270,26 +284,34 @@ impl Desk for Machine {
     fn switch(&mut self, path: Path, target: &str) -> Vec<Call> {
         let Ok(profile) = self.profile(target) else { return Vec::new() };
         match path {
-            Path::A => vec![self.post_call(&profile)],
-            Path::B => vec![self.activate_call(&profile)],
-            Path::C => vec![self.activate_call(&profile), self.post_call(&profile)],
-            Path::Control | Path::Product | Path::NotSwitched | Path::Held => Vec::new(),
+            Path::Message => vec![self.post_call(&profile)],
+            Path::Profile => vec![self.activate_call(&profile)],
+            Path::Both => vec![self.activate_call(&profile), self.post_call(&profile)],
+            Path::Control | Path::Product | Path::Pretended | Path::Preset => Vec::new(),
         }
     }
 
     fn select(&mut self, source: &str) -> Result<(), String> {
         let profile = self.profile(source)?;
-        self.select_profile(&profile)
+        self.select_profile(&profile)?;
+        if profile.is_tip
+            && let Some(own) = self.document()?.own_window()
+        {
+            // Whether it worked shows in what the baseline or the probe types.
+            let _ = own.ask(json!({"ask": "native_mode"}));
+        }
+        Ok(())
     }
 
-    fn state(&mut self) -> StateReading {
-        let Ok(document) = self.document() else { return StateReading::default() };
+    fn state(&mut self) -> (Reading, Option<Value>) {
+        let unread = || (reading(None, None, None), None);
+        let Ok(document) = self.document() else { return unread() };
         if let Some(own) = document.own_window() {
-            return own.state().unwrap_or_default();
+            return own.state().map_or_else(|_| unread(), |(state, numbers)| (state, Some(numbers)));
         }
         // Another program's text service and mode cannot be read from outside.
         let thread = owner(document.thread_control()).0;
-        StateReading { hkl: layout_of(thread).map(hkl_text), ..StateReading::default() }
+        (reading(layout_of(thread).map(hkl_text), None, None), None)
     }
 
     fn read(&mut self) -> Result<String, String> {
@@ -298,18 +320,15 @@ impl Desk for Machine {
     }
 
     fn commit(&mut self, text: &str) -> Commit {
-        let kind = |source: &String| self.protocol.sources[source].kind;
-        let can_compose = self
-            .protocol
-            .pairs
-            .get(&self.pair)
-            .is_none_or(|pair| [&pair.source, &pair.target].into_iter().any(|end| kind(end) == SourceKind::Tip));
-        let covered = self.committed.get(&self.pair).is_some_and(|committed| committed.covers(text));
+        let composes = |source: &String| self.protocol.sources[source].kind == SourceKind::Tip;
+        let can_compose = self.pair.as_ref().is_none_or(|(source, target)| composes(source) || composes(target));
+        let seen = self.pair.as_ref().and_then(|pair| self.committed.get(pair));
+        let covered = seen.is_some_and(|committed| committed.covers(text));
         let host = self.host.clone();
-        let (confirmed, by) = match (host.as_str(), self.document()) {
+        let (confirmed, evidence) = match (host.as_str(), self.document()) {
             ("terminal", Ok(_)) => (true, "the terminal delivered it to the program"),
             ("chromium", Ok(document)) => (document.page_composes() == Some(false), "composition events of the page"),
-            ("own", Ok(document)) => {
+            (OWN, Ok(document)) => {
                 let answer = document.own_window().and_then(|own| own.ask(json!({"ask": "composing"})).ok());
                 let done = answer.is_some_and(|answer| answer["composing"] == false && answer["preedit"] == "");
                 (done, "composition messages of the own window")
@@ -318,7 +337,7 @@ impl Desk for Machine {
             (_, Ok(_)) => (covered, "the own window saw this text committed and never composing"),
             (_, Err(_)) => (false, "no document"),
         };
-        Commit { confirmed, by: by.into() }
+        Commit { confirmed, evidence: evidence.into() }
     }
 
     fn composition(&mut self) -> Option<Vec<Value>> {
@@ -332,19 +351,19 @@ impl Desk for Machine {
 }
 
 impl Bench for Machine {
-    fn enter(&mut self, host: &str, pair: &str) -> Result<(), String> {
-        if let Some(pair) = self.protocol.pairs.get(pair) {
-            self.profile(&pair.source)?;
-            self.profile(&pair.target)?;
+    fn enter(&mut self, host: &str, pair: Option<(&str, &str)>) -> Result<(), String> {
+        for source in pair.iter().flat_map(|(source, target)| [source, target]) {
+            self.profile(source)?;
         }
         if let Some(why) = self.human() {
             return Err(why);
         }
         self.open_document(host)?;
-        (self.host, self.pair) = (host.into(), pair.into());
+        self.host = host.into();
+        self.pair = pair.map(|(source, target)| (source.into(), target.into()));
         let top = self.document()?.top;
         bring_to_front(top)?;
         wait(Duration::from_millis(300));
-        self.focus(Depth::Full)
+        self.focus(Depth::Full).problem.map_or(Ok(()), Err)
     }
 }

@@ -2,80 +2,81 @@ mod common;
 
 use common::*;
 use lab::calibration::SelfTest;
-use lab::ingest::{Counts, Intake};
-use lab::protocol::Protocol;
-use lab::report::{Summary, Verdict, build};
+use lab::ingest::{Counts, Intake, read_cases};
+use lab::protocol::{Protocol, readback};
+use lab::report::{Summary, build};
 use serde_json::{Value, json};
 
-const EXE: &str = "aa11";
-const PASSED_AT: &str = "2027-01-01T00:00:00.000Z";
+const EXE: &str = "aa11bb22";
+const PASSED_AT: &str = "2027-01-01T00:00:00Z";
 
 fn start_row(id: &str, cell: &str, path: &str, host: &str, second: u32) -> Value {
     json!({
-        "kind": "start", "attempt": id, "batch": "b1", "boot": "2026-12-31T20:00:00.000Z",
-        "at": format!("2027-01-01T01:{:02}:{:02}.000Z", second / 60, second % 60),
-        "exe_sha256": EXE, "protocol": 7, "cell": cell, "path": path, "host": host,
-        "pair": "latin>zh", "start": "typed", "interval_ms": 200
+        "event": "开始", "attempt": id, "batch": "b1", "boot": "2026-12-31T20:00:00Z",
+        "time": format!("2027-01-01T10:{:02}:{:02}+09:00", second / 60, second % 60),
+        "lab": EXE, "id": cell, "version": "7", "path": path, "source": "latin", "target": "zh",
+        "host": host, "state": "刚打过拉丁字母", "delay": 200, "target_kind": "ime", "interactive": true,
+        "calibration": format!("c-{host}"), "probe": "n i h a o space", "readback": readback(host)
     })
 }
 
 fn end_row(id: &str, cell: &str, raw: Value, judged: (&str, &str, &str)) -> Value {
     let mut row = raw;
-    row["kind"] = json!("end");
+    row["event"] = json!("结束");
     row["attempt"] = json!(id);
-    row["protocol"] = json!(7);
-    row["cell"] = json!(cell);
-    row["at"] = json!("2027-01-01T02:00:00.000Z");
-    row["judged"] = json!({"text": judged.0, "call": judged.1, "state": judged.2});
+    row["version"] = json!("7");
+    row["id"] = json!(cell);
+    row["time"] = json!("2027-01-01T02:00:00Z");
+    row["typing"] = json!(judged.0);
+    row["call"] = json!(judged.1);
+    row["pre_state"] = json!(judged.2);
     row
 }
 
-const GOOD: (&str, &str, &str) = ("correct", "ok", "target");
-const FAILED: (&str, &str, &str) = ("old", "ok", "target");
+const GOOD: (&str, &str, &str) = ("正确", "成功", "是目标");
+const FAILED: (&str, &str, &str) = ("旧语言", "成功", "是目标");
 
 /// Start and end lines of attempts in cell A-own that produced these texts.
 fn attempts(texts: &[(&str, (&str, &str, &str))]) -> Vec<String> {
     let mut lines = Vec::new();
     for (index, (text, judged)) in texts.iter().enumerate() {
         let id = format!("b1-{index}");
-        lines.push(start_row(&id, "A-own", "A", "own", index as u32).to_string());
-        lines.push(end_row(&id, "A-own", raw_json(text), *judged).to_string());
+        lines.push(start_row(&id, "A-lab", "甲", "lab", index as u32).to_string());
+        lines.push(end_row(&id, "A-lab", raw_json(text), *judged).to_string());
     }
     lines
 }
 
-fn group(texts: &str, calls: Value, count: usize, state: Value) -> Value {
-    let row = with(with(raw_json(texts), "calls", calls), "state_before", state);
-    Value::Array(vec![row; count])
+/// A group of the self test whose trials ended with this text.
+fn group((text, typing, wide): (&str, &str, bool), returns: Value, count: usize, state: Value) -> Value {
+    let row = with(with(raw_json(text), "returns", returns), "pre", state);
+    let row = with(with(row, "typing", json!(typing)), "wide", json!(wide));
+    json!({"completed": PASSED_AT, "trials": vec![row; count]})
 }
 
 fn selftest_json() -> Value {
-    let pretend = json!([{"api": "pretend", "ret": "0x1", "at_us": 1, "done_us": 2}]);
     let latin_mode = with(on_pinyin(), "mode", json!("open,latin"));
     let calibration = |host: &str| {
         json!({
-            "host": host, "pair": "latin>zh", "probe": protocol_json()["pairs"]["latin>zh"],
-            "finished": PASSED_AT,
-            "not_switched": group("nihao ", pretend.clone(), 10, on_latin()),
-            "held": group("你好", json!([]), 10, on_pinyin()),
-            "latin_mode": group("nihao ", json!([]), 3, latin_mode.clone())
+            "id": format!("c-{host}"), "host": host, "source": "latin", "target": "zh",
+            "probe": "n i h a o space", "readback": readback(host),
+            "expected_source": "nihao ", "expected_target": "你好", "target_values": on_pinyin(),
+            "unswitched": group(("nihao ", "旧语言", true), json!(["0x1"]), 10, on_latin()),
+            "preset": group(("你好", "正确", false), json!([]), 10, on_pinyin()),
+            "latin_mode": group(("nihao ", "旧语言", false), json!([]), 3, latin_mode.clone())
         })
     };
     let sentinel = |host: &str, kind: &str| {
-        json!({"host": host, "kind": kind, "finished": PASSED_AT, "exit_code": 3,
-               "keys_pressed": 2, "keys_planned": 6,
-               "text_before": "do not touch", "text_after": "do not touch"})
+        json!({"host": host, "kind": kind, "time": PASSED_AT, "exit": 3, "stopped": true,
+               "keys_pressed": 2, "keys_planned": 6, "before": "do not touch", "after": "do not touch"})
     };
     json!({
-        "schema": 1, "exe_sha256": EXE,
-        "runs": [{
-            "at": PASSED_AT, "protocol": 7,
-            "sentinels": [
-                sentinel("own", "other_window"), sentinel("own", "same_app"),
-                sentinel("notepad", "other_window"), sentinel("notepad", "same_app")
-            ],
-            "calibrations": [calibration("own"), calibration("notepad")]
-        }]
+        "machine": "test machine", "lab": EXE, "interactive": true,
+        "sentinels": [
+            sentinel("lab", "other-window"), sentinel("lab", "same-app"),
+            sentinel("notepad", "other-window"), sentinel("notepad", "same-app")
+        ],
+        "calibrations": [calibration("lab"), calibration("notepad")]
     })
 }
 
@@ -88,7 +89,7 @@ fn intake(lines: &[String]) -> Intake {
 fn report_with(lines: &[String], selftest: Value) -> Result<Summary, Vec<String>> {
     let protocol: Protocol = protocol();
     let selftest: SelfTest = serde_json::from_value(selftest).expect("a self test");
-    build(&[protocol], &intake(lines), &[selftest])
+    build(&protocol, &intake(lines), &[selftest])
 }
 
 fn report(lines: &[String]) -> Result<Summary, Vec<String>> {
@@ -96,52 +97,64 @@ fn report(lines: &[String]) -> Result<Summary, Vec<String>> {
 }
 
 fn counts(summary: &Summary, cell: &str) -> Counts {
-    let cell = summary.cells.iter().find(|row| row.cell == cell).expect("every cell is listed");
-    Counts {
-        launched: cell.launched,
-        interrupted: cell.interrupted,
-        bad_lines: cell.bad_lines,
-        ended: cell.text.values().sum(),
-    }
+    let cell = summary.cells.iter().find(|row| row.cell.id == cell).expect("every cell is listed");
+    let ended = cell.typing.values().sum();
+    Counts { started: cell.started, interrupted: cell.interrupted, bad: cell.bad, ended }
 }
 
 #[test]
 fn j04_report_lists_every_cell_and_attempt() {
     let summary = report(&attempts(&[("nihao ", FAILED), ("你好", GOOD)])).unwrap();
-    let ids = summary.cells.iter().map(|cell| cell.cell.as_str()).collect::<Vec<_>>();
-    assert_eq!(ids, ["A-own", "B-own", "C-own", "A-notepad", "ru-own", "back-own"]);
-    assert_eq!(summary.cells[0].wide.verdict, Verdict::Detected);
-    assert_eq!((summary.cells[0].strict.failures, summary.cells[0].strict.n), (1, 2));
-    assert_eq!(summary.cells[1].wide.reasons, ["no_data"]);
+    let ids = summary.cells.iter().map(|cell| cell.cell.id.as_str()).collect::<Vec<_>>();
+    assert_eq!(ids, ["A-lab", "B-lab", "C-lab", "A-notepad", "ru-lab", "back-lab"]);
+    assert_eq!(summary.cells[0].wide_conclusion, "测到了");
+    assert_eq!((summary.cells[0].strict_fail, summary.cells[0].strict_n), (1, 2));
+    assert_eq!(summary.cells[1].wide_conclusion, "测不了，no_data");
     assert_eq!(summary.attempts.len(), 2);
 }
 
 #[test]
 fn j04_report_refuses_a_stored_verdict_that_does_not_follow_from_the_raw_fields() {
-    for wrong in [("correct", "ok", "target"), ("old", "rejected", "target"), ("old", "ok", "partial")] {
+    for wrong in [("正确", "成功", "是目标"), ("旧语言", "被拒", "是目标"), ("旧语言", "成功", "读不全")]
+    {
         let errors = report(&attempts(&[("nihao ", wrong)])).unwrap_err();
         assert!(errors[0].contains("b1-0"), "{errors:?}");
     }
+    for column in ["typing", "call", "pre_state"] {
+        let mut lines = attempts(&[("nihao ", FAILED)]);
+        lines[1] = without(serde_json::from_str(&lines[1]).unwrap(), column).to_string();
+        assert!(report(&lines).is_err(), "no stored {column}");
+    }
     let mut lines = attempts(&[("nihao ", FAILED)]);
-    lines[1] = without(serde_json::from_str(&lines[1]).unwrap(), "judged").to_string();
-    assert!(report(&lines).is_err(), "no stored verdict");
+    let end = serde_json::from_str::<Value>(&lines[1]).unwrap();
+    lines[1] = ["typing", "call", "pre_state"].into_iter().fold(end, without).to_string();
+    assert!(report(&lines).is_err(), "nothing stored at all");
 }
 
 #[test]
 fn j04_report_refuses_attempts_that_do_not_match_the_protocol() {
     for (key, value) in [
-        ("path", json!("B")),
+        ("path", json!("乙")),
         ("host", json!("notepad")),
-        ("pair", json!("latin>ru")),
-        ("start", json!("fresh")),
-        ("interval_ms", json!(0)),
-        ("cell", json!("nowhere")),
-        ("protocol", json!(6)),
-        ("at", json!("yesterday")),
+        ("target", json!("ru")),
+        ("state", json!("没打过")),
+        ("delay", json!(0)),
+        ("id", json!("nowhere")),
+        ("version", json!("6")),
+        ("target_kind", json!("layout")),
+        ("probe", json!("n i h a o enter")),
+        ("readback", json!("a glance")),
+        ("calibration", json!("c-notepad")),
+        ("time", json!("2027-01-01T03:00:00Z")),
     ] {
         let mut lines = attempts(&[("nihao ", FAILED)]);
         lines[0] = with(serde_json::from_str(&lines[0]).unwrap(), key, value).to_string();
         assert!(report(&lines).is_err(), "{key}");
+    }
+    for (key, value) in [("id", json!("B-lab")), ("version", json!("6"))] {
+        let mut lines = attempts(&[("nihao ", FAILED)]);
+        lines[1] = with(serde_json::from_str(&lines[1]).unwrap(), key, value).to_string();
+        assert!(report(&lines).is_err(), "{key} of the end line");
     }
 }
 
@@ -154,13 +167,25 @@ fn j04_report_refuses_attempts_measured_before_the_self_test_passed() {
         report_with(&lines, selftest)
     };
     assert!(change(&|_| {}).is_ok());
-    let late = json!("2027-01-01T03:00:00.000Z");
-    assert!(change(&|test| test["runs"][0]["calibrations"][0]["finished"] = late.clone()).is_err());
-    assert!(change(&|test| test["runs"][0]["sentinels"][1]["finished"] = late.clone()).is_err());
-    assert!(change(&|test| test["exe_sha256"] = json!("bb22")).is_err(), "another exe");
-    assert!(change(&|test| test["runs"][0]["trial"] = json!(true)).is_err(), "a trial run proves nothing");
-    assert!(change(&|test| test["runs"][0]["calibrations"][0]["host"] = json!("vscode")).is_err());
-    assert!(change(&|test| test["runs"][0]["calibrations"][0]["probe"]["expect_source"] = json!("nihao")).is_err());
+    let late = json!("2027-01-01T03:00:00Z");
+    for group in ["unswitched", "preset"] {
+        assert!(change(&|test| test["calibrations"][0][group]["completed"] = late.clone()).is_err(), "{group}");
+    }
+    assert!(change(&|test| test["sentinels"][1]["time"] = late.clone()).is_err());
+    assert!(change(&|test| test["lab"] = json!("bb22aa11")).is_err(), "another exe");
+    assert!(change(&|test| test["trial"] = json!(true)).is_err(), "a trial run proves nothing");
+    assert!(change(&|test| test["interactive"] = json!(false)).is_err(), "nobody could type there");
+    for (key, value) in [
+        ("id", "c9"),
+        ("host", "vscode"),
+        ("source", "ru"),
+        ("probe", "n i h a o"),
+        ("readback", "a glance"),
+        ("expected_source", "nihao"),
+        ("expected_target", "拟好"),
+    ] {
+        assert!(change(&|test| test["calibrations"][0][key] = json!(value)).is_err(), "{key}");
+    }
 }
 
 #[test]
@@ -168,26 +193,39 @@ fn j04_self_test_groups_must_all_pass() {
     let lines = attempts(&[("nihao ", FAILED)]);
     let change = |edit: &dyn Fn(&mut Value)| {
         let mut selftest = selftest_json();
-        edit(&mut selftest["runs"][0]);
+        edit(&mut selftest);
         report_with(&lines, selftest)
     };
-    let one_correct = |run: &mut Value| run["calibrations"][0]["not_switched"][4]["reads"] = reads("你好");
-    let one_old = |run: &mut Value| run["calibrations"][0]["held"][9]["reads"] = reads("nihao ");
-    let nine = |run: &mut Value| {
-        run["calibrations"][0]["held"].as_array_mut().unwrap().pop();
+    let one_correct = |run: &mut Value| {
+        let trial = &mut run["calibrations"][0]["unswitched"]["trials"][4];
+        (trial["reads"], trial["typing"]) = (reads("你好"), json!("正确"));
     };
-    let went_on = |run: &mut Value| run["sentinels"][0]["exit_code"] = json!(0);
-    let touched = |run: &mut Value| run["sentinels"][1]["text_after"] = json!("do not touchni");
+    let one_refused = |run: &mut Value| {
+        let trial = &mut run["calibrations"][0]["unswitched"]["trials"][4];
+        (trial["returns"], trial["wide"]) = (json!(["0x0"]), json!(false));
+    };
+    let one_old = |run: &mut Value| {
+        let trial = &mut run["calibrations"][0]["preset"]["trials"][9];
+        (trial["reads"], trial["typing"]) = (reads("nihao "), json!("旧语言"));
+    };
+    let nine = |run: &mut Value| {
+        run["calibrations"][0]["preset"]["trials"].as_array_mut().unwrap().pop();
+    };
+    let went_on = |run: &mut Value| run["sentinels"][0]["exit"] = json!(0);
+    let was_ended = |run: &mut Value| run["sentinels"][0]["stopped"] = json!(false);
+    let touched = |run: &mut Value| run["sentinels"][1]["after"] = json!("do not touchni");
     let no_tab = |run: &mut Value| {
         run["sentinels"].as_array_mut().unwrap().remove(1);
     };
     assert!(change(&one_correct).is_err());
+    assert!(change(&one_refused).is_err(), "it does not count towards the wide N");
     assert!(change(&one_old).is_err());
     assert!(change(&nine).is_err());
     assert!(change(&went_on).is_err());
+    assert!(change(&was_ended).is_err());
     assert!(change(&touched).is_err());
     assert!(change(&no_tab).is_err());
-    let crashed = |run: &mut Value| run["sentinels"][0]["exit_code"] = json!(101);
+    let crashed = |run: &mut Value| run["sentinels"][0]["exit"] = json!(101);
     let too_late = |run: &mut Value| run["sentinels"][0]["keys_pressed"] = json!(6);
     let too_early = |run: &mut Value| run["sentinels"][0]["keys_pressed"] = json!(0);
     assert!(change(&crashed).is_err(), "it did not stop on its own");
@@ -196,41 +234,56 @@ fn j04_self_test_groups_must_all_pass() {
 }
 
 #[test]
+fn j04_what_the_self_test_stored_has_to_follow_from_its_raw_fields() {
+    let lines = attempts(&[("nihao ", FAILED)]);
+    let change = |edit: &dyn Fn(&mut Value)| {
+        let mut selftest = selftest_json();
+        edit(&mut selftest["calibrations"][0]);
+        report_with(&lines, selftest)
+    };
+    assert!(change(&|test| test["unswitched"]["trials"][0]["typing"] = json!("正确")).is_err());
+    assert!(change(&|test| test["unswitched"]["trials"][0]["wide"] = json!(false)).is_err());
+    assert!(change(&|test| test["unswitched"]["trials"][0]["reads"] = reads("你好")).is_err());
+    assert!(change(&|test| test["target_values"]["hkl"] = json!("0x04110411")).is_err());
+}
+
+#[test]
 fn j04_an_unproven_mode_reading_counts_as_unread() {
     let mut selftest = selftest_json();
-    let same = group("nihao ", json!([]), 3, on_pinyin());
-    selftest["runs"][0]["calibrations"][0]["latin_mode"] = same;
-    let partial = ("old", "ok", "partial");
-    let summary = report_with(&attempts(&[("nihao ", partial)]), selftest.clone()).unwrap();
-    assert_eq!(summary.cells[0].wide.failures, 1);
-    assert_eq!(summary.cells[0].strict.verdict, Verdict::Unmeasurable);
-    selftest["runs"][0]["calibrations"][0]["latin_mode"] = json!([]);
-    assert!(report_with(&attempts(&[("nihao ", partial)]), selftest).is_ok());
+    let same = group(("nihao ", "旧语言", false), json!([]), 3, on_pinyin());
+    selftest["calibrations"][0]["latin_mode"] = same;
+    let partial = ("旧语言", "成功", "读不全");
+    let report = |selftest: &Value| report_with(&attempts(&[("nihao ", partial)]), selftest.clone());
+    assert!(report(&selftest).is_err(), "the stored target values still claim to know the mode");
+    selftest["calibrations"][0]["target_values"]["mode"] = json!("读不到");
+    let summary = report(&selftest).unwrap();
+    assert_eq!(summary.cells[0].wide_fail, 1);
+    assert_eq!(summary.cells[0].strict_conclusion, "测不了，读不全");
+    let calibration = selftest["calibrations"][0].as_object_mut().unwrap();
+    calibration.remove("latin_mode");
+    assert!(report(&selftest).is_ok());
 }
 
 #[test]
 fn j04_the_leak_tail_can_come_from_the_self_test() {
     let mut protocol = protocol_json();
-    protocol["pairs"]["latin>zh"]["leak"]["tail"] = Value::Null;
+    protocol["pairs"][0]["leak"]["tail"] = Value::Null;
     let mut selftest = selftest_json();
-    for calibration in selftest["runs"][0]["calibrations"].as_array_mut().unwrap() {
-        calibration["probe"] = protocol["pairs"]["latin>zh"].clone();
-        let mut tail = group("i好", json!([]), 3, on_pinyin());
-        for row in tail.as_array_mut().unwrap() {
-            row["events_expected"] = json!(10);
-            row["events_injected"] = json!(10);
-        }
-        calibration["tail"] = tail;
+    let mut tail = group(("i好", "别的文字", false), json!([]), 3, on_pinyin());
+    for row in tail["trials"].as_array_mut().unwrap() {
+        (row["expected_events"], row["injected_events"]) = (json!(10), json!(10));
+        row["scancodes"].as_array_mut().unwrap().remove(0);
     }
+    selftest["calibrations"][0]["without_first_key"] = tail;
     let build_with = |selftest: Value, judged| {
         let protocol = Protocol::parse(&protocol.to_string()).unwrap();
         let selftest = serde_json::from_value(selftest).unwrap();
-        build(&[protocol], &intake(&attempts(&[("ni好", judged)])), &[selftest])
+        build(&protocol, &intake(&attempts(&[("ni好", judged)])), &[selftest])
     };
-    let leak = ("first_key_leak", "ok", "target");
-    let other = ("other", "ok", "target");
+    let leak = ("首键漏出", "成功", "是目标");
+    let other = ("别的文字", "成功", "是目标");
     assert!(build_with(selftest.clone(), leak).is_ok());
-    selftest["runs"][0]["calibrations"][0]["tail"][2]["reads"] = reads("i号");
+    selftest["calibrations"][0]["without_first_key"]["trials"][2]["reads"] = reads("i号");
     assert!(build_with(selftest.clone(), leak).is_err(), "the tails disagree");
     assert!(build_with(selftest, other).is_ok(), "then a leak is just other text");
 }
@@ -238,11 +291,11 @@ fn j04_the_leak_tail_can_come_from_the_self_test() {
 #[test]
 fn j05_every_launch_is_accounted_for() {
     let mut lines = attempts(&[("nihao ", FAILED), ("你好", GOOD), ("你好", GOOD), ("你好", GOOD)]);
-    lines[3] = "{\"kind\":\"end\",\"attem".into();
+    lines[3] = "{\"event\":\"结束\",\"attem".into();
     lines.remove(5);
     let summary = report(&lines).unwrap();
-    let wanted = Counts { launched: 4, interrupted: 1, bad_lines: 1, ended: 2 };
-    assert_eq!(counts(&summary, "A-own"), wanted);
+    let wanted = Counts { started: 4, interrupted: 1, bad: 1, ended: 2 };
+    assert_eq!(counts(&summary, "A-lab"), wanted);
 }
 
 #[test]
@@ -250,8 +303,8 @@ fn j05_a_torn_start_line_is_charged_to_the_cell_its_end_line_names() {
     let mut lines = attempts(&[("你好", GOOD), ("你好", GOOD)]);
     lines[2] = "garbage".into();
     let summary = report(&lines).unwrap();
-    let wanted = Counts { launched: 2, interrupted: 0, bad_lines: 1, ended: 1 };
-    assert_eq!(counts(&summary, "A-own"), wanted);
+    let wanted = Counts { started: 2, interrupted: 0, bad: 1, ended: 1 };
+    assert_eq!(counts(&summary, "A-lab"), wanted);
     assert!(summary.unattributed_bad_lines.is_empty());
 }
 
@@ -261,20 +314,20 @@ fn j05_a_missing_end_and_a_torn_start_are_two_different_losses() {
     lines[1] = "garbage".into();
     lines.remove(2);
     let summary = report(&lines).unwrap();
-    let wanted = Counts { launched: 2, interrupted: 1, bad_lines: 1, ended: 0 };
-    assert_eq!(counts(&summary, "A-own"), wanted);
+    let wanted = Counts { started: 2, interrupted: 1, bad: 1, ended: 0 };
+    assert_eq!(counts(&summary, "A-lab"), wanted);
 }
 
 #[test]
 fn j05_a_bad_line_nobody_owns_is_charged_to_every_cell_of_its_file() {
     let mut lines = attempts(&[("你好", GOOD)]);
-    lines.push(start_row("b1-9", "A-notepad", "A", "notepad", 30).to_string());
+    lines.push(start_row("b1-9", "A-notepad", "甲", "notepad", 30).to_string());
     lines.push(end_row("b1-9", "A-notepad", raw_json("你好"), GOOD).to_string());
     lines.push("\u{0}\u{0}\u{0}".into());
     let summary = report(&lines).unwrap();
     assert_eq!(summary.unattributed_bad_lines, ["b1.jsonl:5"]);
-    let wanted = Counts { launched: 2, interrupted: 0, bad_lines: 1, ended: 1 };
-    assert_eq!(counts(&summary, "A-own"), wanted);
+    let wanted = Counts { started: 2, interrupted: 0, bad: 1, ended: 1 };
+    assert_eq!(counts(&summary, "A-lab"), wanted);
     assert_eq!(counts(&summary, "A-notepad"), wanted);
 }
 
@@ -297,32 +350,165 @@ fn j05_bad_lines_of_every_kind_are_seen() {
     let good = attempts(&[("nihao ", FAILED)]);
     let mut intake = Intake::default();
     let mut bytes = good.join("\n").into_bytes();
-    bytes.extend_from_slice(b"\n\xff\xfe\n[1]\n{\"kind\":\"other\"}\n{}\n");
+    bytes.extend_from_slice(b"\n\xff\xfe\n[1]\n{\"event\":\"other\"}\n{}\n");
     intake.add_file("x.jsonl", &bytes);
     assert_eq!(intake.unattributed.len(), 4, "{:?}", intake.unattributed);
 }
 
 #[test]
 fn j05_a_missing_raw_field_costs_the_attempt_not_the_line() {
-    let raw = without(raw_json("nihao "), "commit");
+    let raw = without(raw_json("nihao "), "commit_evidence");
     let lines = [
-        start_row("b1-0", "A-own", "A", "own", 0).to_string(),
-        end_row("b1-0", "A-own", raw, ("undecided", "ok", "target")).to_string(),
+        start_row("b1-0", "A-lab", "甲", "lab", 0).to_string(),
+        end_row("b1-0", "A-lab", raw, ("判不了", "成功", "是目标")).to_string(),
     ];
     let summary = report(&lines).unwrap();
-    assert_eq!(counts(&summary, "A-own"), Counts { launched: 1, ended: 1, ..Counts::default() });
-    assert_eq!(summary.cells[0].text["undecided"], 1);
+    assert_eq!(counts(&summary, "A-lab"), Counts { started: 1, ended: 1, ..Counts::default() });
+    assert_eq!(summary.cells[0].typing["判不了"], 1);
 }
 
 #[test]
-fn j05_notes_say_why_a_cell_was_not_run() {
-    let lines = [
-        json!({"kind": "skip", "protocol": 7, "cell": "A-notepad", "reason": "already running"}).to_string(),
-        json!({"kind": "stop", "reason": "a key was pressed"}).to_string(),
-        json!({"kind": "batch", "batch": "b1"}).to_string(),
-    ];
+fn j05_a_line_that_stands_in_for_a_torn_one_counts_as_bad() {
+    let mut lines = attempts(&[("nihao ", FAILED), ("你好", GOOD)]);
+    lines[3] = json!({"event": "坏行", "attempt": "b1-1", "time": "2027-01-01T02:00:00Z",
+                      "file": "b1-1.raw", "sha256": "00", "reason": "torn end line"})
+    .to_string();
     let summary = report(&lines).unwrap();
-    assert!(summary.unattributed_bad_lines.is_empty());
-    let notepad = summary.cells.iter().find(|cell| cell.cell == "A-notepad").unwrap();
-    assert_eq!(notepad.notes, ["already running"]);
+    assert_eq!(counts(&summary, "A-lab"), Counts { started: 2, interrupted: 0, bad: 1, ended: 1 });
+    lines.remove(2);
+    assert!(report(&lines).is_err(), "nothing was started");
+}
+
+#[test]
+fn j05_attempts_may_overlap_in_a_file() {
+    let lines = attempts(&[("nihao ", FAILED), ("你好", GOOD), ("你好", GOOD)]);
+    let mixed = [0, 2, 1, 4, 3].map(|index| lines[index].clone());
+    let summary = report(&mixed).unwrap();
+    assert_eq!(counts(&summary, "A-lab"), Counts { started: 3, interrupted: 1, bad: 0, ended: 2 });
+}
+
+#[test]
+fn remarks_beside_the_attempts_say_why_a_cell_was_not_run() {
+    let log = [
+        json!({"kind": "batch", "batch": "b1"}).to_string(),
+        json!({"kind": "skip", "version": "7", "id": "A-notepad", "reason": "already running"}).to_string(),
+        json!({"kind": "skip", "version": "7", "id": "A-notepad", "reason": "already running"}).to_string(),
+        "{\"kind\":\"sk".to_string(),
+        json!({"kind": "no_reboot", "reference": "Q1", "answer": "不重启"}).to_string(),
+    ];
+    let mut intake = intake(&[]);
+    intake.add_log(log.join("\n").as_bytes());
+    let answer = intake.no_reboot.clone().expect("the answer of the owner");
+    assert_eq!((answer.reference.as_str(), answer.answer.as_str()), ("Q1", "不重启"));
+    let summary = build(&protocol(), &intake, &[]).unwrap();
+    let notepad = summary.cells.iter().find(|cell| cell.cell.id == "A-notepad").unwrap();
+    assert_eq!(notepad.reason.as_deref(), Some("already running"));
+
+    intake.add_log(json!({"kind": "skip", "version": "7", "id": "nowhere", "reason": "x"}).to_string().as_bytes());
+    assert!(build(&protocol(), &intake, &[]).is_err(), "a remark about a cell that does not exist");
+}
+
+fn event(name: &str, mut value: Value) -> String {
+    value["event"] = json!(name);
+    value.to_string()
+}
+
+#[test]
+fn j04_a_file_of_cases_brings_its_own_protocol_and_self_test() {
+    let attempts = attempts(&[("nihao ", FAILED), ("你好", GOOD)]);
+    let mut lines = vec![event("协议", protocol_json()), event("自检", selftest_json())];
+    lines.extend(attempts.iter().cloned());
+    let read = |lines: &[String]| {
+        let (protocol, tests, intake) = read_cases("cases.jsonl", lines.join("\n").as_bytes())?;
+        build(&protocol, &intake, &tests).map_err(|errors| errors.join("; "))
+    };
+    let summary = read(&lines).unwrap();
+    assert_eq!((summary.cells[0].wide_fail, summary.cells[0].wide_n), (1, 2));
+
+    // Whoever writes the cases may leave the verdict to the report, but not give another one.
+    let end = serde_json::from_str::<Value>(&lines[3]).unwrap();
+    let silent = ["typing", "call", "pre_state"].into_iter().fold(end.clone(), without);
+    lines[3] = silent.to_string();
+    let summary = read(&lines).unwrap();
+    assert_eq!(serde_json::to_value(&summary.attempts[0]).unwrap()["typing"], "旧语言");
+    lines[3] = with(end, "typing", json!("正确")).to_string();
+    assert!(read(&lines).is_err());
+
+    assert!(read(&attempts).unwrap_err().contains("no line holds the protocol"));
+}
+
+#[test]
+fn j04_attempts_of_an_earlier_version_keep_their_own_cells() {
+    let mut protocol = protocol_json();
+    let earlier = protocol_json();
+    protocol["version"] = json!("8");
+    protocol["changes"] = json!("fewer cells");
+    protocol["cells"].as_array_mut().unwrap().truncate(1);
+    protocol["cells"][0]["version"] = json!("8");
+    protocol["earlier"] = json!([earlier]);
+    let protocol = Protocol::parse(&protocol.to_string()).unwrap();
+    let selftest = serde_json::from_value::<SelfTest>(selftest_json()).unwrap();
+
+    let summary = build(&protocol, &intake(&attempts(&[("nihao ", FAILED)])), &[selftest]).unwrap();
+    let cells = summary.cells.iter().map(|cell| (cell.cell.version.as_str(), cell.started)).collect::<Vec<_>>();
+    assert_eq!(cells, [("7", 1), ("7", 0), ("7", 0), ("7", 0), ("7", 0), ("7", 0), ("8", 0)]);
+    let summary = build(&protocol, &Intake::default(), &[]).unwrap();
+    assert_eq!(summary.cells.len(), 1, "a version nothing was measured with is not listed");
+}
+
+/// The names the acceptance check reads, which does not share any code with this package.
+#[test]
+fn j04_the_report_has_the_names_the_acceptance_check_reads() {
+    let summary = report(&attempts(&[("nihao ", FAILED), ("你好", GOOD)])).unwrap();
+    let value = serde_json::to_value(&summary).unwrap();
+    let cell = &value["cells"][0];
+    for (key, wanted) in [
+        ("id", json!("A-lab")),
+        ("version", json!("7")),
+        ("path", json!("甲")),
+        ("state", json!("刚打过拉丁字母")),
+        ("delay", json!(200)),
+        ("started", json!(2)),
+        ("interrupted", json!(0)),
+        ("bad", json!(0)),
+        ("decidable", json!(2)),
+        ("rejected", json!(0)),
+        ("wide_n", json!(2)),
+        ("strict_n", json!(2)),
+        ("wide_fail", json!(1)),
+        ("strict_fail", json!(1)),
+        ("wide_longest", json!(1)),
+        ("strict_longest", json!(1)),
+        ("wide_hkl_target", json!(1)),
+        ("wide_by_state", json!({"是目标": 1, "不是目标": 0, "读不全": 0})),
+        ("wide_conclusion", json!("测到了")),
+        ("strict_conclusion", json!("测到了")),
+        ("shortfall", json!(98)),
+        ("boot_shortfall", json!(2)),
+    ] {
+        assert_eq!(cell[key], wanted, "{key}");
+    }
+    for typing in ["无效", "判不了", "旧语言", "正确", "首键漏出", "没出字", "别的文字"] {
+        assert!(cell[typing].is_u64(), "{typing}");
+    }
+    let first =
+        json!({"id": "b1-0", "version": "7", "cell": "A-lab", "typing": "旧语言", "call": "成功", "state": "是目标"});
+    assert_eq!(value["attempts"][0], first);
+}
+
+#[test]
+fn a_torn_line_ends_the_row_of_bad_attempts() {
+    let undecided = ("判不了", "成功", "是目标");
+    let mut lines = Vec::new();
+    for index in 0..3 {
+        let id = format!("b1-{index}");
+        let raw = without(raw_json("nihao "), "commit_evidence");
+        lines.push(start_row(&id, "A-lab", "甲", "lab", index).to_string());
+        lines.push(end_row(&id, "A-lab", raw, undecided).to_string());
+    }
+    assert_eq!(report(&lines).unwrap().cells[0].bad_in_a_row, 3);
+    lines[3].truncate(20);
+    assert_eq!(report(&lines).unwrap().cells[0].bad_in_a_row, 1);
+    lines.push(start_row("b1-3", "A-lab", "甲", "lab", 3).to_string());
+    assert_eq!(report(&lines).unwrap().cells[0].bad_in_a_row, 0, "the last one was interrupted");
 }

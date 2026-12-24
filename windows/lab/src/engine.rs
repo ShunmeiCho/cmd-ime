@@ -3,9 +3,10 @@
 
 use serde_json::Value;
 
+use crate::clock::Stamp;
 use crate::judge::{normalise, settled_text};
-use crate::model::{Baseline, Call, Commit, FocusCheck, KeyEvent, Path, Raw, ReadBack, Session, StateReading};
-use crate::protocol::{Pair, Protocol, Start, scan_code, scan_name};
+use crate::model::{Call, FocusCheck, Path, Raw, ReadBack, Reading, Start, known, reading};
+use crate::protocol::{Pair, Protocol, scan_code};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Depth {
@@ -15,25 +16,45 @@ pub enum Depth {
     Full,
 }
 
+/// Where the next key would go.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Focus {
+    pub window: String,
+    pub control: String,
+    pub document: String,
+    /// Why that is not our own test document.
+    pub problem: Option<String>,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Commit {
+    pub confirmed: bool,
+    pub evidence: String,
+}
+
 pub trait Desk {
-    fn now_us(&mut self) -> u64;
+    /// The time of day when the run began, plus a clock that is never set.
+    fn now(&mut self) -> Stamp;
     fn sleep_us(&mut self, us: u64);
     /// Why a person wants the run to stop: a real key was pressed or the mouse moved.
     fn human(&mut self) -> Option<String>;
-    fn session(&mut self) -> Session;
-    /// The focus is still in our own test document.
-    fn focus(&mut self, depth: Depth) -> Result<(), String>;
+    /// Somebody could type here: the desktop is ours and not locked.
+    fn interactive(&mut self) -> bool;
+    /// Whether the target window has more rights than the tool, in the words of the model.
+    fn permission(&mut self) -> String;
+    fn focus(&mut self, depth: Depth) -> Focus;
     /// Presses and releases one key in a single injection; returns the events inserted.
     fn press(&mut self, scan: u16) -> u32;
     /// The switch under test.
     fn switch(&mut self, path: Path, target: &str) -> Vec<Call>;
     /// Selects an input source as preparation, by whatever works.
     fn select(&mut self, source: &str) -> Result<(), String>;
-    fn state(&mut self) -> StateReading;
+    /// The state of the target thread, and the numbers behind its mode where there are any.
+    fn state(&mut self) -> (Reading, Option<Value>);
     /// The whole test document.
     fn read(&mut self) -> Result<String, String>;
     fn commit(&mut self, text: &str) -> Commit;
-    /// Composition messages since the last call, where the application reports them.
+    /// Composition messages since the last call; None for an application that does not report them.
     fn composition(&mut self) -> Option<Vec<Value>>;
     /// Replaces the text field by one that was never typed into.
     fn renew(&mut self) -> Result<(), String>;
@@ -45,7 +66,7 @@ pub struct Trial<'a> {
     pub path: Path,
     pub pair: &'a Pair,
     pub start: Start,
-    pub interval_ms: u32,
+    pub delay_ms: u32,
     /// The mode reading of the target while it types its own language, once known.
     pub native_mode: Option<String>,
 }
@@ -59,10 +80,29 @@ pub enum Halt {
     Human(String),
 }
 
-/// Makes one attempt. The raw record is complete unless the preparation failed; then the baseline
-/// says so and nothing was switched.
+/// Makes one attempt. A preparation that failed is not an error: the baseline says so, nothing was
+/// switched, and what was not reached is recorded as not reached.
 pub fn attempt(desk: &mut dyn Desk, protocol: &Protocol, trial: &Trial) -> Result<Raw, Halt> {
-    let mut run = Run { desk, protocol, trial, raw: Raw { focus: Some(Vec::new()), ..Raw::default() } };
+    let nothing = || Some(reading(None, None, None));
+    let raw = Raw {
+        focus: Some(Vec::new()),
+        baseline_text: Some(String::new()),
+        baseline_state: nothing(),
+        returns: Some(Vec::new()),
+        pre: nothing(),
+        post: nothing(),
+        scancodes: Some(Vec::new()),
+        expected_events: Some(2 * trial.pair.keys.len() as u32),
+        injected_events: Some(0),
+        reads: Some(Vec::new()),
+        stable: Some(false),
+        committed: Some(false),
+        commit_evidence: Some("not reached".into()),
+        ..Raw::default()
+    };
+    let mut run = Run { desk, protocol, trial, raw };
+    run.raw.permission = Some(run.desk.permission());
+    run.raw.composition = run.desk.composition().map(|_| Vec::new());
     run.whole()?;
     Ok(run.raw)
 }
@@ -82,19 +122,27 @@ const PREPARE_US: u64 = 500_000;
 impl Run<'_> {
     fn whole(&mut self) -> Result<(), Halt> {
         self.check("start", Depth::Full)?;
-        self.raw.session = Some(self.desk.session());
         let Some(before) = self.prepare()? else { return Ok(()) };
         // The baseline may have composed too.
         self.desk.composition();
 
         let switched = self.switch()?;
-        self.wait_until("interval", switched + u64::from(self.trial.interval_ms) * 1000)?;
-        self.raw.state_before = Some(self.desk.state());
+        self.wait_until("delay", switched.after(u64::from(self.trial.delay_ms) * 1000))?;
+        self.raw.pre = Some(self.state());
         self.type_probe()?;
         self.read_back(&before)?;
-        self.raw.state_after = Some(self.desk.state());
+        self.raw.post = Some(self.state());
         self.check("end", Depth::Full)?;
         self.clean_up()
+    }
+
+    /// The state for the record, with the numbers behind it.
+    fn state(&mut self) -> Reading {
+        let (state, numbers) = self.desk.state();
+        if let Some(numbers) = numbers {
+            self.raw.mode_numbers.get_or_insert_default().push(numbers);
+        }
+        state
     }
 
     /// Stops for a person first, then for a lost focus. Nothing is pressed without passing here.
@@ -102,21 +150,20 @@ impl Run<'_> {
         if let Some(why) = self.desk.human() {
             return Err(Halt::Human(why));
         }
-        let result = self.desk.focus(depth);
-        let at_us = self.desk.now_us();
-        let checks = self.raw.focus.get_or_insert_default();
-        checks.push(FocusCheck {
-            step: step.into(),
-            ok: result.is_ok(),
-            why: result.as_ref().err().cloned(),
-            at_us: Some(at_us),
-        });
-        result.map_err(|why| Halt::Focus(Box::new(self.raw.clone()), why))
+        let Focus { window, control, document, problem } = self.desk.focus(depth);
+        let time = Some(self.desk.now());
+        let ok = problem.is_none();
+        let check = FocusCheck { step: step.into(), ok, window, control, document, why: problem.clone(), time };
+        self.raw.focus.get_or_insert_default().push(check);
+        match problem {
+            None => Ok(()),
+            Some(why) => Err(Halt::Focus(Box::new(self.raw.clone()), why)),
+        }
     }
 
-    fn wait_until(&mut self, step: &str, until: u64) -> Result<(), Halt> {
+    fn wait_until(&mut self, step: &str, until: Stamp) -> Result<(), Halt> {
         loop {
-            let left = until.saturating_sub(self.desk.now_us());
+            let left = until.since(self.desk.now());
             if left == 0 {
                 return Ok(());
             }
@@ -126,52 +173,49 @@ impl Run<'_> {
     }
 
     fn wait(&mut self, step: &str, us: u64) -> Result<(), Halt> {
-        let until = self.desk.now_us() + us;
+        let until = self.desk.now().after(us);
         self.wait_until(step, until)
     }
 
-    fn press(&mut self, key: &str, step: &str, depth: Depth) -> Result<(u16, u64, u32), Halt> {
+    fn press(&mut self, key: &str, step: &str, depth: Depth) -> Result<(u16, Stamp, u32), Halt> {
         let scan = scan_code(key).unwrap_or_else(|| unreachable!("the protocol was checked: {key}"));
         self.check(step, depth)?;
-        let at_us = self.desk.now_us();
-        Ok((scan, at_us, self.desk.press(scan)))
+        let time = self.desk.now();
+        Ok((scan, time, self.desk.press(scan)))
     }
 
     /// Brings the source to the start state. Returns the document as it is before the switch, or
     /// None when the start state was not reached.
     fn prepare(&mut self) -> Result<Option<String>, Halt> {
         let pair = self.trial.pair;
-        let held = self.trial.path == Path::Held;
-        self.raw.baseline = Some(Baseline { text: None, state: None });
+        let preset = self.trial.path == Path::Preset;
         if self.trial.start == Start::Fresh && self.desk.renew().is_err() {
             return Ok(None);
         }
         if self.trial.start == Start::LatinMode && !self.enter_latin_mode()? {
             return Ok(None);
         }
-        let source = if held { &pair.target } else { &pair.source };
-        let already_there = held && self.trial.start == Start::LatinMode;
+        let source = if preset { &pair.target } else { &pair.source };
+        let already_there = preset && self.trial.start == Start::LatinMode;
         if !already_there && self.desk.select(source).is_err() {
             return Ok(None);
         }
         self.wait("prepare", PREPARE_US)?;
 
         let Ok(mut document) = self.desk.read() else { return Ok(None) };
-        let mut text = None;
-        if !held && self.trial.start != Start::Fresh {
+        let mut good = true;
+        if !preset && self.trial.start != Start::Fresh {
             let source = &self.protocol.sources[source];
             for key in &source.baseline_keys {
                 self.press(key, "baseline", Depth::Full)?;
                 self.wait("baseline", self.gap())?;
             }
-            let typed = self.watch_baseline(&document, &source.baseline_text)?;
-            document += typed.as_deref().unwrap_or_default();
-            text = typed;
+            let typed = self.watch_baseline(&document, &source.baseline_text)?.unwrap_or_default();
+            document += &typed;
+            good = normalise(&typed) == source.baseline_text;
+            self.raw.baseline_text = Some(typed);
         }
-        let good = held
-            || self.trial.start == Start::Fresh
-            || text.as_deref().map(normalise).as_ref() == Some(&self.protocol.sources[source].baseline_text);
-        self.raw.baseline = Some(Baseline { text, state: Some(self.desk.state()) });
+        self.raw.baseline_state = Some(self.desk.state().0);
         if !good {
             // Whatever is still being composed must not run into the next attempt.
             self.press("esc", "clean up", Depth::Full)?;
@@ -182,11 +226,11 @@ impl Run<'_> {
 
     /// What the baseline keys added, as soon as it is what they should add.
     fn watch_baseline(&mut self, before: &str, wanted: &str) -> Result<Option<String>, Halt> {
-        let until = self.desk.now_us() + u64::from(self.protocol.settle.timeout_ms) * 1000;
+        let until = self.desk.now().after(u64::from(self.protocol.settle.timeout_ms) * 1000);
         loop {
             let added = self.added(before);
             let done = added.as_deref().map(normalise).as_deref() == Some(wanted);
-            if done || self.desk.now_us() >= until {
+            if done || self.desk.now() >= until {
                 return Ok(added);
             }
             self.wait("baseline", u64::from(self.protocol.settle.poll_ms) * 1000)?;
@@ -201,42 +245,34 @@ impl Run<'_> {
         u64::from(self.protocol.key_gap_ms) * 1000
     }
 
-    fn switch(&mut self) -> Result<u64, Halt> {
+    fn switch(&mut self) -> Result<Stamp, Halt> {
         self.check("switch", Depth::Full)?;
         let calls = match self.trial.path {
-            Path::Held => Vec::new(),
-            Path::NotSwitched => {
-                let now = self.desk.now_us();
-                vec![Call {
-                    api: "pretend".into(),
-                    ret: "0x1".into(),
-                    last_error: None,
-                    args: None,
-                    at_us: now,
-                    done_us: now,
-                }]
+            Path::Preset => Vec::new(),
+            Path::Pretended => {
+                let now = self.desk.now();
+                let (api, ret) = ("pretend".into(), "0x1".into());
+                vec![Call { api, ret, last_error: None, args: None, time: now, done: now }]
             }
             path => self.desk.switch(path, &self.trial.pair.target),
         };
-        let done = calls.last().map(|call| call.done_us);
+        let done = calls.last().map(|call| call.done);
+        self.raw.returns = Some(calls.iter().map(|call| call.ret.clone()).collect());
         self.raw.calls = Some(calls);
-        Ok(done.unwrap_or_else(|| self.desk.now_us()))
+        Ok(done.unwrap_or_else(|| self.desk.now()))
     }
 
     fn type_probe(&mut self) -> Result<(), Halt> {
         let keys = &self.trial.pair.keys;
-        self.raw.keys = Some(Vec::new());
-        self.raw.events_expected = Some(2 * keys.len() as u32);
-        self.raw.events_injected = Some(0);
         for (index, key) in keys.iter().enumerate() {
-            // The full check takes milliseconds, which would stretch a short interval.
+            // The full check takes milliseconds, which would stretch a short delay.
             let depth = if index == 0 { Depth::Quick } else { Depth::Full };
-            let (scan, at_us, injected) = self.press(key, &format!("key {}", index + 1), depth)?;
-            let events = self.raw.keys.get_or_insert_default();
-            events.extend([false, true].map(|up| KeyEvent { scan: scan_name(scan), up, at_us }));
-            *self.raw.events_injected.get_or_insert(0) += injected;
+            let (scan, time, injected) = self.press(key, &format!("key {}", index + 1), depth)?;
+            self.raw.scancodes.get_or_insert_default().push(scan);
+            self.raw.key_times.get_or_insert_default().push(time);
+            *self.raw.injected_events.get_or_insert(0) += injected;
             if index + 1 == keys.len() {
-                self.raw.commit_at_us = Some(at_us);
+                self.raw.submit_time = Some(time);
             } else {
                 self.wait("probe", self.gap())?;
             }
@@ -246,17 +282,19 @@ impl Run<'_> {
 
     fn read_back(&mut self, before: &str) -> Result<(), Halt> {
         let settle = &self.protocol.settle;
-        let until = self.desk.now_us() + u64::from(settle.timeout_ms) * 1000;
-        self.raw.reads = Some(Vec::new());
+        let until = self.desk.now().after(u64::from(settle.timeout_ms) * 1000);
         loop {
             self.wait("read", u64::from(settle.poll_ms) * 1000)?;
             let text = self.added(before);
-            let at_us = self.desk.now_us();
-            let reads = self.raw.reads.get_or_insert_default();
-            reads.push(ReadBack { at_us, ok: text.is_some(), text });
+            let time = self.desk.now();
+            let read = ReadBack { time, ok: text.is_some(), text: text.unwrap_or_default() };
+            self.raw.reads.get_or_insert_default().push(read);
             let settled = settled_text(&self.raw, settle);
-            if settled.is_some() || at_us >= until {
-                self.raw.commit = Some(self.desk.commit(settled.as_deref().unwrap_or_default()));
+            if settled.is_some() || time >= until {
+                self.raw.stable = Some(settled.is_some());
+                let Commit { confirmed, evidence } = self.desk.commit(settled.as_deref().unwrap_or_default());
+                self.raw.committed = Some(confirmed);
+                self.raw.commit_evidence = Some(evidence);
                 self.raw.composition = self.desk.composition();
                 return Ok(());
             }
@@ -264,7 +302,7 @@ impl Run<'_> {
     }
 
     fn clean_up(&mut self) -> Result<(), Halt> {
-        if !self.raw.commit.as_ref().is_some_and(|commit| commit.confirmed) {
+        if self.raw.committed != Some(true) {
             self.press("esc", "clean up", Depth::Full)?;
             self.wait("clean up", self.gap())?;
         }
@@ -304,14 +342,14 @@ impl Run<'_> {
             return Ok(false);
         };
         let key = key.to_string();
-        let is_wrong = |mode: Option<String>| mode.map(|mode| wrong(&mode, &native));
-        match is_wrong(self.desk.state().mode) {
+        let is_wrong = |state: &Reading| known(state, "mode").map(|mode| wrong(mode, &native));
+        match is_wrong(&self.desk.state().0) {
             None => return Ok(false),
             Some(false) => return Ok(true),
             Some(true) => {}
         }
         self.press(&key, "mode key", Depth::Full)?;
         self.wait("mode key", PREPARE_US)?;
-        Ok(is_wrong(self.desk.state().mode) == Some(false))
+        Ok(is_wrong(&self.desk.state().0) == Some(false))
     }
 }

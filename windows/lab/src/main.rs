@@ -3,36 +3,58 @@ use std::process::ExitCode;
 
 use lab::cli::Args;
 use lab::files;
-use lab::protocol::table;
-use lab::report::{Summary, Verdict, build};
+use lab::report::{Summary, build};
 
 const USAGE: &str = "\
-lab report   --protocol FILE... --selftest FILE... --attempts FILE|FOLDER... [--json] [--out FILE]
-lab protocol FILE                  the tables of a protocol, as Markdown
+lab report   [--json] [--out FILE] ATTEMPTS PROTOCOL SELFTESTS
+lab report   [--json] [--out FILE] CASES
 
 On Windows:
 lab env      [--out FILE]          looks at the machine; types nothing and switches nothing
-lab selftest --protocol FILE --folder FOLDER [--host NAMES] [--pair NAMES] [--trial]
-lab run      --protocol FILE --selftest FILE... --attempts FOLDER [--tier NAMES] [--host NAMES]
-             [--cell NAMES] [--expand] [--minutes N] [--resume] [--earlier FILE]
+lab selftest --machine NAME --protocol FILE --folder FOLDER [--host NAMES] [--pair NAMES] [--trial]
+lab run      --protocol FILE --selftests FOLDER --attempts FOLDER [--group NAMES] [--host NAMES]
+             [--cell NAMES] [--expand] [--minutes N] [--resume]
 lab restore  --protocol FILE --snapshot FILE
 
-NAMES are separated by commas. Exit codes: 0 done, 1 failed, 2 wrong arguments, 3 the focus was lost,
-4 somebody used the machine, 5 the input source could not be put back.
+NAMES are separated by commas. A pair is written source>target. The groups are main (the default),
+delay, state, direction and extra. Exit codes: 0 done, 1 failed, 2 wrong arguments, 3 the focus was
+lost, 4 somebody used the machine, 5 the input source could not be put back.
+";
+
+const REPORT_USAGE: &str = "\
+lab report [--json] [--out FILE] ATTEMPTS PROTOCOL SELFTESTS
+lab report [--json] [--out FILE] CASES
+
+ATTEMPTS   folder with the raw attempts, *.jsonl, and the remarks of the runs, *.log
+PROTOCOL   PROTOCOL.md, or its block of JSON
+SELFTESTS  folder with the self tests, selftest-*.json
+CASES      one file with everything in it, a JSON object per line: the protocol in a line whose
+           event is 协议, each self test in one whose event is 自检, and the lines of the attempts.
+           Its end lines may leave out typing, call and pre_state.
+--json     every number of every cell and the verdict on every attempt; otherwise a short table
+--out      writes to a file instead of the screen
+
+Every attempt is judged again from its raw fields. The report fails when a stored verdict is another
+one, when an attempt is not what the protocol says, when no self test passed for it beforehand, or
+when the attempts that were started are not all accounted for.
 ";
 
 fn main() -> ExitCode {
     let mut args = std::env::args().skip(1);
     let command = args.next().unwrap_or_default();
     let args = args.collect::<Vec<_>>();
+    let help = |arg: &str| matches!(arg, "help" | "--help" | "-h");
     let result = match command.as_str() {
-        "report" => report(args),
-        "protocol" => protocol(args),
-        "help" | "--help" | "-h" => {
+        "report" if args.iter().any(|arg| help(arg)) => {
+            print!("{REPORT_USAGE}");
+            Ok(0)
+        }
+        command if help(command) || args.iter().any(|arg| arg == "--help") => {
             print!("{USAGE}");
             Ok(0)
         }
-        _ => on_windows(&command, args),
+        "report" => report(args),
+        command => on_windows(command, args),
     };
     match result {
         Ok(code) => ExitCode::from(code as u8),
@@ -52,61 +74,45 @@ enum Failure {
     Work(String),
 }
 
-fn protocol(args: Vec<String>) -> Result<i32, Failure> {
-    let args = Args::parse(args, &[], &[]).map_err(Failure::Usage)?;
-    let [path] = args.words.as_slice() else { return Err(Failure::Usage("one file is needed".into())) };
-    print!("{}", table(&files::protocol(&PathBuf::from(path)).map_err(Failure::Work)?));
-    Ok(0)
-}
-
 fn report(args: Vec<String>) -> Result<i32, Failure> {
-    let args =
-        Args::parse(args, &["--protocol", "--selftest", "--attempts", "--out"], &["--json"]).map_err(Failure::Usage)?;
-    let paths = args.paths("--protocol");
-    if paths.is_empty() || !args.words.is_empty() {
-        return Err(Failure::Usage("report needs --protocol and no plain words".into()));
-    }
+    let args = Args::parse(args, &["--out"], &["--json"]).map_err(Failure::Usage)?;
     let out = args.optional("--out").map_err(Failure::Usage)?;
-    let load = || {
-        let protocols = paths.iter().map(|path| files::protocol(path)).collect::<Result<Vec<_>, _>>()?;
-        let tests =
-            args.paths("--selftest").iter().map(|path| files::self_test(path)).collect::<Result<Vec<_>, _>>()?;
-        let intake = files::attempts(&args.paths("--attempts"))?;
-        let summary = build(&protocols, &intake, &tests).map_err(|errors| errors.join("\n"))?;
-        let text = if args.has("--json") {
-            serde_json::to_string_pretty(&summary).map_err(|error| error.to_string())? + "\n"
-        } else {
-            overview(&summary)
-        };
-        match &out {
-            Some(path) => files::replace(&PathBuf::from(path), text.as_bytes()),
-            None => {
-                print!("{text}");
-                Ok(())
-            }
+    let paths = args.words.iter().map(PathBuf::from).collect::<Vec<_>>();
+    let (protocol, tests, intake) = match paths.as_slice() {
+        [cases] => files::cases(cases).map_err(Failure::Work)?,
+        [attempts, protocol, tests] => {
+            let load = || Ok((files::protocol(protocol)?, files::self_tests(tests)?, files::attempts(attempts)?));
+            load().map_err(Failure::Work)?
         }
+        _ => return Err(Failure::Usage("report takes one file, or two folders and the protocol".into())),
     };
-    load().map_err(Failure::Work)?;
+    let summary = build(&protocol, &intake, &tests).map_err(|errors| Failure::Work(errors.join("\n")))?;
+    let text = if args.has("--json") {
+        serde_json::to_string_pretty(&summary).map_err(|error| Failure::Work(error.to_string()))? + "\n"
+    } else {
+        overview(&summary)
+    };
+    match out {
+        Some(path) => files::replace(&PathBuf::from(path), text.as_bytes()).map_err(Failure::Work)?,
+        None => print!("{text}"),
+    }
     Ok(0)
 }
 
 fn overview(summary: &Summary) -> String {
-    let mut lines = vec!["cell | launched | decidable | wide | strict | why not".to_string()];
+    let mut lines = vec!["version cell | started | decidable | wide | strict | missing".to_string()];
     for cell in &summary.cells {
-        let scope = |scope: &lab::report::Scope| match scope.verdict {
-            Verdict::Detected => format!("detected, {} of {}", scope.failures, scope.n),
-            Verdict::NotDetected => format!("not detected, {} attempts", scope.n),
-            Verdict::Unmeasurable => "unmeasurable".into(),
-        };
+        let scope = |conclusion: &str, failures: u32, n: u32| format!("{conclusion} ({failures} of {n})");
+        let missing = cell.shortfall.map(|short| format!("{short}: {}", cell.reason.as_deref().unwrap_or_default()));
         lines.push(format!(
-            "v{} {} | {} | {} | {} | {} | {}",
-            cell.protocol,
-            cell.cell,
-            cell.launched,
+            "{} {} | {} | {} | {} | {} | {}",
+            cell.cell.version,
+            cell.cell.id,
+            cell.started,
             cell.decidable,
-            scope(&cell.wide),
-            scope(&cell.strict),
-            cell.wide.reasons.iter().chain(&cell.notes).cloned().collect::<Vec<_>>().join("; ")
+            scope(&cell.wide_conclusion, cell.wide_fail, cell.wide_n),
+            scope(&cell.strict_conclusion, cell.strict_fail, cell.strict_n),
+            missing.unwrap_or_default()
         ));
     }
     lines.join("\n") + "\n"
@@ -126,10 +132,11 @@ fn on_windows(command: &str, args: Vec<String>) -> Result<i32, Failure> {
 mod windows_commands {
     use std::path::PathBuf;
 
-    use lab::batch::Choice;
+    use lab::batch::{Choice, EXTRA, MAIN};
     use lab::cli::Args;
     use lab::files;
-    use lab::protocol::Tier;
+    use lab::protocol::FACTORS;
+    use lab::win::bench::Ends;
     use lab::win::run::{MAX_MINUTES, MeasureOptions, SelfTestOptions, measure, restore, self_test};
     use lab::win::selftest::{SentinelJob, interrupted};
     use lab::win::{env, own, sink, start_com};
@@ -137,15 +144,15 @@ mod windows_commands {
     use super::Failure;
 
     const VALUES: [&str; 14] = [
+        "--machine",
         "--protocol",
-        "--earlier",
-        "--selftest",
+        "--selftests",
         "--attempts",
         "--out",
         "--folder",
         "--host",
         "--pair",
-        "--tier",
+        "--group",
         "--cell",
         "--minutes",
         "--snapshot",
@@ -173,10 +180,11 @@ mod windows_commands {
             "env" => survey(&args),
             "selftest" => {
                 let options = SelfTestOptions {
+                    machine: args.one("--machine").map_err(Failure::Usage)?,
                     protocol: path(&args, "--protocol")?,
                     folder: path(&args, "--folder")?,
                     hosts: args.list("--host"),
-                    pairs: args.list("--pair"),
+                    pairs: args.list("--pair").iter().map(|pair| ends(pair)).collect::<Result<_, _>>()?,
                     trial: args.has("--trial"),
                 };
                 self_test(&options).map_err(Failure::Work)
@@ -187,7 +195,7 @@ mod windows_commands {
                 let job = SentinelJob {
                     protocol: path(&args, "--protocol")?,
                     host: args.one("--host").map_err(Failure::Usage)?,
-                    pair: args.one("--pair").map_err(Failure::Usage)?,
+                    pair: ends(&args.one("--pair").map_err(Failure::Usage)?)?,
                 };
                 let second = args.optional("--second").map_err(Failure::Usage)?;
                 interrupted(&job, path(&args, "--dir")?, second).map_err(Failure::Work)
@@ -195,6 +203,11 @@ mod windows_commands {
             "" => Err(Failure::Usage("a command is needed".into())),
             _ => Err(Failure::Usage(format!("unknown command {command}"))),
         }
+    }
+
+    fn ends(pair: &str) -> Result<Ends, Failure> {
+        let ends = pair.split_once('>').ok_or_else(|| Failure::Usage(format!("{pair} is not source>target")))?;
+        Ok((ends.0.into(), ends.1.into()))
     }
 
     fn path(args: &Args, name: &str) -> Result<PathBuf, Failure> {
@@ -213,14 +226,13 @@ mod windows_commands {
     }
 
     fn measure_options(args: &Args) -> Result<MeasureOptions, Failure> {
-        let tiers = args.list("--tier");
-        let tiers = tiers.iter().map(|name| {
-            serde_json::from_value::<Tier>(name.as_str().into())
-                .map_err(|_| Failure::Usage(format!("unknown tier {name}")))
-        });
-        let mut tiers = tiers.collect::<Result<Vec<_>, _>>()?;
-        if tiers.is_empty() {
-            tiers.push(Tier::Main);
+        let mut groups = args.list("--group");
+        if let Some(name) = groups.iter().find(|name| ![MAIN, EXTRA].iter().chain(&FACTORS).any(|group| group == name))
+        {
+            return Err(Failure::Usage(format!("unknown group {name}")));
+        }
+        if groups.is_empty() {
+            groups.push(MAIN.into());
         }
         let minutes = match args.optional("--minutes").map_err(Failure::Usage)? {
             None => MAX_MINUTES,
@@ -232,15 +244,14 @@ mod windows_commands {
         };
         Ok(MeasureOptions {
             protocol: path(args, "--protocol")?,
-            earlier: args.paths("--earlier"),
-            selftests: args.paths("--selftest"),
+            selftests: path(args, "--selftests")?,
             attempts: path(args, "--attempts")?,
             choice: Choice {
-                tiers,
+                groups,
                 hosts: args.list("--host"),
                 cells: args.list("--cell"),
                 expand: args.has("--expand"),
-                boot_ms: env::boot_ms(),
+                boot: env::boot(),
             },
             minutes,
             resume: args.has("--resume"),

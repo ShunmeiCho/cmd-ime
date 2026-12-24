@@ -34,6 +34,17 @@ pub struct Profile {
     pub hkl: Option<HKL>,
 }
 
+impl Profile {
+    /// None for a layout, which has no class.
+    pub fn class_text(&self) -> Option<String> {
+        self.is_tip.then(|| format!("{{{:?}}}", self.clsid).to_ascii_lowercase())
+    }
+
+    pub fn profile_text(&self) -> Option<String> {
+        self.is_tip.then(|| format!("{{{:?}}}", self.guid).to_ascii_lowercase())
+    }
+}
+
 pub struct Sources {
     manager: ITfInputProcessorProfileMgr,
     profiles: ITfInputProcessorProfiles,

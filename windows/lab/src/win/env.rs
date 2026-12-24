@@ -1,5 +1,7 @@
 //! Looks at the machine without typing, switching or opening a window.
 
+use std::collections::BTreeMap;
+
 use serde_json::{Value, json};
 use windows::Win32::Storage::FileSystem::{
     GetFileVersionInfoSizeW, GetFileVersionInfoW, VS_FIXEDFILEINFO, VerQueryValueW,
@@ -15,45 +17,53 @@ use super::apps::installed;
 use super::session::{interactive, session_id, tool_elevated};
 use super::sources::{Sources, hkl_text, loaded_layouts, registry_text, subkeys};
 use super::wide;
-use crate::clock;
-use crate::protocol::HOSTS;
+use crate::clock::Stamp;
+use crate::model::{SourceKind, UNREAD};
+use crate::protocol::{HOSTS, OWN};
 
-pub fn boot_ms() -> i64 {
+/// When the machine was started, to within a few milliseconds.
+pub fn boot() -> Stamp {
     // SAFETY: no arguments.
-    clock::now_ms() - unsafe { GetTickCount64() } as i64
+    Stamp(Stamp::now().0 - unsafe { GetTickCount64() } as i64 * 1000)
 }
 
-/// Nothing in here names the user or the computer.
+/// What the acceptance check asks for comes first. Nothing in here names the user or the computer;
+/// "machine" is its model.
 pub fn survey() -> Result<Value, String> {
     let sources = Sources::open()?;
     let list = sources.list()?;
     let described = list.iter().map(|profile| {
         json!({
+            "language": format!("{:04x}", profile.langid),
+            "kind": if profile.is_tip { SourceKind::Tip } else { SourceKind::Layout },
+            "clsid": profile.class_text(),
+            "guid": profile.profile_text(),
+            "hkl": profile.hkl.map_or_else(|| UNREAD.into(), hkl_text),
             "id": profile.id,
             "name": profile.name,
-            "kind": if profile.is_tip { "tip" } else { "layout" },
             "enabled": profile.enabled,
-            "language": format!("{:04x}", profile.langid),
-            "hkl": profile.hkl.map(hkl_text),
         })
     });
     let bios = |value: &str| registry_text(HKEY_LOCAL_MACHINE, r"HARDWARE\DESCRIPTION\System\BIOS", value);
     let windows = r"SOFTWARE\Microsoft\Windows NT\CurrentVersion";
     let system = |value: &str| registry_text(HKEY_LOCAL_MACHINE, windows, value);
     let toggle = |value: &str| registry_text(HKEY_CURRENT_USER, r"Keyboard Layout\Toggle", value);
+    let words = |parts: [Option<String>; 2]| {
+        let known = parts.into_iter().flatten().collect::<Vec<_>>();
+        if known.is_empty() { UNREAD.to_string() } else { known.join(" ") }
+    };
+    let build = system("CurrentBuildNumber").and_then(|build| build.parse::<u32>().ok());
     Ok(json!({
-        "schema": 1,
-        "at": clock::format_ms(clock::now_ms()),
-        "boot": clock::format_ms(boot_ms()),
-        "machine": {"maker": bios("SystemManufacturer"), "model": bios("SystemProductName")},
-        "windows": {
-            "product": system("ProductName"),
-            "version": system("DisplayVersion"),
-            "build": system("CurrentBuildNumber"),
-            "revision": registry_number(HKEY_LOCAL_MACHINE, windows, "UBR"),
-        },
-        "session": {"interactive": interactive(), "id": session_id(), "tool_elevated": tool_elevated()},
-        "input_source_per_window": per_window(),
+        "time": Stamp::now(),
+        "machine": words([bios("SystemManufacturer"), bios("SystemProductName")]),
+        "windows": words([system("ProductName"), system("DisplayVersion")]),
+        "build": build.ok_or("the build of Windows cannot be read")?,
+        "per_app": per_window().ok_or("Windows does not say whether each window keeps its own input source")?,
+        "interactive": interactive(),
+        "unelevated": !tool_elevated(),
+        "boot": boot(),
+        "revision": registry_number(HKEY_LOCAL_MACHINE, windows, "UBR"),
+        "session": session_id(),
         "low_level_hooks_timeout_ms":
             registry_number(HKEY_CURRENT_USER, r"Control Panel\Desktop", "LowLevelHooksTimeout"),
         "switching_keys": {
@@ -62,21 +72,24 @@ pub fn survey() -> Result<Value, String> {
         "active": sources.active(),
         "loaded_layouts": loaded_layouts().into_iter().map(hkl_text).collect::<Vec<_>>(),
         "sources": described.collect::<Vec<_>>(),
-        "hosts": HOSTS.iter().map(|host| (host.to_string(), version_of(host))).collect::<serde_json::Map<_, _>>(),
+        "hosts": HOSTS.iter().map(|host| (host, version_of(host))).collect::<BTreeMap<_, _>>(),
     }))
 }
 
-/// null when the host is not on the machine.
-fn version_of(host: &str) -> Value {
-    let Some(path) = installed(host) else { return Value::Null };
+/// What the acceptance check calls a host that is not on the machine.
+const NOT_INSTALLED: &str = "没装";
+
+fn version_of(host: &str) -> String {
+    let Some(path) = installed(host) else { return NOT_INSTALLED.into() };
     let program = path.file_name().unwrap_or_default().to_string_lossy().to_lowercase();
     let package = match host {
         "notepad" => package_version("Microsoft.WindowsNotepad_"),
         "terminal" => package_version("Microsoft.WindowsTerminal_"),
-        "own" => Some(env!("CARGO_PKG_VERSION").to_string()),
+        OWN => Some(env!("CARGO_PKG_VERSION").to_string()),
         _ => None,
     };
-    json!({"program": program, "version": package.or_else(|| file_version(&path.to_string_lossy()))})
+    let version = package.or_else(|| file_version(&path.to_string_lossy()));
+    format!("{program} {}", version.as_deref().unwrap_or(UNREAD))
 }
 
 /// The version inside the full name of an installed package.

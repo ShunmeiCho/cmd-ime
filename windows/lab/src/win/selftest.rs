@@ -11,22 +11,25 @@ use std::time::{Duration, Instant};
 use serde_json::{Value, json};
 
 use super::apps::{DECOY_TEXT, Document, Place, Role, unique};
-use super::bench::Machine;
+use super::bench::{Ends, Machine};
 use super::uia::Uia;
 use super::windows_on_screen::{bring_to_front, visible_windows, wait};
 use crate::batch::Bench;
-use crate::calibration::{Calibration, EXIT_FOCUS, GROUP, SelfRun, Sentinel, SentinelKind, TAIL_GROUP};
-use crate::clock;
+use crate::calibration::{
+    Calibration, EXIT_FOCUS, GROUP, Group, SMALL_GROUP, Sentinel, SentinelKind, without_first_key,
+};
+use crate::clock::Stamp;
 use crate::engine::{Halt, Trial, attempt};
+use crate::files;
 use crate::judge::normalise;
-use crate::model::{Path, Raw};
-use crate::protocol::{Pair, Protocol, SourceKind, Start};
+use crate::model::{Path, Raw, SourceKind, Start, known};
+use crate::protocol::{HOSTS, OWN, Pair, Protocol, readback};
 
 /// Slow enough for a window to take the focus between two keys.
 const SENTINEL_GAP_MS: u32 = 1500;
 /// Probe keys pressed before the other window is brought forward.
 const BEFORE_THE_DECOY: u32 = 2;
-const INTERVAL_MS: u32 = 200;
+const DELAY_MS: u32 = 200;
 
 /// Why the self test ended early.
 pub enum Stop {
@@ -47,11 +50,18 @@ impl From<Halt> for Stop {
 pub struct SentinelJob {
     pub protocol: PathBuf,
     pub host: String,
-    pub pair: String,
+    pub pair: Ends,
+}
+
+impl SentinelJob {
+    fn pair<'a>(&self, protocol: &'a Protocol) -> Result<&'a Pair, String> {
+        protocol.pair(&self.pair.0, &self.pair.1).ok_or_else(|| "no such pair".into())
+    }
 }
 
 /// Runs a slow attempt in another process and gives the focus to a decoy in the middle of it.
 pub fn sentinel(protocol: &Protocol, job: &SentinelJob, kind: SentinelKind, uia: &Uia) -> Result<Sentinel, String> {
+    let pair = job.pair(protocol)?;
     let place = Place::new()?;
     let before = visible_windows();
     let title = unique("b");
@@ -59,11 +69,10 @@ pub fn sentinel(protocol: &Protocol, job: &SentinelJob, kind: SentinelKind, uia:
         SentinelKind::OtherWindow => Some(Document::own(&title, DECOY_TEXT, None)?),
         SentinelKind::SameApp => None,
     };
-    let second = (job.host == "own" && decoy.is_none()).then_some(title.as_str());
+    let second = (job.host == OWN && decoy.is_none()).then_some(title.as_str());
     let run = Interrupted::start(job, &place.dir, second)?;
 
-    let result: Result<(u32, String), String> = (|| {
-        let pair = &protocol.pairs[&job.pair];
+    let result: Result<(u32, bool, String), String> = (|| {
         let baseline = protocol.sources[&pair.source].baseline_keys.len() as u32;
         run.wait_for(Duration::from_secs(120), |line| {
             line["pressed"].as_u64() == Some(u64::from(baseline + BEFORE_THE_DECOY))
@@ -81,24 +90,25 @@ pub fn sentinel(protocol: &Protocol, job: &SentinelJob, kind: SentinelKind, uia:
         // A key that was already on its way would arrive by now.
         wait(Duration::from_millis(500));
         let decoy = decoy.as_mut().ok_or("there is no decoy")?;
-        let text_after = decoy.read(uia).unwrap_or_else(|error| format!("unreadable: {error}"));
-        Ok((halted["keys"].as_u64().unwrap_or_default() as u32, normalise(&text_after)))
+        let after = decoy.read(uia).unwrap_or_else(|error| format!("unreadable: {error}"));
+        Ok((halted["keys"].as_u64().unwrap_or_default() as u32, halted["halted"] == true, normalise(&after)))
     })();
 
     let closed = decoy.map_or(Ok(()), |decoy| decoy.close(uia, true));
-    let exit_code = run.finish();
+    let exit = run.finish();
     place.remove();
-    let (keys_pressed, text_after) = result?;
+    let (keys_pressed, stopped, after) = result?;
     closed?;
     Ok(Sentinel {
         host: job.host.clone(),
         kind,
-        finished: clock::format_ms(clock::now_ms()),
-        exit_code,
+        time: Stamp::now(),
+        exit,
+        stopped,
         keys_pressed,
-        keys_planned: protocol.pairs[&job.pair].keys.len() as u32,
-        text_before: DECOY_TEXT.into(),
-        text_after,
+        keys_planned: pair.keys.len() as u32,
+        before: DECOY_TEXT.into(),
+        after,
     })
 }
 
@@ -113,7 +123,7 @@ impl Interrupted {
         let exe = std::env::current_exe().map_err(|error| error.to_string())?;
         let mut command = Command::new(exe);
         command.arg("interrupted").arg("--protocol").arg(&job.protocol);
-        command.args(["--host", &job.host, "--pair", &job.pair]).arg("--dir").arg(dir);
+        command.args(["--host", &job.host, "--pair", &format!("{}>{}", job.pair.0, job.pair.1)]).arg("--dir").arg(dir);
         if let Some(title) = second {
             command.args(["--second", title]);
         }
@@ -170,17 +180,16 @@ impl Interrupted {
 
 /// The process that is interrupted. Returns its exit code.
 pub fn interrupted(job: &SentinelJob, dir: PathBuf, second: Option<String>) -> Result<i32, String> {
-    let text = std::fs::read_to_string(&job.protocol).map_err(|error| error.to_string())?;
-    let protocol = Protocol { key_gap_ms: SENTINEL_GAP_MS, ..Protocol::parse(&text)? };
+    let protocol = Protocol { key_gap_ms: SENTINEL_GAP_MS, ..files::protocol(&job.protocol)? };
     let mut machine = Machine::open(protocol.clone(), Place { dir })?;
     machine.second_title = second;
     machine.on_press = Some(|pressed| println!("{}", json!({"pressed": pressed})));
     machine.watch.arm();
-    let pair = protocol.pairs.get(&job.pair).ok_or("no such pair")?;
+    let pair = job.pair(&protocol)?;
     let result = machine
-        .enter(&job.host, &job.pair)
-        .map(|()| attempt(&mut machine, &protocol, &trial(Path::NotSwitched, Start::Typed, pair, None)));
-    let keys = |raw: &Raw| raw.keys.as_ref().map_or(0, |keys| keys.len() / 2);
+        .enter(&job.host, Some((&pair.source, &pair.target)))
+        .map(|()| attempt(&mut machine, &protocol, &trial(Path::Pretended, Start::Typed, pair, None)));
+    let keys = |raw: &Raw| raw.scancodes.as_ref().map_or(0, Vec::len);
     let (code, line) = match &result {
         Err(why) => (1, json!({"failed": why})),
         Ok(Ok(raw)) => (0, json!({"halted": false, "keys": keys(raw)})),
@@ -197,7 +206,7 @@ pub fn interrupted(job: &SentinelJob, dir: PathBuf, second: Option<String>) -> R
 }
 
 fn trial(path: Path, start: Start, pair: &Pair, native_mode: Option<String>) -> Trial<'_> {
-    Trial { path, pair, start, interval_ms: INTERVAL_MS, native_mode }
+    Trial { path, pair, start, delay_ms: DELAY_MS, native_mode }
 }
 
 /// The two groups every pair needs in every host, and what else can be learned on the way.
@@ -205,74 +214,64 @@ pub fn calibrate(
     machine: &mut Machine,
     protocol: &Protocol,
     host: &str,
-    name: &str,
+    pair: &Pair,
+    id: String,
 ) -> Result<Result<Calibration, String>, Stop> {
-    if let Err(why) = machine.enter(host, name) {
+    if let Err(why) = machine.enter(host, Some((&pair.source, &pair.target))) {
         return Ok(Err(why));
     }
-    let pair = &protocol.pairs[name];
-    let mut group = |trial: Trial, count: usize| -> Result<Vec<Raw>, Halt> {
-        (0..count).map(|_| attempt(machine, protocol, &trial)).collect()
+    let mut group = |trial: Trial, count: usize| -> Result<Group, Halt> {
+        let raws = (0..count).map(|_| attempt(machine, protocol, &trial)).collect::<Result<_, _>>()?;
+        Ok(Group::new(protocol, trial.path, trial.pair, raws))
     };
-    let not_switched = group(trial(Path::NotSwitched, Start::Typed, pair, None), GROUP)?;
-    let held = group(trial(Path::Held, Start::Typed, pair, None), GROUP)?;
+    let unswitched = group(trial(Path::Pretended, Start::Typed, pair, None), GROUP)?;
+    let preset = group(trial(Path::Preset, Start::Typed, pair, None), GROUP)?;
 
-    let unknown_tail = pair.leak.as_ref().is_some_and(|leak| leak.tail.is_none());
-    let rest = Pair { keys: pair.keys[1..].to_vec(), ..pair.clone() };
-    let tail = if unknown_tail && !rest.keys.is_empty() {
-        group(trial(Path::Held, Start::Typed, &rest, None), TAIL_GROUP)?
-    } else {
-        Vec::new()
-    };
+    let rest = without_first_key(pair);
+    let unknown_tail = pair.leak.as_ref().is_some_and(|leak| leak.tail.is_none()) && !rest.keys.is_empty();
+    let tail = unknown_tail.then(|| group(trial(Path::Preset, Start::Typed, &rest, None), SMALL_GROUP)).transpose()?;
 
-    let target = &protocol.sources[&pair.target];
-    let modes = held.iter().map(|raw| raw.state_before.as_ref().and_then(|state| state.mode.clone()));
+    let modes = preset.trials.iter().map(|trial| trial.raw.pre.as_ref().and_then(|state| known(state, "mode")));
     let modes = modes.collect::<BTreeSet<_>>();
-    let native_mode = if modes.len() == 1 { modes.into_iter().next().flatten() } else { None };
-    let has_modes = target.kind == SourceKind::Tip && target.mode_key.is_some();
-    let latin_mode = if has_modes && native_mode.is_some() {
-        group(trial(Path::Held, Start::LatinMode, pair, native_mode), TAIL_GROUP)?
-    } else {
-        Vec::new()
-    };
-    Ok(Ok(Calibration {
+    let native_mode = if modes.len() == 1 { modes.into_iter().next().flatten().map(str::to_string) } else { None };
+    let target = &protocol.sources[&pair.target];
+    let has_modes = target.kind == SourceKind::Tip && target.mode_key.is_some() && native_mode.is_some();
+    let latin_mode = trial(Path::Preset, Start::LatinMode, pair, native_mode);
+    let latin_mode = has_modes.then(|| group(latin_mode, SMALL_GROUP)).transpose()?;
+
+    let mut calibration = Calibration {
+        id,
         host: host.into(),
-        pair: name.into(),
-        probe: pair.clone(),
-        finished: clock::format_ms(clock::now_ms()),
-        not_switched,
-        held,
-        tail,
+        source: pair.source.clone(),
+        target: pair.target.clone(),
+        probe: pair.probe(),
+        readback: readback(host).into(),
+        expected_source: pair.expected_source.clone(),
+        expected_target: pair.expected_target.clone(),
+        target_values: Default::default(),
+        unswitched,
+        preset,
+        without_first_key: tail,
         latin_mode,
+    };
+    Ok(calibration.read_target_values(protocol).map(|values| {
+        calibration.target_values = values;
+        calibration
     }))
 }
 
 /// What to test: every host with the pairs that are going to be measured in it. The own window comes
 /// first, because the others rely on what it saw committed.
-pub fn wanted(protocol: &Protocol, hosts: &[String], pairs: &[String]) -> Vec<(String, Vec<String>)> {
-    let chosen = |list: &[String], name: &String| list.is_empty() || list.contains(name);
-    crate::protocol::HOSTS
-        .iter()
-        .map(|host| host.to_string())
-        .filter(|host| chosen(hosts, host))
-        .filter_map(|host| {
-            let mut used = Vec::new();
-            for cell in protocol.cells.iter().filter(|cell| cell.host == host && chosen(pairs, &cell.pair)) {
-                if !used.contains(&cell.pair) {
-                    used.push(cell.pair.clone());
-                }
-            }
-            (!used.is_empty()).then_some((host, used))
-        })
+pub fn wanted<'a>(protocol: &'a Protocol, hosts: &[String], pairs: &[Ends]) -> Vec<(&'static str, Vec<&'a Pair>)> {
+    let chosen = |pair: &Pair| pairs.is_empty() || pairs.contains(&(pair.source.clone(), pair.target.clone()));
+    let used = |host: &str, pair: &Pair| {
+        let mut cells = protocol.cells.iter().map(|cell| &cell.dims);
+        cells.any(|cell| cell.host == host && cell.source == pair.source && cell.target == pair.target)
+    };
+    HOSTS
+        .into_iter()
+        .filter(|host| hosts.is_empty() || hosts.iter().any(|chosen| chosen == host))
+        .map(|host| (host, protocol.pairs.iter().filter(|pair| chosen(pair) && used(host, pair)).collect::<Vec<_>>()))
+        .filter(|(_, pairs)| !pairs.is_empty())
         .collect()
-}
-
-pub fn new_run(protocol: &Protocol, trial: bool) -> SelfRun {
-    SelfRun {
-        at: clock::format_ms(clock::now_ms()),
-        protocol: protocol.version,
-        trial,
-        sentinels: Vec::new(),
-        calibrations: Vec::new(),
-    }
 }

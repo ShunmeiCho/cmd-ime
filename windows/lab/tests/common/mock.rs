@@ -1,7 +1,8 @@
 #![allow(dead_code)]
 
-use lab::engine::{Depth, Desk};
-use lab::model::{Call, Commit, Path, Session, StateReading};
+use lab::clock::Stamp;
+use lab::engine::{Commit, Depth, Desk, Focus};
+use lab::model::{Call, PERMISSION_NOT_ABOVE, Path, Reading, reading};
 use serde_json::{Value, json};
 
 use super::PINYIN;
@@ -9,7 +10,7 @@ use super::PINYIN;
 /// A desk with a US layout and a pinyin input method that only knows the probe.
 #[derive(Default)]
 pub struct Mock {
-    pub now: u64,
+    pub now: Stamp,
     pub document: String,
     pub composing: String,
     pub source: String,
@@ -28,7 +29,7 @@ pub struct Mock {
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum Event {
-    Check(bool),
+    Check(bool, Depth),
     Press(u16),
     Switch(Path),
     Select(String),
@@ -53,27 +54,32 @@ impl Mock {
 }
 
 impl Desk for Mock {
-    fn now_us(&mut self) -> u64 {
+    fn now(&mut self) -> Stamp {
         self.now
     }
     fn sleep_us(&mut self, us: u64) {
-        self.now += us;
+        self.now = self.now.after(us);
     }
     fn human(&mut self) -> Option<String> {
         self.asked_human += 1;
         self.human_at.is_some_and(|at| self.asked_human > at).then(|| "the mouse moved".into())
     }
-    fn session(&mut self) -> Session {
-        Session { interactive: true, tool_elevated: false, target_elevated: false }
+    fn interactive(&mut self) -> bool {
+        true
     }
-    fn focus(&mut self, _: Depth) -> Result<(), String> {
+    fn permission(&mut self) -> String {
+        PERMISSION_NOT_ABOVE.into()
+    }
+    fn focus(&mut self, depth: Depth) -> Focus {
         self.checks += 1;
         let ok = self.lose_focus_at.is_none_or(|at| self.checks <= at);
-        self.log.push(Event::Check(ok));
-        if ok { Ok(()) } else { Err("another window".into()) }
+        self.log.push(Event::Check(ok, depth));
+        let window = if ok { "ours" } else { "another" };
+        let problem = (!ok).then(|| "another window".into());
+        Focus { window: window.into(), control: "field".into(), document: "document".into(), problem }
     }
     fn press(&mut self, scan: u16) -> u32 {
-        self.now += 50;
+        self.now = self.now.after(50);
         self.log.push(Event::Press(scan));
         if self.deaf_to.as_ref() == Some(&self.source) {
             return 2;
@@ -98,36 +104,39 @@ impl Desk for Mock {
         if !self.broken {
             self.source = target.into();
         }
-        self.now += 10;
-        let call = |api: &str, ret: &str| Call {
-            api: api.into(),
-            ret: ret.into(),
-            last_error: None,
-            args: None,
-            at_us: self.now - 10,
-            done_us: self.now,
+        let time = self.now;
+        self.now = time.after(10);
+        let call = |api: &str, ret: &str| {
+            let (api, ret) = (api.into(), ret.into());
+            Call { api, ret, last_error: None, args: None, time, done: self.now }
         };
-        vec![call("ActivateProfile", "0x00000000"), call("PostMessageW", "0x1")]
+        let (profile, message) = (call("ActivateProfile", "0x00000000"), call("PostMessageW", "0x1"));
+        match path {
+            Path::Message => vec![message],
+            Path::Profile => vec![profile],
+            _ => vec![profile, message],
+        }
     }
     fn select(&mut self, source: &str) -> Result<(), String> {
         self.log.push(Event::Select(source.into()));
         self.source = source.into();
         Ok(())
     }
-    fn state(&mut self) -> StateReading {
+    fn state(&mut self) -> (Reading, Option<Value>) {
         let text = |value: &str| Some(value.to_string());
-        if self.source == "zh" {
+        let state = if self.source == "zh" {
             let mode = if self.latin_mode { "open,latin" } else { "open,native" };
-            StateReading { hkl: text("0x08040804"), tsf: text(PINYIN), mode: text(mode), raw: None }
+            reading(text("0x08040804"), text(PINYIN), text(mode))
         } else {
-            StateReading { hkl: text("0x04090409"), tsf: text("0409:00000409"), mode: text("closed"), raw: None }
-        }
+            reading(text("0x04090409"), text("0409:00000409"), text("closed"))
+        };
+        (state, Some(json!(1)))
     }
     fn read(&mut self) -> Result<String, String> {
         Ok(format!("{}{}", self.document, self.composing))
     }
     fn commit(&mut self, _: &str) -> Commit {
-        Commit { confirmed: self.composing.is_empty(), by: "mock".into() }
+        Commit { confirmed: self.composing.is_empty(), evidence: "mock".into() }
     }
     fn composition(&mut self) -> Option<Vec<Value>> {
         Some(std::mem::take(&mut self.messages))
