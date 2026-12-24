@@ -1012,6 +1012,49 @@ final class EventTapMonitorTests: XCTestCase {
         }
     }
 
+    /// Only the tap made in the panel goes when the panel closes. A modifier pressed since then belongs
+    /// to the app underneath, and acts when it is released.
+    func testAModifierHeldAsAWaitingTapIsDroppedStillActsOnce() throws {
+        XCTAssertEqual(try switchedRoles(holdingAsTheWaitingTapIsDropped: 54), [.chinese])
+    }
+
+    func testTheKeyOfADroppedTapStartsOverWithASingleTap() throws {
+        XCTAssertEqual(try switchedRoles(holdingAsTheWaitingTapIsDropped: 55), [.english])
+    }
+
+    /// Left Command, which has a single and a double tap, is tapped in a launcher panel. The panel closes,
+    /// `keyCode` goes down in the app underneath, and only then does the panel's closing drop the tap.
+    private func switchedRoles(holdingAsTheWaitingTapIsDropped keyCode: Int) throws -> [InputRole] {
+        var config = SwitcherConfig.default
+        config.bindings.append(
+            KeyBinding(trigger: try ShortcutParser.parse("double-left-command"), action: .switchInputSource(.japanese))
+        )
+        var clock: TimeInterval = 99.95
+        let monitor = EventTapMonitor(
+            config: config,
+            inputSources: StubInputSourceService(sources: makeSwitchSources()),
+            addGlobalMouseDownMonitor: { _, _ in NSObject() },
+            addLocalMouseDownMonitor: { _, _ in NSObject() },
+            removeMouseDownMonitor: { _ in },
+            now: { clock }
+        )
+        var switchedRoles: [InputRole] = []
+        monitor.onSwitch = { role, _ in switchedRoles.append(role) }
+
+        _ = monitor.handleFlagsChangedForTesting(makeKeyboardEvent(keyCode: 55, flags: [.maskCommand]))
+        clock = 100
+        _ = monitor.handleFlagsChangedForTesting(makeKeyboardEvent(keyCode: 55))
+        clock = 100.13
+        _ = monitor.handleFlagsChangedForTesting(makeKeyboardEvent(keyCode: keyCode, flags: [.maskCommand]))
+        clock = 100.2
+        monitor.dropWaitingTap(madeSince: 99.9, before: 100.12)
+        clock = 100.21
+        _ = monitor.handleFlagsChangedForTesting(makeKeyboardEvent(keyCode: keyCode))
+        RunLoop.current.run(until: Date().addingTimeInterval(OneShotModifierState.doubleTapWindow + 0.05))
+        drainMainQueue()
+        return switchedRoles
+    }
+
     func testDoubleTapOnlyKeyWaitsLongerForTheSecondTapThanASharedKey() throws {
         let doubleTap = try ShortcutParser.parse("double-left-command")
         var doubleTapOnly = SwitcherConfig.default

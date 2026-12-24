@@ -608,7 +608,7 @@ public final class EventTapMonitor: @unchecked Sendable {
         guard pendingSingleTapTimer != nil, let pendingTapAt, pendingTapAt >= openedAfter, pendingTapAt < closedAfter else {
             return
         }
-        oneShotState.cancel()
+        oneShotState.dropPendingSingleTap()
         pendingSingleTapTimer?.invalidate()
         pendingSingleTapTimer = nil
         pendingTapEvidenceEpoch = nil
