@@ -3,6 +3,7 @@
 //! password field. It observes nothing itself; the platform tells it what happened and what was true
 //! at that moment, and carries out what it answers.
 
+use crate::catalog;
 use crate::json::{Fields, Json, ReadResult, Writer};
 use crate::json_choice;
 use crate::model::SlotId;
@@ -205,15 +206,39 @@ struct Hold {
     arrival: Option<String>,
     /// The app came to the front: without a rule for the page or program, its own target applies.
     falls_back_to_app: bool,
+    /// What the app had before the launcher panel that just closed, if one did.
+    before_panel: Option<String>,
 }
 
 impl Json for Hold {
     fn read(value: &Value) -> ReadResult<Self> {
         let f = Fields::of(value)?;
-        Ok(Hold { arrival: f.maybe("arrival")?, falls_back_to_app: f.need("fallsBackToApp")? })
+        Ok(Hold { arrival: f.maybe("arrival")?, falls_back_to_app: f.need("fallsBackToApp")?, before_panel: f.maybe("beforePanel")? })
     }
     fn write(&self) -> Value {
-        Writer::default().put_some("arrival", &self.arrival).put("fallsBackToApp", &self.falls_back_to_app).done()
+        Writer::default()
+            .put_some("arrival", &self.arrival)
+            .put("fallsBackToApp", &self.falls_back_to_app)
+            .put_some("beforePanel", &self.before_panel)
+            .done()
+    }
+}
+
+/// The app a launcher panel opened over, and the source it had then.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct UnderPanel {
+    app: String,
+    surface: Option<Surface>,
+    source: String,
+}
+
+impl Json for UnderPanel {
+    fn read(value: &Value) -> ReadResult<Self> {
+        let f = Fields::of(value)?;
+        Ok(UnderPanel { app: f.need("app")?, surface: f.maybe("surface")?, source: f.need("source")? })
+    }
+    fn write(&self) -> Value {
+        Writer::default().put("app", &self.app).put_some("surface", &self.surface).put("source", &self.source).done()
     }
 }
 
@@ -253,6 +278,9 @@ pub struct Tracker {
     before_forced: Option<Placed>,
     before_forced_at: f64,
     last_source: Option<String>,
+    /// The last source that was neither a step of a switch on its way nor forced by a password field.
+    settled_source: Option<String>,
+    under_panel: Option<UnderPanel>,
     /// What was current before the restore now pending.
     before_restore: Option<String>,
     /// Counts every change of the app in front, of its rules and of the user's choice, so that a
@@ -304,6 +332,8 @@ impl Tracker {
             before_forced: None,
             before_forced_at: 0.0,
             last_source: None,
+            settled_source: None,
+            under_panel: None,
             before_restore: None,
             generation,
             page: None,
@@ -408,8 +438,12 @@ impl Tracker {
             self.mark_forced(source, previous.as_deref(), at);
             return;
         }
+        if moment.is_own_switch_pending {
+            return;
+        }
+        self.settled_source = Some(source.to_owned());
         // The system repeats the current source on focus changes; the forced one repeated is no choice.
-        if moment.is_own_switch_pending || self.is_forced(source) {
+        if self.is_forced(source) {
             return;
         }
         self.forced = None;
@@ -433,6 +467,7 @@ impl Tracker {
         if moment.is_secure_input {
             return;
         }
+        self.settled_source = Some(source.to_owned());
         self.forced = None;
         self.before_forced = None;
         if !was_asked_by_rule {
@@ -456,6 +491,8 @@ impl Tracker {
             && !self.is_in_front(actual, surface)
             && (is_regular || self.own_app.as_deref() == Some(actual))
         {
+            let settled = self.settled_source.clone();
+            self.panel_moved(actual, surface, settled);
             self.front_changed(actual, surface);
             self.forced = None;
             self.before_forced = None;
@@ -518,9 +555,16 @@ impl Tracker {
         {
             self.remember_in_front(current);
         }
+        // Under a trigger in flight or a password field the current source is not what the app had.
+        let is_settled = !moment.is_trigger_pending() && !moment.is_secure_input;
+        let had = self.before_restore.clone().or_else(|| current.map(str::to_owned)).filter(|_| is_settled);
+        let before_panel = self.panel_moved(app, activation.surface, had);
         self.front_changed(app, activation.surface);
         if let Some(current) = current {
             self.last_source = Some(current.to_owned());
+            if is_settled && !moment.is_restore_pending {
+                self.settled_source = Some(current.to_owned());
+            }
         }
         self.before_forced = None;
         self.forced = current.filter(|_| moment.is_secure_input).map(|c| Placed { app: app.to_owned(), source: c.to_owned() });
@@ -531,9 +575,9 @@ impl Tracker {
         let is_read = self.any_watch().is_some();
         let mut target = ActivationTarget::None;
         if can_restore && is_read {
-            self.hold = Some(Hold { arrival: arrival.clone(), falls_back_to_app: true });
+            self.hold = Some(Hold { arrival: arrival.clone(), falls_back_to_app: true, before_panel });
         } else if can_restore {
-            target = self.settings.target(app, self.remembered.get(app).map(String::as_str));
+            target = self.own_target(app, before_panel);
         } else if moment.is_trigger_pending() && is_read {
             self.record_only = Some(self.generation);
         }
@@ -541,6 +585,32 @@ impl Tracker {
             return restore;
         }
         pending.map_or(Restore::None, Restore::PutBack)
+    }
+
+    /// Call before the app in front changes to this one. A launcher opening notes the app underneath
+    /// and the source it had, when that is known; one launcher over another still covers the same
+    /// app. Any other app ends the panel, and gets that source back when it is the one underneath.
+    fn panel_moved(&mut self, app: &str, surface: Option<Surface>, had: Option<String>) -> Option<String> {
+        if catalog::is_launcher(app) {
+            if self.under_panel.is_none()
+                && let (Some(front), Some(source)) = (self.front.clone(), had)
+                && !catalog::is_launcher(&front)
+            {
+                self.under_panel = Some(UnderPanel { app: front, surface: self.surface, source });
+            }
+            return None;
+        }
+        self.under_panel.take().filter(|under| under.app == app && under.surface == surface).map(|under| under.source)
+    }
+
+    /// What an app gets as it comes to the front. One without a rule, memory or default slot has no
+    /// target of its own, so nothing would undo what a launcher panel switched to: it gets the
+    /// source from before the panel. Keep as is is left alone here too.
+    fn own_target(&self, app: &str, before_panel: Option<String>) -> ActivationTarget {
+        match (self.settings.target(app, self.remembered.get(app).map(String::as_str)), before_panel) {
+            (ActivationTarget::None, Some(source)) if !self.settings.leaves_source_alone(app) => ActivationTarget::Source(source),
+            (own, _) => own,
+        }
     }
 
     pub fn forget(&mut self, app: &str) {
@@ -552,6 +622,7 @@ impl Tracker {
         self.forced = None;
         self.before_forced = None;
         self.before_restore = None;
+        self.under_panel = None;
     }
 
     /// Selects a target unless the user already arrived with it.
@@ -737,7 +808,7 @@ impl Tracker {
         }
         // A page that lost its rule gets the browser's own target; a program without a rule changes
         // nothing.
-        let hold = Hold { arrival: None, falls_back_to_app: !self.is_terminal() };
+        let hold = Hold { arrival: None, falls_back_to_app: !self.is_terminal(), before_panel: None };
         self.decide(&page, &app, hold, current, moment, slot_of)
     }
 
@@ -804,7 +875,7 @@ impl Tracker {
             self.before_forced = None;
         }
         if self.hold.is_none() {
-            self.hold = Some(Hold { arrival: None, falls_back_to_app: false });
+            self.hold = Some(Hold { arrival: None, falls_back_to_app: false, before_panel: None });
         }
     }
 
@@ -821,13 +892,8 @@ impl Tracker {
             _ => None,
         };
         let is_ruled = rule.is_some();
-        let target = rule.unwrap_or_else(|| {
-            if hold.falls_back_to_app {
-                self.settings.target(app, self.remembered.get(app).map(String::as_str))
-            } else {
-                ActivationTarget::None
-            }
-        });
+        let target =
+            rule.unwrap_or_else(|| if hold.falls_back_to_app { self.own_target(app, hold.before_panel) } else { ActivationTarget::None });
         if let Some(restore) = self.toward(target, arrival.as_deref(), current, slot_of) {
             self.is_rule_switch_in_flight = is_ruled;
             return restore;
@@ -898,6 +964,8 @@ impl Json for Tracker {
             before_forced: f.maybe("beforeForced")?,
             before_forced_at: f.or("beforeForcedAt", 0.0)?,
             last_source: f.maybe("lastSource")?,
+            settled_source: f.maybe("settledSource")?,
+            under_panel: f.maybe("underPanel")?,
             before_restore: f.maybe("beforeRestore")?,
             generation: f.or("generation", 0)?,
             surface: f.maybe("surface")?,
@@ -927,6 +995,8 @@ impl Json for Tracker {
             .put_some("beforeForced", &self.before_forced)
             .put("beforeForcedAt", &self.before_forced_at)
             .put_some("lastSource", &self.last_source)
+            .put_some("settledSource", &self.settled_source)
+            .put_some("underPanel", &self.under_panel)
             .put_some("beforeRestore", &self.before_restore)
             .put("generation", &self.generation)
             .put_some("surface", &self.surface)
