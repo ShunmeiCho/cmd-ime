@@ -102,20 +102,7 @@ jobs:
           Get-Content trial/env.json -Encoding utf8 | Select-Object -First 20
 
       - name: Self test
-        shell: powershell
         run: |
-          mkdir trial/pictures | Out-Null
-          $pictures = Start-Job -ArgumentList "$PWD/trial/pictures" {
-            param($folder)
-            Add-Type -AssemblyName System.Windows.Forms, System.Drawing
-            $area = [Windows.Forms.SystemInformation]::VirtualScreen
-            for ($number = 1; $true; $number++) {
-              $picture = New-Object Drawing.Bitmap $area.Width, $area.Height
-              [Drawing.Graphics]::FromImage($picture).CopyFromScreen($area.Location, [Drawing.Point]::Empty, $area.Size)
-              $picture.Save(("$folder/{0:d4}.png" -f $number))
-              Start-Sleep 5
-            }
-          }
           $env:LOCALAPPDATA = "$PWD/programs"
           ./lab.exe selftest --machine runner --protocol windows/lab/PROTOCOL.md --folder trial
           exit $LASTEXITCODE
@@ -127,6 +114,20 @@ jobs:
           $files = '--protocol', 'windows/lab/PROTOCOL.md', '--selftests', 'trial', '--attempts', 'trial/attempts'
           ./lab.exe run --minutes 25 @files
           ./lab.exe run --minutes 15 --resume --group delay,state,direction @files
+
+      # Exit code 4: it noticed, stopped and put the input source back.
+      - name: Somebody moves the mouse
+        if: ${{ !cancelled() }}
+        run: |
+          Add-Type -AssemblyName System.Windows.Forms, System.Drawing
+          $words = -split 'run --minutes 5 --group state --cell C-lab-english-mode --protocol windows/lab/PROTOCOL.md --selftests trial --attempts trial/stopped'
+          $run = Start-Process ./lab.exe -ArgumentList $words -NoNewWindow -PassThru
+          $null = $run.Handle
+          Start-Sleep 30
+          [Windows.Forms.Cursor]::Position = [Drawing.Point]::new(300, 300)
+          $run.WaitForExit()
+          "exit code $($run.ExitCode)"
+          exit [int]($run.ExitCode -ne 4)
 
       - name: Nothing is left behind
         if: ${{ !cancelled() }}
