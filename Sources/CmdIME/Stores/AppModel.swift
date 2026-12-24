@@ -1427,7 +1427,7 @@ final class AppModel: ObservableObject {
             }
             showSwitchIndicator(for: role, source: source)
             clearSlotNotice(for: role)
-            notices.switchEnded(.confirmed)
+            switchEnded(.confirmed)
             statusText = String(localized: "Selected \(source.localizedName)")
         } catch {
             reportSlotFailure(error.localizedDescription, for: role)
