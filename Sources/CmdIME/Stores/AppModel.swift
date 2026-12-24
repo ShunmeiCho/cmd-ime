@@ -1073,11 +1073,16 @@ final class AppModel: ObservableObject {
                                                     state: reminderState) else { return }
             // Once per version: the notification when macOS allows it, otherwise the card, which
             // shows the same as the settings window's update bar without taking focus.
+            // The permission prompt can sit for a while: the user may have turned this off or skipped
+            // the version meanwhile.
+            let isStillWanted = { @MainActor [weak self] in
+                self.map {
+                    UpdateReminderPolicy.shouldNotify(latest: result.latestVersion, current: currentVersion, state: $0.reminderState)
+                } ?? false
+            }
             if !(await UpdateNotification.post(version: result.latestVersion, headline: result.notes.headline,
-                                               releaseURL: result.releaseURL,
-                                               isStillWanted: { [weak self] in self?.reminderState.notifies ?? false })) {
-                // The permission prompt can sit for a while; the user may have turned this off meanwhile.
-                guard reminderState.notifies else { return }
+                                               releaseURL: result.releaseURL, isStillWanted: isStillWanted)) {
+                guard isStillWanted() else { return }
                 updateCard.show()
             }
             UserDefaults.standard.set(result.latestVersion, forKey: ReminderKey.lastNotified)

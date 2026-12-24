@@ -59,7 +59,7 @@ enum UpdateNotification {
     /// as announced once it actually was.
     /// The body is the release's opening sentence when there is one.
     /// `isStillWanted` is asked after the permission prompt, which can sit for a while: the user may
-    /// have turned update notifications off meanwhile.
+    /// have turned update notifications off or skipped the version meanwhile.
     static func post(version: String, headline: String?, releaseURL: URL,
                      isStillWanted: @MainActor () -> Bool) async -> Bool {
         let center = UNUserNotificationCenter.current()
