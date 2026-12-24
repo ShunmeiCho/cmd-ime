@@ -360,6 +360,15 @@ impl Arbiter {
         self.tapped(key_code, Gesture::Tap, epoch)
     }
 
+    /// Another key went down or another modifier moved while a tap waits for a second one. It was a
+    /// single tap after all, and comes before whatever that key does; on a key bound to a double tap
+    /// alone it was nothing.
+    fn another_key(&mut self, key_code: i64, verdict: &mut Verdict) {
+        if self.taps.pending().is_some_and(|pending| pending != key_code) {
+            verdict.fire(self.wait_over());
+        }
+    }
+
     /// Carries out what a tap is bound to. A switch on its way ends the last switch's chance of a
     /// space.
     fn tapped(&mut self, key_code: i64, gesture: Gesture, epoch: Option<u64>) -> Option<Fired> {
@@ -430,6 +439,7 @@ impl Arbiter {
         if key_code == CAPS_LOCK_KEY {
             verdict.caps_lock = self.caps_lock.observe(event.flags & flags::CAPS_LOCK != 0);
         }
+        self.another_key(key_code, &mut verdict);
         let Some((modifier, _)) = modifier_key(key_code) else { return verdict };
         let is_press = self.is_press(key_code, modifier, event.flags);
         // Which keys are held stays current while recording, but nothing is recognised.
@@ -488,6 +498,7 @@ impl Arbiter {
             self.swallowed.retain(|k| *k != key_code);
             return verdict;
         }
+        self.another_key(key_code, &mut verdict);
         let Some(binding) = self.chord_binding(key_code, event.flags) else {
             // A repeat of a swallowed press stays swallowed though the modifiers changed since: its
             // release is swallowed, so the app would get a key that never comes up.
