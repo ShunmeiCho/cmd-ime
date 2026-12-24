@@ -982,6 +982,36 @@ final class EventTapMonitorTests: XCTestCase {
         XCTAssertEqual(pressedAt, [100.1, 200.1])
     }
 
+    /// The panel a tap was made in closed before the wait for a second tap ended.
+    func testAWaitingTapIsDroppedOnlyWhenItWasMadeInThePanelThatClosed() throws {
+        var config = SwitcherConfig.default
+        config.bindings.append(
+            KeyBinding(trigger: try ShortcutParser.parse("double-left-command"), action: .switchInputSource(.japanese))
+        )
+        for (openedAfter, closedAfter, isDropped) in [(99.9, 100.2, true), (99.9, 100.1, false), (100.2, 100.3, false)] {
+            var clock: TimeInterval = 100
+            let monitor = EventTapMonitor(
+                config: config,
+                inputSources: StubInputSourceService(sources: makeSwitchSources()),
+                addGlobalMouseDownMonitor: { _, _ in NSObject() },
+                addLocalMouseDownMonitor: { _, _ in NSObject() },
+                removeMouseDownMonitor: { _ in },
+                now: { clock }
+            )
+            var switchedRoles: [InputRole] = []
+            monitor.onSwitch = { role, _ in switchedRoles.append(role) }
+
+            _ = monitor.handleFlagsChangedForTesting(makeKeyboardEvent(keyCode: 55, flags: [.maskCommand]))
+            clock = 100.1
+            _ = monitor.handleFlagsChangedForTesting(makeKeyboardEvent(keyCode: 55))
+            monitor.dropWaitingTap(madeSince: openedAfter, before: closedAfter)
+            RunLoop.current.run(until: Date().addingTimeInterval(OneShotModifierState.doubleTapWindow + 0.05))
+            drainMainQueue()
+
+            XCTAssertEqual(switchedRoles, isDropped ? [] : [.english], "\(openedAfter) to \(closedAfter)")
+        }
+    }
+
     func testDoubleTapOnlyKeyWaitsLongerForTheSecondTapThanASharedKey() throws {
         let doubleTap = try ShortcutParser.parse("double-left-command")
         var doubleTapOnly = SwitcherConfig.default

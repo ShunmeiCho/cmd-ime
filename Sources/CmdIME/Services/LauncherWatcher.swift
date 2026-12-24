@@ -54,7 +54,8 @@ final class LauncherWatcher: NSObject, @unchecked Sendable {
     /// be told from a look made at that moment. Called on main; returns at once.
     func look() {
         guard let thread else { return }
-        perform(#selector(lookNow), on: thread, with: nil, waitUntilDone: false)
+        let pressedAt = ProcessInfo.processInfo.systemUptime
+        perform(#selector(look(pressedAt:)), on: thread, with: NSNumber(value: pressedAt), waitUntilDone: false)
     }
 
     private final class Run: NSObject {
@@ -96,18 +97,22 @@ final class LauncherWatcher: NSObject, @unchecked Sendable {
         self.timer = timer
     }
 
-    @objc private func lookNow() {
-        poll(countsFailure: false)
+    @objc private func look(pressedAt: NSNumber) {
+        guard let systemWide else { return }
+        let begunAt = ProcessInfo.processInfo.systemUptime
+        let found = read(systemWide)
+        let endedAt = ProcessInfo.processInfo.systemUptime
+        if presence.recordLook(found, pressedAt: pressedAt.doubleValue, begunAt: begunAt, endedAt: endedAt) { postChange() }
     }
 
-    /// Failed reads hide a panel once there are enough in a row, which stands for a time only between
-    /// timed polls.
-    private func poll(countsFailure: Bool = true) {
+    private func poll() {
         guard let systemWide else { return }
-        let readAt = ProcessInfo.processInfo.systemUptime
+        let begunAt = ProcessInfo.processInfo.systemUptime
         let found = read(systemWide)
-        guard countsFailure || found != .failed else { return }
-        guard presence.record(found, at: readAt) else { return }
+        if presence.record(found, at: begunAt, endedAt: ProcessInfo.processInfo.systemUptime) { postChange() }
+    }
+
+    private func postChange() {
         let pid = presence.launcherPID
         let changedAfter = presence.changedAfter
         let posted = runNumber

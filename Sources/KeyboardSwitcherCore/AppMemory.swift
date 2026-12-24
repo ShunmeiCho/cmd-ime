@@ -84,8 +84,9 @@ public struct AppMemoryTracker: Equatable, Sendable {
     struct UnderPanel: Equatable, Sendable {
         let appID: String
         let surface: Surface?
-        var sourceID: String
-        /// The last time the panel was seen not to be there yet; nil when nobody looked.
+        /// Nil when that is not known.
+        var sourceID: String?
+        /// The last time the panel was seen not to be there yet; nil when that is not known.
         let openedAfter: TimeInterval?
     }
 
@@ -204,6 +205,11 @@ public struct AppMemoryTracker: Equatable, Sendable {
         self.frontmostAppID = frontmostAppID
         self.frontSurface = frontmostAppID == nil ? nil : Surface(browserPID: frontBrowserPID, terminalPID: frontTerminalPID)
         self.settings = settings
+    }
+
+    /// While a launcher panel is in front: the last time it was seen not to be there yet, if known.
+    public var panelOpenedAfter: TimeInterval? {
+        underPanel?.openedAfter
     }
 
     public func rememberedSourceID(for appID: String) -> String? {
@@ -362,8 +368,7 @@ public struct AppMemoryTracker: Equatable, Sendable {
             beforeForced = nil
             sourceBeforeRestore = nil
         }
-        // A tap that waited for a second one can have been pressed before the panel in front opened:
-        // the choice was for the app underneath.
+        // Pressed before the panel in front opened: the choice was for the app underneath.
         if let pressedAt = context.triggerPressedAt, let openedAfter = underPanel?.openedAfter, pressedAt < openedAfter {
             underPanel?.sourceID = sourceID
         }
@@ -424,7 +429,8 @@ public struct AppMemoryTracker: Equatable, Sendable {
     /// `panelChangedAfter` is for a launcher panel that opened or closed: the last time it was seen
     /// not to have yet. A trigger pressed since then was pressed in `appID`, not in the app being
     /// left, even when it was confirmed before this call. That holds because the caller looks at the
-    /// panel as each trigger is pressed: whatever changed later has that look before it.
+    /// panel as each trigger is pressed: whatever changed later has that look before it. Nil when no
+    /// such time is known.
     public mutating func appActivated(
         _ noticedAppID: String,
         isRegularApp: Bool = true,
@@ -540,8 +546,8 @@ public struct AppMemoryTracker: Equatable, Sendable {
         closedAfter time: TimeInterval?, arrivingIn appID: String, context: AppMemoryContext
     ) -> Bool {
         guard context.isTriggerPending, !context.isSecureInputInFrontmostApp,
-              let time, let pressedAt = context.triggerPressedAt, pressedAt < time,
-              let frontmostAppID, LauncherCatalog.isLauncher(frontmostAppID) else { return false }
+              let time, let openedAfter = underPanel?.openedAfter,
+              let pressedAt = context.triggerPressedAt, pressedAt >= openedAfter, pressedAt < time else { return false }
         return !LauncherCatalog.isLauncher(appID) && appID != ownAppID && !settings.leavesSourceAlone(in: appID)
     }
 
@@ -553,7 +559,7 @@ public struct AppMemoryTracker: Equatable, Sendable {
     ) -> String? {
         guard !LauncherCatalog.isLauncher(appID) else {
             // One launcher over another still covers the same app.
-            if underPanel == nil, let frontmostAppID, !LauncherCatalog.isLauncher(frontmostAppID), let sourceID {
+            if underPanel == nil, let frontmostAppID, !LauncherCatalog.isLauncher(frontmostAppID) {
                 underPanel = UnderPanel(
                     appID: frontmostAppID, surface: frontSurface, sourceID: sourceID, openedAfter: changedAfter
                 )
@@ -562,6 +568,9 @@ public struct AppMemoryTracker: Equatable, Sendable {
         }
         defer { underPanel = nil }
         guard let underPanel, underPanel.appID == appID, underPanel.surface == surface else { return nil }
+        // Nobody can say whether the last trigger was pressed in the panel or on either side of it: the
+        // source stays as it is rather than being taken back from under the user.
+        guard lastTrigger == nil || (underPanel.openedAfter != nil && changedAfter != nil) else { return nil }
         return underPanel.sourceID
     }
 

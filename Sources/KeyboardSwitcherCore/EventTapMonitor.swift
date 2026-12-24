@@ -601,6 +601,19 @@ public final class EventTapMonitor: @unchecked Sendable {
         }
     }
 
+    /// Drops a tap that waits for a second one when it was made in a launcher panel that has closed
+    /// since: seen last without the panel at `openedAfter`, and last with it at `closedAfter`. Call on
+    /// the main thread.
+    public func dropWaitingTap(madeSince openedAfter: TimeInterval, before closedAfter: TimeInterval) {
+        guard pendingSingleTapTimer != nil, let pendingTapAt, pendingTapAt >= openedAfter, pendingTapAt < closedAfter else {
+            return
+        }
+        oneShotState.cancel()
+        pendingSingleTapTimer?.invalidate()
+        pendingSingleTapTimer = nil
+        pendingTapEvidenceEpoch = nil
+    }
+
     private func notePress() -> TimeInterval {
         let pressedAt = now()
         onTriggerPress?()

@@ -230,6 +230,9 @@ final class AppMemoryController {
     /// It comes up to a poll late; `changedAfter` is the last time the watcher saw no change yet.
     private func launcherDidChange(pid: pid_t?, changedAfter: TimeInterval?) {
         guard isActive else { return }
+        if pid == nil, let changedAfter, let openedAfter = tracker.panelOpenedAfter {
+            monitor()?.dropWaitingTap(madeSince: openedAfter, before: changedAfter)
+        }
         launcherInFront = pid.flatMap { NSRunningApplication(processIdentifier: $0) }
         appDidActivate(actualFrontmostApp(), panelChangedAfter: changedAfter)
     }

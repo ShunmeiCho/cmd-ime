@@ -33,7 +33,7 @@ final class LauncherPanelReturnTests: XCTestCase {
     /// A panel opens over the app in front and CmdIME's switch to the launcher's slot lands.
     private func openPanel(_ tracker: inout AppMemoryTracker, from source: String) {
         XCTAssertEqual(
-            tracker.appActivated(raycast, currentSourceID: source, context: quiet, slotOfSource: slotOf),
+            tracker.appActivated(raycast, currentSourceID: source, context: quiet, panelChangedAfter: 1, slotOfSource: slotOf),
             source == abc ? .none : .selectSlot(.english)
         )
         tracker.switchConfirmed(sourceID: abc, context: AppMemoryContext(isOwnSwitchPending: true, isRestorePending: true))
@@ -108,7 +108,7 @@ final class LauncherPanelReturnTests: XCTestCase {
         )
         tracker.triggerConfirmed(sourceID: kana, actualFrontmostAppID: raycast, context: trigger(pressedAt: 10))
 
-        XCTAssertEqual(close(&tracker, to: wechat, from: kana), .select(sourceID: pinyin))
+        XCTAssertEqual(close(&tracker, to: wechat, from: kana, lastSeenOpenAt: 11), .select(sourceID: pinyin))
     }
 
     func testATriggerPressedBeforeThePanelOpenedIsTheChoiceForTheAppUnderneath() {
