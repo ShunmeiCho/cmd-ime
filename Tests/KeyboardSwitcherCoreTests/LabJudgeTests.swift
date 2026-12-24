@@ -60,4 +60,63 @@ final class LabJudgeTests: XCTestCase {
         XCTAssertEqual(LabExpectation.forSource(id: "im.rime.inputmethod.Squirrel.Hans"), .pinyin)
         XCTAssertNil(LabExpectation.forSource(id: "com.sogou.inputmethod.sogou.pinyin"))
     }
+
+    /// Judges what a keyboard layout typed, the way the lab does for any input source.
+    private func verdict(onLayout name: String, typing text: String) -> LabVerdict {
+        let id = "com.apple.keylayout.\(name)"
+        return LabJudge.judge(observation(text: text, reported: id), expectation: LabExpectation.forSource(id: id))
+    }
+
+    private func assertLeftUnjudged(
+        _ layout: String, ownText: String, file: StaticString = #filePath, line: UInt = #line
+    ) {
+        for text in ["nihao", ownText] {
+            guard case .unjudged = verdict(onLayout: layout, typing: text) else {
+                XCTFail("\(layout) typing \(text) must not be judged", file: file, line: line)
+                continue
+            }
+        }
+    }
+
+    func testRussianLayoutIsNotJudgedAsLatin() {
+        assertLeftUnjudged("Russian", ownText: "тшрфщ")
+    }
+
+    func testRussianWinLayoutIsNotJudgedAsLatin() {
+        assertLeftUnjudged("RussianWin", ownText: "тшрфщ")
+    }
+
+    func testUkrainianLayoutIsNotJudgedAsLatin() {
+        assertLeftUnjudged("Ukrainian", ownText: "тшрфщ")
+    }
+
+    func testGreekLayoutIsNotJudgedAsLatin() {
+        assertLeftUnjudged("Greek", ownText: "νιηαο")
+    }
+
+    func testHebrewLayoutIsNotJudgedAsLatin() {
+        assertLeftUnjudged("Hebrew", ownText: "מןישם")
+    }
+
+    func testArabicLayoutIsNotJudgedAsLatin() {
+        assertLeftUnjudged("Arabic", ownText: "ىهاشخ")
+    }
+
+    func testALayoutNobodyListedIsNotJudged() {
+        assertLeftUnjudged("ABCDefinitelyMadeUp", ownText: "nihao")
+        assertLeftUnjudged("NoSuchLayout", ownText: "жщ")
+    }
+
+    func testABCAndUSAreStillJudgedAsLatin() {
+        for layout in ["ABC", "US"] {
+            XCTAssertEqual(verdict(onLayout: layout, typing: "nihao"), .pass)
+            XCTAssertEqual(verdict(onLayout: layout, typing: "你好"), .fail(.producedWrongScript))
+        }
+    }
+
+    func testWesternEuropeanLayoutsAreStillJudgedAsLatin() {
+        for layout in ["British", "French", "German", "Spanish", "Italian", "Portuguese", "Dutch", "SwissGerman"] {
+            XCTAssertEqual(verdict(onLayout: layout, typing: "nihao"), .pass, layout)
+        }
+    }
 }
