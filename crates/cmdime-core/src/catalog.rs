@@ -51,9 +51,10 @@ pub fn declares_web_schemes(schemes: &[String]) -> bool {
     schemes.iter().any(|s| matches!(text::lower(s).as_str(), "http" | "https"))
 }
 
-/// Whether the pages of an app are read for website rules.
+/// Whether the pages of an app are read for website rules. A terminal may register the web schemes
+/// too, as iTerm2 does; what it shows is a program, not a page.
 pub fn reads_as_browser(bundle: &str, schemes: &[String]) -> bool {
-    browser_engine(bundle).is_some() || declares_web_schemes(schemes)
+    !is_terminal(bundle) && (browser_engine(bundle).is_some() || declares_web_schemes(schemes))
 }
 
 /// Launchers whose panel takes the keyboard without becoming the frontmost app. Raycast and
