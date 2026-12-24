@@ -62,6 +62,14 @@ fn a_torn_end_line_is_moved_aside_and_its_place_is_marked() {
 }
 
 #[test]
+fn a_digest_is_the_one_other_tools_compute() {
+    let folder = Folder::new("digest");
+    folder.write("abc", "abc");
+    let known = "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad";
+    assert_eq!(sha256(&folder.0.join("abc")).unwrap(), known);
+}
+
+#[test]
 fn an_attempt_cannot_name_a_place_outside_the_folder() {
     let folder = Folder::new("escape");
     folder.write("attempts/b1.jsonl", [&start("../outside"), &end("../outside")[..70]].concat());
