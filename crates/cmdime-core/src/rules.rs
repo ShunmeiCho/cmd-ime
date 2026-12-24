@@ -351,6 +351,7 @@ impl ActivationSettings {
             || self.restores_after_password
             || !self.website_rules.is_empty()
             || (!self.program_rules_paused && !self.program_rules.is_empty())
+            || self.launcher_slot.as_ref().is_some_and(|slot| self.slots.contains(slot))
     }
 
     /// Whether the pages of this browser are read.
