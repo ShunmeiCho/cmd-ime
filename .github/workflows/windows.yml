@@ -50,13 +50,13 @@ jobs:
           retention-days: 90
 
   # Shows whether the tool can type and read back on a real desktop at all. It is no measurement:
-  # the machine is not the one asked about, and the tool runs elevated there.
+  # the machine is not the one asked about.
   trial:
     name: Trial on a cloud desktop
     needs: lab
     runs-on: windows-latest
     continue-on-error: true
-    timeout-minutes: 40
+    timeout-minutes: 90
 
     steps:
       - name: Checkout
@@ -69,13 +69,16 @@ jobs:
         with:
           name: lab
 
+      # The account of the runner is elevated. The programs to type into are not started that way.
+      - name: Take the rights away
+        run: icacls lab.exe /setintegritylevel Medium
+
+      - name: Install the missing editor
+        run: choco install vscode --yes --no-progress --limit-output
+
       - name: Add the input sources
         shell: powershell
         run: |
-          foreach ($tag in 'zh-CN', 'ja-JP', 'ru-RU') {
-            Get-WindowsCapability -Online -Name "Language.Basic~~~$tag~*" |
-              Where-Object State -ne 'Installed' | Add-WindowsCapability -Online | Out-Null
-          }
           $list = New-WinUserLanguageList 'en-US'
           foreach ($tag in 'zh-Hans-CN', 'ja', 'ru') { $list.Add($tag) }
           Set-WinUserLanguageList $list -Force
@@ -85,13 +88,21 @@ jobs:
         run: |
           mkdir trial
           ./lab.exe env --out trial/env.json
-          Get-Content trial/env.json -Encoding utf8
+          Get-Content trial/env.json -Encoding utf8 | Select-String elevated, interactive, msedge, notepad, wt.exe, ode.exe
 
       - name: Self test
-        run: ./lab.exe selftest --trial --machine runner --protocol windows/lab/PROTOCOL.md --folder trial --host lab
+        run: ./lab.exe selftest --machine runner --protocol windows/lab/PROTOCOL.md --folder trial
+
+      - name: A few attempts
+        if: ${{ !cancelled() }}
+        run: ./lab.exe run --minutes 10 --protocol windows/lab/PROTOCOL.md --selftests trial --attempts trial/attempts
+
+      - name: Report
+        if: ${{ !cancelled() }}
+        run: ./lab.exe report trial/attempts windows/lab/PROTOCOL.md trial
 
       - name: Keep what it wrote
-        if: always()
+        if: ${{ !cancelled() }}
         uses: actions/upload-artifact@v7
         with:
           name: trial
