@@ -1,0 +1,160 @@
+{
+  "appRules" : [
+
+  ],
+  "bindings" : [
+    {
+      "action" : {
+        "type" : "disable"
+      },
+      "enabled" : true,
+      "trigger" : {
+        "gesture" : "tap",
+        "keyCode" : 38,
+        "keyName" : "j",
+        "kind" : "keyPress",
+        "modifierSides" : {
+          "shift" : "left"
+        },
+        "modifiers" : [
+          "shift"
+        ]
+      }
+    },
+    {
+      "action" : {
+        "type" : "disable"
+      },
+      "enabled" : true,
+      "trigger" : {
+        "gesture" : "tap",
+        "keyCode" : 38,
+        "keyName" : "j",
+        "kind" : "keyPress",
+        "modifierSides" : {
+          "shift" : "right"
+        },
+        "modifiers" : [
+          "shift"
+        ]
+      }
+    },
+    {
+      "action" : {
+        "type" : "disable"
+      },
+      "enabled" : true,
+      "trigger" : {
+        "gesture" : "tap",
+        "keyCode" : 38,
+        "keyName" : "j",
+        "kind" : "keyPress",
+        "modifierSides" : {
+          "command" : "left"
+        },
+        "modifiers" : [
+          "command"
+        ]
+      }
+    },
+    {
+      "action" : {
+        "type" : "disable"
+      },
+      "enabled" : true,
+      "trigger" : {
+        "gesture" : "tap",
+        "keyCode" : 38,
+        "keyName" : "j",
+        "kind" : "keyPress",
+        "modifierSides" : {
+          "command" : "right"
+        },
+        "modifiers" : [
+          "command"
+        ]
+      }
+    },
+    {
+      "action" : {
+        "type" : "disable"
+      },
+      "enabled" : true,
+      "trigger" : {
+        "gesture" : "tap",
+        "keyCode" : 38,
+        "keyName" : "j",
+        "kind" : "keyPress",
+        "modifierSides" : {
+          "option" : "left"
+        },
+        "modifiers" : [
+          "option"
+        ]
+      }
+    },
+    {
+      "action" : {
+        "type" : "disable"
+      },
+      "enabled" : true,
+      "trigger" : {
+        "gesture" : "tap",
+        "keyCode" : 38,
+        "keyName" : "j",
+        "kind" : "keyPress",
+        "modifierSides" : {
+          "option" : "right"
+        },
+        "modifiers" : [
+          "option"
+        ]
+      }
+    }
+  ],
+  "hasCompletedSetup" : true,
+  "inputSources" : {
+
+  },
+  "rememberInputSourcePerApp" : false,
+  "restoreAfterPasswordField" : true,
+  "showCapsLockIndicator" : false,
+  "showSwitchIndicator" : true,
+  "slots" : [
+    {
+      "id" : "english",
+      "name" : "English",
+      "tintHex" : "#4D8CFF"
+    },
+    {
+      "id" : "chinese",
+      "name" : "Chinese",
+      "tintHex" : "#33A854"
+    },
+    {
+      "id" : "japanese",
+      "name" : "Japanese",
+      "tintHex" : "#E3574A"
+    }
+  ],
+  "switchIndicatorBehavior" : {
+    "hiddenAppIDs" : [
+
+    ],
+    "showsExternalChanges" : true,
+    "showsOnAppSwitch" : false
+  },
+  "switchIndicatorColorStyle" : "role",
+  "switchIndicatorContentStyle" : "iconAndText",
+  "switchIndicatorCustomColorHex" : "#2F7CF6",
+  "switchIndicatorCustomRoleColorHexes" : {
+
+  },
+  "switchIndicatorScale" : 1,
+  "switchIndicatorSize" : "medium",
+  "switchIndicatorSizeFactor" : 1,
+  "version" : 2,
+  "websiteRules" : [
+
+  ]
+}

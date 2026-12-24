@@ -1,0 +1,143 @@
+{
+  "appRules" : [
+
+  ],
+  "bindings" : [
+    {
+      "action" : {
+        "role" : "chinese",
+        "type" : "switchInputSource"
+      },
+      "enabled" : false,
+      "trigger" : {
+        "gesture" : "doubleTap",
+        "keyCode" : 54,
+        "keyName" : "right-command",
+        "kind" : "oneShotModifier",
+        "modifiers" : [
+
+        ]
+      }
+    },
+    {
+      "action" : {
+        "role" : "japanese",
+        "type" : "switchInputSource"
+      },
+      "enabled" : true,
+      "trigger" : {
+        "gesture" : "tap",
+        "keyCode" : 38,
+        "keyName" : "j",
+        "kind" : "keyPress",
+        "modifiers" : [
+          "option"
+        ]
+      }
+    },
+    {
+      "action" : {
+        "output" : {
+          "gesture" : "tap",
+          "keyCode" : 11,
+          "keyName" : "b",
+          "kind" : "keyPress",
+          "modifiers" : [
+
+          ]
+        },
+        "type" : "sendKey"
+      },
+      "enabled" : true,
+      "trigger" : {
+        "gesture" : "tap",
+        "keyCode" : 0,
+        "keyName" : "a",
+        "kind" : "keyPress",
+        "modifiers" : [
+
+        ]
+      }
+    }
+  ],
+  "hasCompletedSetup" : true,
+  "inputSources" : {
+    "chinese" : {
+      "languagePrefixes" : [
+        "zh"
+      ],
+      "nameContains" : [
+        "Pinyin",
+        "中文"
+      ],
+      "preferredIDs" : [
+        "com.apple.inputmethod.SCIM.ITABC",
+        "com.apple.inputmethod.Kotoeri.RomajiTyping.Japanese",
+        "com.apple.keylayout.ABC"
+      ]
+    },
+    "english" : {
+      "languagePrefixes" : [
+        "en"
+      ],
+      "nameContains" : [
+        "ABC"
+      ],
+      "preferredIDs" : [
+        "com.apple.keylayout.ABC"
+      ]
+    },
+    "japanese" : {
+      "languagePrefixes" : [
+        "ja"
+      ],
+      "nameContains" : [
+        "かな"
+      ],
+      "preferredIDs" : [
+        "custom.missing"
+      ]
+    }
+  },
+  "rememberInputSourcePerApp" : false,
+  "restoreAfterPasswordField" : true,
+  "showCapsLockIndicator" : false,
+  "showSwitchIndicator" : false,
+  "slots" : [
+    {
+      "id" : "english",
+      "name" : "English",
+      "tintHex" : "#4D8CFF"
+    },
+    {
+      "id" : "chinese",
+      "name" : "Chinese",
+      "tintHex" : "#33A854"
+    },
+    {
+      "id" : "japanese",
+      "name" : "Japanese",
+      "tintHex" : "#E3574A"
+    }
+  ],
+  "switchIndicatorBehavior" : {
+    "hiddenAppIDs" : [
+
+    ],
+    "showsExternalChanges" : true,
+    "showsOnAppSwitch" : false
+  },
+  "switchIndicatorColorStyle" : "custom",
+  "switchIndicatorContentStyle" : "textOnly",
+  "switchIndicatorCustomColorHex" : "#112233",
+  "switchIndicatorCustomRoleColorHexes" : {
+    "chinese" : "#ABCDEF"
+  },
+  "switchIndicatorScale" : 1.464,
+  "switchIndicatorSize" : "medium",
+  "switchIndicatorSizeFactor" : 1.464,
+  "version" : 1,
+  "websiteRules" : [
+
+  ]
+}
