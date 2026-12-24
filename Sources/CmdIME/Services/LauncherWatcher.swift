@@ -50,6 +50,13 @@ final class LauncherWatcher: NSObject, @unchecked Sendable {
         perform(#selector(apply(_:)), on: thread, with: Run(isRunning: running, number: run), waitUntilDone: false)
     }
 
+    /// Looks once more now, for a trigger that was just pressed: which panel it was pressed in can only
+    /// be told from a look made at that moment. Called on main; returns at once.
+    func look() {
+        guard let thread else { return }
+        perform(#selector(lookNow), on: thread, with: nil, waitUntilDone: false)
+    }
+
     private final class Run: NSObject {
         let isRunning: Bool
         let number: Int
@@ -89,10 +96,18 @@ final class LauncherWatcher: NSObject, @unchecked Sendable {
         self.timer = timer
     }
 
-    private func poll() {
+    @objc private func lookNow() {
+        poll(countsFailure: false)
+    }
+
+    /// Failed reads hide a panel once there are enough in a row, which stands for a time only between
+    /// timed polls.
+    private func poll(countsFailure: Bool = true) {
         guard let systemWide else { return }
         let readAt = ProcessInfo.processInfo.systemUptime
-        guard presence.record(read(systemWide), at: readAt) else { return }
+        let found = read(systemWide)
+        guard countsFailure || found != .failed else { return }
+        guard presence.record(found, at: readAt) else { return }
         let pid = presence.launcherPID
         let changedAfter = presence.changedAfter
         let posted = runNumber

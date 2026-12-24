@@ -20,6 +20,9 @@ public final class EventTapMonitor: @unchecked Sendable {
     /// Auto space (issue #10): reads the one character before the caret. Called off the main thread,
     /// never from the tap callback. Nil (the CLI, tests that do not set it) leaves auto space off.
     public var characterBeforeCaret: (@Sendable () -> String?)?
+    /// The key press that asks for a switch just happened, right after the time `pendingTriggerAt`
+    /// will give for it. Called from the tap callback, so it must return at once.
+    public var onTriggerPress: (() -> Void)?
     /// Caps Lock turned on (true) or off. Called on the main queue, after the tap callback has returned.
     public var onCapsLockChange: ((Bool) -> Void)?
 
@@ -75,6 +78,8 @@ public final class EventTapMonitor: @unchecked Sendable {
     private var triggerEvidenceEpoch = UUID()
     private var modifierEvidenceEpochs: [Int: UUID] = [:]
     private var pendingTapEvidenceEpoch: UUID?
+    /// When the tap that waits for a second one was made.
+    private var pendingTapAt: TimeInterval?
     /// When the last posted Kana key has had time to take effect.
     private var kanaSettlesAt = Date.distantPast
     /// Set while the current switch is neither confirmed nor abandoned. The deadline covers the
@@ -464,6 +469,7 @@ public final class EventTapMonitor: @unchecked Sendable {
             let hasSingleTapBinding = binding(for: trigger) != nil
             if hasSingleTapBinding || hasDoubleTapBinding(for: trigger) {
                 pendingTapEvidenceEpoch = pressEpoch
+                pendingTapAt = notePress()
                 scheduleSingleTapFlush(
                     after: OneShotModifierState.secondTapWindow(hasSingleTapBinding: hasSingleTapBinding)
                 )
@@ -586,20 +592,29 @@ public final class EventTapMonitor: @unchecked Sendable {
                 return
             }
             if let trigger = self.oneShotState.flushPendingSingleTap(), let binding = self.binding(for: trigger) {
-                self.perform(binding.action, trigger: binding.trigger, evidenceEpoch: self.pendingTapEvidenceEpoch)
+                self.perform(
+                    binding.action, trigger: binding.trigger, evidenceEpoch: self.pendingTapEvidenceEpoch, pressedAt: self.pendingTapAt
+                )
             }
             self.pendingTapEvidenceEpoch = nil
             self.pendingSingleTapTimer = nil
         }
     }
 
-    private func perform(_ action: BindingAction, trigger: KeyTrigger, evidenceEpoch: UUID?) {
+    private func notePress() -> TimeInterval {
+        let pressedAt = now()
+        onTriggerPress?()
+        return pressedAt
+    }
+
+    /// `pressedAt` is for a press made earlier than this call.
+    private func perform(_ action: BindingAction, trigger: KeyTrigger, evidenceEpoch: UUID?, pressedAt: TimeInterval? = nil) {
         switch action.type {
         case .switchInputSource:
             guard let role = action.role else {
                 return
             }
-            requestSwitch(to: role, trigger: trigger, evidenceEpoch: evidenceEpoch)
+            requestSwitch(to: role, trigger: trigger, evidenceEpoch: evidenceEpoch, pressedAt: pressedAt)
         case .sendKey:
             guard let output = action.output else {
                 return
@@ -615,7 +630,7 @@ public final class EventTapMonitor: @unchecked Sendable {
             guard let roles = action.roles, roles.count == 2 else {
                 return
             }
-            request(.toggle(roles[0], roles[1]), trigger: trigger, evidenceEpoch: evidenceEpoch)
+            request(.toggle(roles[0], roles[1]), trigger: trigger, evidenceEpoch: evidenceEpoch, pressedAt: pressedAt)
         }
     }
 
@@ -630,8 +645,8 @@ public final class EventTapMonitor: @unchecked Sendable {
 
     /// Called from the event tap callback: only records the request and returns, so
     /// the callback never waits on TIS selection or confirmation retries.
-    private func requestSwitch(to role: InputRole, trigger: KeyTrigger, evidenceEpoch: UUID?) {
-        request(.slot(role), trigger: trigger, evidenceEpoch: evidenceEpoch)
+    private func requestSwitch(to role: InputRole, trigger: KeyTrigger, evidenceEpoch: UUID?, pressedAt: TimeInterval?) {
+        request(.slot(role), trigger: trigger, evidenceEpoch: evidenceEpoch, pressedAt: pressedAt)
     }
 
     /// Selects one concrete source through the same path as a trigger: a newer switch or
@@ -643,7 +658,7 @@ public final class EventTapMonitor: @unchecked Sendable {
         request(.source(source, reportingAs: role), trigger: nil, evidenceEpoch: nil)
     }
 
-    private func request(_ target: SwitchTarget, trigger: KeyTrigger?, evidenceEpoch: UUID?) {
+    private func request(_ target: SwitchTarget, trigger: KeyTrigger?, evidenceEpoch: UUID?, pressedAt: TimeInterval? = nil) {
         // A new switch is on its way (a Kana prelude may already be changing the source): the last
         // switch's chance of a space ends here, not when this one is confirmed.
         autoSpace.cancel()
@@ -655,7 +670,7 @@ public final class EventTapMonitor: @unchecked Sendable {
             pendingTriggerAt = nil
         } else {
             pendingTargetIsSource = false
-            pendingTriggerAt = now()
+            pendingTriggerAt = pressedAt ?? notePress()
         }
         Self.scheduleOnMainQueue(after: 0) { [weak self] in
             self?.beginSwitch(to: target, generation: generation, trigger: trigger, evidenceEpoch: evidenceEpoch)

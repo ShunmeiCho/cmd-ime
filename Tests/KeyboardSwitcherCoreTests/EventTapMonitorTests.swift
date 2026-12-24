@@ -945,6 +945,43 @@ final class EventTapMonitorTests: XCTestCase {
         XCTAssertEqual(pressedAt, [100.1, nil])
     }
 
+    /// Whoever looks at what is in front when a trigger is pressed looks at the press, not at the
+    /// switch, which a tap that waits for a second one asks for only later.
+    func testAPressIsToldAtOnceAndDatesTheSwitchThatFollows() throws {
+        var config = SwitcherConfig.default
+        config.bindings.append(
+            KeyBinding(trigger: try ShortcutParser.parse("double-left-command"), action: .switchInputSource(.japanese))
+        )
+        var clock: TimeInterval = 100
+        let monitor = EventTapMonitor(
+            config: config,
+            inputSources: StubInputSourceService(sources: makeSwitchSources()),
+            addGlobalMouseDownMonitor: { _, _ in NSObject() },
+            addLocalMouseDownMonitor: { _, _ in NSObject() },
+            removeMouseDownMonitor: { _ in },
+            now: { clock }
+        )
+        var lookedAt: [TimeInterval] = []
+        var pressedAt: [TimeInterval?] = []
+        monitor.onTriggerPress = { lookedAt.append(clock) }
+        monitor.onSwitch = { [unowned monitor] _, _ in pressedAt.append(monitor.pendingTriggerAt) }
+
+        // Right Command has no double tap: its switch is asked for at the press.
+        for (keyCode, time) in [(54, 100.1), (55, 200.1)] {
+            _ = monitor.handleFlagsChangedForTesting(makeKeyboardEvent(keyCode: keyCode, flags: [.maskCommand]))
+            clock = time
+            _ = monitor.handleFlagsChangedForTesting(makeKeyboardEvent(keyCode: keyCode))
+            XCTAssertEqual(lookedAt.last, time)
+            clock = time + 0.4
+            RunLoop.current.run(until: Date().addingTimeInterval(OneShotModifierState.doubleTapWindow + 0.05))
+            drainMainQueue()
+            clock = 200
+        }
+
+        XCTAssertEqual(lookedAt, [100.1, 200.1])
+        XCTAssertEqual(pressedAt, [100.1, 200.1])
+    }
+
     func testDoubleTapOnlyKeyWaitsLongerForTheSecondTapThanASharedKey() throws {
         let doubleTap = try ShortcutParser.parse("double-left-command")
         var doubleTapOnly = SwitcherConfig.default

@@ -136,6 +136,109 @@ final class LauncherPanelReturnTests: XCTestCase {
         }
     }
 
+    /// Looks as the app makes them: every 0.1 s, and once more right after a trigger is pressed.
+    private func changedAfter(_ looks: [(TimeInterval, LauncherPresence.Read)]) -> TimeInterval? {
+        var presence = LauncherPresence()
+        for (time, found) in looks { _ = presence.record(found, at: time) }
+        return presence.changedAfter
+    }
+
+    func testATriggerPressedInThePanelJustBeforeItClosesStaysInThePanel() {
+        var tracker = tracker()
+        openPanel(&tracker, from: pinyin)
+        tracker.triggerConfirmed(sourceID: kana, actualFrontmostAppID: raycast, context: trigger(pressedAt: 10.02))
+        let seen = changedAfter([(10, .launcher(29)), (10.021, .launcher(29)), (10.1, .other)])
+
+        XCTAssertEqual(close(&tracker, to: wechat, from: kana, lastSeenOpenAt: seen), .select(sourceID: pinyin))
+    }
+
+    func testATriggerPressedJustBeforeThePanelOpensIsForTheAppUnderneath() {
+        var tracker = tracker()
+        tracker.sourceChanged(to: pinyin, context: quiet)
+        tracker.triggerConfirmed(sourceID: kana, actualFrontmostAppID: wechat, context: trigger(pressedAt: 20.015))
+        let seen = changedAfter([(20, .other), (20.016, .other), (20.1, .launcher(29))])
+
+        XCTAssertEqual(
+            tracker.appActivated(raycast, currentSourceID: kana, context: quiet, panelChangedAfter: seen, slotOfSource: slotOf),
+            .selectSlot(.english)
+        )
+        tracker.switchConfirmed(sourceID: abc, context: AppMemoryContext(isOwnSwitchPending: true, isRestorePending: true))
+        XCTAssertEqual(close(&tracker, to: wechat, from: abc), .select(sourceID: kana))
+    }
+
+    /// The panel closes before the switch asked for in it has landed.
+    func testATriggerStillOnItsWayWhenThePanelClosesIsRetired() {
+        let inFlight = trigger(pressedAt: 10.02)
+        let seen = 10.021
+
+        var changed = tracker()
+        openPanel(&changed, from: pinyin)
+        XCTAssertEqual(
+            close(&changed, to: wechat, from: abc, context: inFlight, lastSeenOpenAt: seen), .select(sourceID: pinyin)
+        )
+
+        var unchanged = tracker()
+        openPanel(&unchanged, from: abc)
+        XCTAssertEqual(
+            close(&unchanged, to: wechat, from: abc, context: inFlight, lastSeenOpenAt: seen), .putBack(sourceID: abc),
+            "the source is right already, but the trigger must not land"
+        )
+
+        var ruled = tracker(settings: settings([AppRule(appID: wechat, target: .slot(.japanese))]))
+        openPanel(&ruled, from: pinyin)
+        XCTAssertEqual(
+            close(&ruled, to: wechat, from: abc, context: inFlight, lastSeenOpenAt: seen), .selectSlot(.japanese)
+        )
+    }
+
+    func testATriggerStillOnItsWayWhenThePanelClosesIsRetiredBeforeThePageIsRead() {
+        let settings = AppActivationSettings(
+            slotIDs: [.english, .chinese, .japanese], websiteRules: [WebsiteRule(domain: "example.jp", target: .slot(.english))],
+            launcherSlot: .english
+        )
+        var tracker = tracker(front: chrome, browserPID: chromePID, settings: settings)
+        openPanel(&tracker, from: pinyin)
+
+        XCTAssertEqual(
+            close(&tracker, to: chrome, from: abc, context: trigger(pressedAt: 10.02), browserPID: chromePID, lastSeenOpenAt: 10.021),
+            .putBack(sourceID: abc)
+        )
+        let reading = WebsiteReading(
+            pid: chromePID, generation: tracker.activationGeneration, sequence: 1, context: .noRule
+        )
+        let retiring = AppMemoryContext(isOwnSwitchPending: true, isRestorePending: true)
+        XCTAssertEqual(
+            tracker.websiteRead(reading, currentSourceID: abc, context: retiring, slotOfSource: slotOf), .select(sourceID: pinyin)
+        )
+    }
+
+    func testATriggerStillOnItsWayRunsOnWhereNothingMaySwitch() {
+        var kept = tracker(settings: settings([AppRule(appID: wechat, target: .keepAsIs)]))
+        openPanel(&kept, from: pinyin)
+        XCTAssertEqual(close(&kept, to: wechat, from: abc, context: trigger(pressedAt: 10.02), lastSeenOpenAt: 10.021), .none)
+
+        var secure = tracker()
+        openPanel(&secure, from: pinyin)
+        let password = AppMemoryContext(isOwnSwitchPending: true, isSecureInputInFrontmostApp: true, triggerPressedAt: 10.02)
+        XCTAssertEqual(close(&secure, to: wechat, from: abc, context: password, lastSeenOpenAt: 10.021), .none)
+    }
+
+    /// A tap that waited to see whether a second one came is confirmed only after the panel opened.
+    func testATapMadeBeforeThePanelOpenedIsForTheAppUnderneath() {
+        for (pressedAt, expected) in [(9.9, AppMemoryTracker.Restore.none), (10.5, .select(sourceID: pinyin))] {
+            var tracker = tracker()
+            XCTAssertEqual(
+                tracker.appActivated(raycast, currentSourceID: pinyin, context: quiet, panelChangedAfter: 10, slotOfSource: slotOf),
+                .selectSlot(.english)
+            )
+            tracker.triggerConfirmed(sourceID: kana, actualFrontmostAppID: raycast, context: trigger(pressedAt: pressedAt))
+
+            XCTAssertEqual(
+                close(&tracker, to: wechat, from: kana, lastSeenOpenAt: 11), expected, "pressed at \(pressedAt)"
+            )
+        }
+    }
+
     func testATriggerPressedRightAfterThePanelClosedStandsOnAPageWithARule() {
         let settings = AppActivationSettings(
             slotIDs: [.english, .chinese, .japanese], websiteRules: [WebsiteRule(domain: "example.jp", target: .slot(.english))],

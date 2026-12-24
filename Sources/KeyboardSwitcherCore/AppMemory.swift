@@ -84,7 +84,9 @@ public struct AppMemoryTracker: Equatable, Sendable {
     struct UnderPanel: Equatable, Sendable {
         let appID: String
         let surface: Surface?
-        let sourceID: String
+        var sourceID: String
+        /// The last time the panel was seen not to be there yet; nil when nobody looked.
+        let openedAfter: TimeInterval?
     }
 
     var underPanel: UnderPanel?
@@ -360,6 +362,11 @@ public struct AppMemoryTracker: Equatable, Sendable {
             beforeForced = nil
             sourceBeforeRestore = nil
         }
+        // A tap that waited for a second one can have been pressed before the panel in front opened:
+        // the choice was for the app underneath.
+        if let pressedAt = context.triggerPressedAt, let openedAfter = underPanel?.openedAfter, pressedAt < openedAfter {
+            underPanel?.sourceID = sourceID
+        }
         // The trigger is the user's choice: it ends a wait for the page and replaces a website switch.
         userChoseSource(at: time)
         isWebsiteSwitchInFlight = false
@@ -416,7 +423,8 @@ public struct AppMemoryTracker: Equatable, Sendable {
     ///
     /// `panelChangedAfter` is for a launcher panel that opened or closed: the last time it was seen
     /// not to have yet. A trigger pressed since then was pressed in `appID`, not in the app being
-    /// left, even when it was confirmed before this call.
+    /// left, even when it was confirmed before this call. That holds because the caller looks at the
+    /// panel as each trigger is pressed: whatever changed later has that look before it.
     public mutating func appActivated(
         _ noticedAppID: String,
         isRegularApp: Bool = true,
@@ -438,6 +446,10 @@ public struct AppMemoryTracker: Equatable, Sendable {
         if !context.isRestorePending {
             sourceBeforeRestore = nil
         }
+        let retiresPanelTrigger = isPanelTriggerInFlight(closedAfter: panelChangedAfter, arrivingIn: appID, context: context)
+        if retiresPanelTrigger {
+            sourceBeforeRestore = settledSourceID ?? currentSourceID
+        }
         let triggerInArriving = trigger(pressedAfter: panelChangedAfter, context: context)
         let sourceOnLeaving = triggerInArriving == nil ? currentSourceID : triggerInArriving?.sourceBefore
         // Leaving a browser from a page under a website rule records nothing for the browser.
@@ -451,7 +463,8 @@ public struct AppMemoryTracker: Equatable, Sendable {
             || (triggerInArriving != nil && !context.isSecureInputInFrontmostApp)
         let sourceBeforePanel = takeSourceBeforePanel(
             arrivingIn: appID, surface: surface,
-            from: knowsSourceOnLeaving ? sourceBeforeRestore ?? sourceOnLeaving : nil
+            from: knowsSourceOnLeaving ? sourceBeforeRestore ?? sourceOnLeaving : nil,
+            changedAfter: panelChangedAfter
         )
         frontmostChanged(to: appID, surface: surface)
         lastSourceID = currentSourceID ?? lastSourceID
@@ -462,11 +475,11 @@ public struct AppMemoryTracker: Equatable, Sendable {
         forced = context.isSecureInputInFrontmostApp
             ? currentSourceID.map { ForcedSource(appID: appID, sourceID: $0) }
             : nil
-        let pendingBefore = context.isRestorePending ? sourceBeforeRestore : nil
+        let pendingBefore = context.isRestorePending || retiresPanelTrigger ? sourceBeforeRestore : nil
         // While a restore is pending, the current source is its intermediate step (the source
         // a Kana key brought in), not what the user arrived with.
         let arrivalSourceID = pendingBefore ?? currentSourceID
-        let isTriggersChoice = context.isTriggerPending || triggerInArriving != nil
+        let isTriggersChoice = (context.isTriggerPending && !retiresPanelTrigger) || triggerInArriving != nil
         let canRestore = appID != ownAppID && !context.isSecureInputInFrontmostApp && !isTriggersChoice
         // A browser with website rules waits for its page to be read before anything is selected:
         // the page's rule, or else the browser's own target, is decided once by `websiteRead` or
@@ -520,16 +533,30 @@ public struct AppMemoryTracker: Equatable, Sendable {
         return latest
     }
 
+    /// A trigger pressed in a launcher panel is still in flight as the panel closes over `appID`. It
+    /// was for the panel, so it is retired like a restore meant for an app already left. Where
+    /// nothing may switch it runs on instead: stopping it takes a switch too.
+    private func isPanelTriggerInFlight(
+        closedAfter time: TimeInterval?, arrivingIn appID: String, context: AppMemoryContext
+    ) -> Bool {
+        guard context.isTriggerPending, !context.isSecureInputInFrontmostApp,
+              let time, let pressedAt = context.triggerPressedAt, pressedAt < time,
+              let frontmostAppID, LauncherCatalog.isLauncher(frontmostAppID) else { return false }
+        return !LauncherCatalog.isLauncher(appID) && appID != ownAppID && !settings.leavesSourceAlone(in: appID)
+    }
+
     /// Call before the app in front changes to `appID`. A launcher opening notes the app underneath
     /// and the source it had (`sourceID`; nil when that is not known). Any other app coming
     /// forward ends the panel, and gets that source when it is the app that was underneath.
     private mutating func takeSourceBeforePanel(
-        arrivingIn appID: String, surface: Surface?, from sourceID: String?
+        arrivingIn appID: String, surface: Surface?, from sourceID: String?, changedAfter: TimeInterval? = nil
     ) -> String? {
         guard !LauncherCatalog.isLauncher(appID) else {
             // One launcher over another still covers the same app.
             if underPanel == nil, let frontmostAppID, !LauncherCatalog.isLauncher(frontmostAppID), let sourceID {
-                underPanel = UnderPanel(appID: frontmostAppID, surface: frontSurface, sourceID: sourceID)
+                underPanel = UnderPanel(
+                    appID: frontmostAppID, surface: frontSurface, sourceID: sourceID, openedAfter: changedAfter
+                )
             }
             return nil
         }

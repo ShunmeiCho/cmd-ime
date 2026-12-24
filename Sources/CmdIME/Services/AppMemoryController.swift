@@ -103,6 +103,12 @@ final class AppMemoryController {
         }
     }
 
+    /// A trigger was just pressed; the switch it asks for comes later.
+    func triggerDidPress() {
+        guard isActive else { return }
+        launchers.look()
+    }
+
     /// The selected input source changed, by any route.
     func sourceDidChange() {
         guard isActive, isPermitted, let current = currentSourceID() else { return }

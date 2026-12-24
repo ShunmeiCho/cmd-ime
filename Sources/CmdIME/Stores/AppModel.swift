@@ -1644,6 +1644,10 @@ final class AppModel: ObservableObject {
                     self?.triggeredSwitches.send(SetupTriggeredSwitch(slotID: role, sourceID: source.id, trigger: trigger))
                 }
             }
+            // From the tap callback, which runs on the main run loop.
+            nextMonitor.onTriggerPress = { [weak self] in
+                MainActor.assumeIsolated { self?.appMemory.triggerDidPress() }
+            }
             nextMonitor.onPeek = { [weak self] in
                 MainActor.assumeIsolated { self?.showPeekIndicator() }
             }
