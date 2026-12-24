@@ -146,8 +146,7 @@ impl Machine {
         let mut snapshot = Snapshot { source: value("tsf"), hkl: value("hkl"), modes: BTreeMap::new() };
         for profile in self.services_in_use() {
             self.select_profile(&profile)?;
-            wait(Duration::from_millis(300));
-            if let Some(numbers) = self.state().1 {
+            if let Some(numbers) = self.settled_mode() {
                 snapshot.modes.insert(profile.id.clone(), numbers);
             }
         }
@@ -182,18 +181,38 @@ impl Machine {
                 .ok_or_else(|| "the input source of the front window is not the one from before".into());
         }
         self.enter(OWN, None)?;
-        for (id, mode) in &snapshot.modes {
-            let Some(profile) = self.profile_by_id(id) else { continue };
-            self.select_profile(&profile)?;
-            let own = self.document()?.own_window().ok_or("no own window")?;
-            own.set_mode(mode)?;
-            wait(Duration::from_millis(200));
-            let now = self.state().1.unwrap_or_default();
-            if ["open", "conversion"].iter().any(|key| now[key] != mode[key]) {
-                return Err(format!("the internal mode of {id} was not put back"));
+        let modes = snapshot.modes.iter().map(|(id, mode)| self.put_mode_back(id, mode)).collect::<Vec<_>>();
+        // The source is put back even when a mode was not.
+        let source = self.back_to(snapshot);
+        let errors = modes.into_iter().chain([source]).filter_map(Result::err).collect::<Vec<_>>();
+        if errors.is_empty() { Ok(()) } else { Err(errors.join("; ")) }
+    }
+
+    fn put_mode_back(&mut self, id: &str, mode: &Value) -> Result<(), String> {
+        let Some(profile) = self.profile_by_id(id) else { return Ok(()) };
+        self.select_profile(&profile)?;
+        self.settled_mode();
+        self.document()?.own_window().ok_or("no own window")?.set_mode(mode)?;
+        let now = self.settled_mode().unwrap_or_default();
+        if ["open", "conversion"].iter().any(|key| now[key] != mode[key]) {
+            return Err(format!("the internal mode of {id} is {now} instead of {mode}"));
+        }
+        Ok(())
+    }
+
+    /// The numbers of the internal mode once they stay the same: an input method that just became
+    /// active may still open or close itself.
+    fn settled_mode(&mut self) -> Option<Value> {
+        let until = Instant::now() + Duration::from_secs(5);
+        let (mut last, mut since) = (self.state().1, Instant::now());
+        while since.elapsed() < Duration::from_secs(1) && Instant::now() < until {
+            wait(Duration::from_millis(50));
+            let now = self.state().1;
+            if now != last {
+                (last, since) = (now, Instant::now());
             }
         }
-        self.back_to(snapshot)
+        last
     }
 
     /// Closes the test applications and removes their files. Returns what could not be closed.
