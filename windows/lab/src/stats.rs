@@ -2,14 +2,15 @@
 
 use serde::Serialize;
 
-/// Whether failures come in blocks: a runs test on the order of failures and passes.
+/// Whether failures come in blocks: the exact runs test on the order of failures and passes.
 #[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct Clustering {
     pub result: ClusterResult,
+    /// Blocks of equal results in a row.
     pub runs: u32,
-    /// Runs expected if every attempt stood alone, to one decimal.
+    /// How often a random order of the same results has this few runs, to four decimals.
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub expected: Option<String>,
+    pub chance: Option<String>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
@@ -30,30 +31,49 @@ pub fn longest_run(failed: &[bool]) -> u32 {
     longest
 }
 
-/// Below this many failures the normal approximation behind the test is not trustworthy.
-const MIN_FAILURES: usize = 5;
-/// Two standard deviations below the expected number of runs.
-const SIGNIFICANT_Z: f64 = -1.96;
+/// Failures count as clustered when a random order looks like that at most this often.
+const CLUSTERED: f64 = 0.05;
 
 pub fn clustering(failed: &[bool]) -> Clustering {
-    let failures = failed.iter().filter(|failed| **failed).count();
-    let passes = failed.len() - failures;
-    let changes = failed.windows(2).filter(|pair| pair[0] != pair[1]).count();
-    let runs = if failed.is_empty() { 0 } else { changes as u32 + 1 };
-    let unread = |result| Clustering { result, runs, expected: None };
-    if passes == 0 && failures > 0 {
-        return unread(ClusterResult::EveryAttemptFailed);
-    }
-    if failures < MIN_FAILURES {
-        return unread(ClusterResult::TooFewFailures);
-    }
-    let total = failed.len() as f64;
-    let product = 2.0 * passes as f64 * failures as f64;
-    let expected = product / total + 1.0;
-    let variance = product * (product - total) / (total * total * (total - 1.0));
-    let clustered = (f64::from(runs) - expected) / variance.sqrt() <= SIGNIFICANT_Z;
-    let result = if clustered { ClusterResult::Clustered } else { ClusterResult::NoPattern };
-    Clustering { result, runs, expected: Some(format!("{expected:.1}")) }
+    let failures = failed.iter().filter(|failed| **failed).count() as u32;
+    let passes = failed.len() as u32 - failures;
+    let runs = runs_in(failed);
+    let result = match (failures, passes) {
+        (1.., 0) => ClusterResult::EveryAttemptFailed,
+        (0 | 1, _) => ClusterResult::TooFewFailures,
+        _ => {
+            let chance = chance_of_so_few_runs(failures, passes, runs);
+            let result = if chance <= CLUSTERED { ClusterResult::Clustered } else { ClusterResult::NoPattern };
+            return Clustering { result, runs, chance: Some(format!("{chance:.4}")) };
+        }
+    };
+    Clustering { result, runs, chance: None }
+}
+
+fn runs_in(order: &[bool]) -> u32 {
+    let changes = order.windows(2).filter(|pair| pair[0] != pair[1]).count() as u32;
+    if order.is_empty() { 0 } else { changes + 1 }
+}
+
+/// The share of all orders of a failures and b passes that have at most this many runs. Neither may
+/// be zero.
+fn chance_of_so_few_runs(a: u32, b: u32, runs: u32) -> f64 {
+    let all = ln_choose(a + b, a);
+    // a results fall into k blocks in choose(a - 1, k - 1) ways.
+    let ways = |blocks_a: u32, blocks_b: u32| {
+        let possible = blocks_a <= a && blocks_b <= b;
+        if possible { (ln_choose(a - 1, blocks_a - 1) + ln_choose(b - 1, blocks_b - 1) - all).exp() } else { 0.0 }
+    };
+    let exactly = |runs: u32| {
+        let half = runs / 2;
+        if runs.is_multiple_of(2) { 2.0 * ways(half, half) } else { ways(half + 1, half) + ways(half, half + 1) }
+    };
+    (2..=runs).map(exactly).sum::<f64>().min(1.0)
+}
+
+/// Logarithms, because the numbers themselves do not fit for a long series.
+fn ln_choose(n: u32, k: u32) -> f64 {
+    (1..=k).map(|i| (f64::from(n - k + i) / f64::from(i)).ln()).sum()
 }
 
 /// One-sided 95% upper bound on the failure rate after n attempts without a failure, in percent
@@ -93,13 +113,33 @@ mod tests {
     fn a_block_of_failures_is_clustered_and_alternation_is_not() {
         assert_eq!(clustering(&order("FFFFFFFFFPPPPPPPPPPPPPPPP")).result, ClusterResult::Clustered);
         assert_eq!(clustering(&order("FPFPPFPFPPFPFPPFPPFP")).result, ClusterResult::NoPattern);
+        // Three in a row among thirty happen by accident in 0.7% of all orders, two in 6.7%.
+        assert_eq!(clustering(&order("PPPPPPPPPPFFFPPPPPPPPPPPPPPPPP")).result, ClusterResult::Clustered);
+        assert_eq!(clustering(&order("PPPPPPPPPPFFPPPPPPPPPPPPPPPPPP")).result, ClusterResult::NoPattern);
     }
 
     #[test]
-    fn too_few_or_only_failures_say_nothing_about_clustering() {
-        assert_eq!(clustering(&order("FFFFPPPPPPPP")).result, ClusterResult::TooFewFailures);
+    fn a_single_pass_or_failure_says_nothing_about_clustering() {
+        assert_eq!(clustering(&order("PPPPPPPPPPPPPPFPPPPPPPPPPPPPPP")).result, ClusterResult::TooFewFailures);
         assert_eq!(clustering(&order("FFFFFFFFFF")).result, ClusterResult::EveryAttemptFailed);
         assert_eq!(clustering(&[]).result, ClusterResult::TooFewFailures);
+        let one_pass_at_the_end = clustering(&order("FFFFFFFFFFFFFFFFFFFFFFFFFFFFFP"));
+        assert_eq!(one_pass_at_the_end.result, ClusterResult::NoPattern);
+        assert_eq!(one_pass_at_the_end.chance.as_deref(), Some("0.0667"));
+    }
+
+    #[test]
+    fn the_chance_is_the_share_of_all_orders_with_as_few_runs() {
+        for (failures, length) in [(2, 7), (3, 8), (4, 9), (6, 9), (8, 9)] {
+            let orders = (0..1u32 << length).filter(|bits| bits.count_ones() == failures);
+            let orders = orders.map(|bits| (0..length).map(|place| bits >> place & 1 == 1).collect::<Vec<_>>());
+            let runs = orders.map(|order| runs_in(&order)).collect::<Vec<_>>();
+            for wanted in 2..=length {
+                let share = runs.iter().filter(|runs| **runs <= wanted).count() as f64 / runs.len() as f64;
+                let chance = chance_of_so_few_runs(failures, length - failures, wanted);
+                assert!((chance - share).abs() < 1e-9, "{failures} of {length}, {wanted} runs: {chance} not {share}");
+            }
+        }
     }
 
     #[test]
