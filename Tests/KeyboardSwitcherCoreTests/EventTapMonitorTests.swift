@@ -924,7 +924,12 @@ final class EventTapMonitorTests: XCTestCase {
         var clock: TimeInterval = 100
         let sources = makeSwitchSources()
         let monitor = EventTapMonitor(
-            config: .default, inputSources: StubInputSourceService(sources: sources), now: { clock }
+            config: .default,
+            inputSources: StubInputSourceService(sources: sources),
+            addGlobalMouseDownMonitor: { _, _ in NSObject() },
+            addLocalMouseDownMonitor: { _, _ in NSObject() },
+            removeMouseDownMonitor: { _ in },
+            now: { clock }
         )
         var pressedAt: [TimeInterval?] = []
         monitor.onSwitch = { [unowned monitor] _, _ in pressedAt.append(monitor.pendingTriggerAt) }
