@@ -1,4 +1,4 @@
-{"class":"快捷键（文字与触发键互转）","commit":"4dd4035ff3d4b113dc104ce5cad8ec3ed8c0b189","count":944,"patch_sha256":"5991e852c50eafdbd1d3f30af4a1b28cf308ba19a8fae545b4fed0d7c4427c0b","recorder":"crates/recorder/ShortcutRecorder.swift","recorder_files":{"crates/recorder/AddressCases.swift":"daff42a1cfab4912a041cb63d50bdd44ac26e29cc593c1bc415a779ad6c46555","crates/recorder/AutoSpaceCases.swift":"2a201d16fe6538baeda87855bbdb1b48280dc6613483d61539e3fae8d6129b13","crates/recorder/GestureCases.swift":"9113cc999c9be38af3b10283f634c79d36e708e6031f4db6e1cee0ab76318ae9","crates/recorder/GestureRecorder.swift":"f6c309d14345d23695b9947e1ea9b0ffb5036bc2631619864ceeea95db464fb6","crates/recorder/GestureRun.swift":"d70c0fcb89eafdb90e49ef84e54e9ff3709f87862ddf7e7020db6f926fd26946","crates/recorder/GestureWorld.swift":"7afa8e91e31668c9ca09ab3f33cc14336da315a9d8363729a9f1714247abb1b6","crates/recorder/LanguageNamesCheck.swift":"47c6a26aaf8da95a261e52f8ff093ccd7f22ea690aec9ef5ad39b8fb510a6835","crates/recorder/MadeUpConfig.swift":"1082d195049c7ce2b5d561c5c85f950c863f93eab1f462218a02a47c8d8b5f10","crates/recorder/MemoryRecorder.swift":"3bfe14498f806f11fe330373cd4011def7a69a42b4fc4ec3f583d0dcac88225a","crates/recorder/RecipeRecorder.swift":"2f3cecacc845b939a73bd309471a6f535580288a670758ee0104da98d660225e","crates/recorder/RecorderSupport.swift":"1da8aad2c8d7c8f5ee0ef4f662a1baccfe9e0fb18d1e6d03176abdb69836e779","crates/recorder/RulesRecorder.swift":"12c25d818cc8792d824dce079df086c919b5ec4893418234d397657830f4edd0","crates/recorder/ShortcutRecorder.swift":"ab3600f68f4ebb4944bf57dc8a3bd91cc067a7dabc890d1dab298b068f3594f3","crates/recorder/SlotsRecorder.swift":"276ebabce91f9a16c43bb990fe94a5c5df4bb8f7ea827bd1ba2cbf87b8cf283d","crates/recorder/TriggersRecorder.swift":"a9deba9ec39707325c2501517f96c3054459b0c3bba3c263b2963c5a7e10e22a","crates/recorder/record.sh":"b94949146f4fbab6b6d15cc296422e17dd18be391cfe1b802d8e7a1bdfb4c384","crates/recorder/visibility.patch":"5991e852c50eafdbd1d3f30af4a1b28cf308ba19a8fae545b4fed0d7c4427c0b"},"seed":6001133718490797396,"sha256":"ab3600f68f4ebb4944bf57dc8a3bd91cc067a7dabc890d1dab298b068f3594f3","support":"crates/recorder/RecorderSupport.swift","support_sha256":"1da8aad2c8d7c8f5ee0ef4f662a1baccfe9e0fb18d1e6d03176abdb69836e779","test":"every_recorded_case_comes_out_the_same_or_is_listed","visibility_patch":"crates/recorder/visibility.patch"}
+{"class":"快捷键","commit":"4dd4035ff3d4b113dc104ce5cad8ec3ed8c0b189","count":944,"patch_sha256":"5991e852c50eafdbd1d3f30af4a1b28cf308ba19a8fae545b4fed0d7c4427c0b","recorder":"crates/recorder/ShortcutRecorder.swift","recorder_files":{"crates/recorder/AddressCases.swift":"e03d854399ce625a5d80478011eb0fe957057e223b4f1c5770d9afce10646424","crates/recorder/AutoSpaceCases.swift":"2a201d16fe6538baeda87855bbdb1b48280dc6613483d61539e3fae8d6129b13","crates/recorder/GestureCases.swift":"6c71d21168d099ee3ddbe894b23632654b00a25fe18749836db775b6a2334147","crates/recorder/GestureRecorder.swift":"baa35cbdc000557fb4aec1a8857de23632208d4cabce06c0a8ad3ca55abcf95c","crates/recorder/GestureRun.swift":"d70c0fcb89eafdb90e49ef84e54e9ff3709f87862ddf7e7020db6f926fd26946","crates/recorder/GestureWorld.swift":"f076903229f72b3a7086ae9def99853f29d4c633e42fa68ec66f51a05cdfe9eb","crates/recorder/LanguageNamesCheck.swift":"47c6a26aaf8da95a261e52f8ff093ccd7f22ea690aec9ef5ad39b8fb510a6835","crates/recorder/MadeUpConfig.swift":"1082d195049c7ce2b5d561c5c85f950c863f93eab1f462218a02a47c8d8b5f10","crates/recorder/MemoryRecorder.swift":"e3f7c8a5256aba85bdb85c98182b31c6ec269acc293b26671ab73e38a75f7c84","crates/recorder/RecipeRecorder.swift":"bd062e8fc2c9e01335c9240dec3bd578ebb85dfb9b7dc9b52f4a0074b6379d90","crates/recorder/RecorderSupport.swift":"2736850b5d77d378abe2bc433b4f048295aef45f93a68a036afe1abaab1c72fa","crates/recorder/RulesRecorder.swift":"229f244333dbcff96cdd847ec086c9897b7146a7c43b6b4aeedc04597175dd08","crates/recorder/ShortcutRecorder.swift":"2d2b120f51cc311c4ccc97caac84f5eda5bc7bd522806266ea17f809a1e36540","crates/recorder/SlotsRecorder.swift":"264df228f523335568db63ec2326ae99f17d3664980833abf1c3bfca0482c177","crates/recorder/TriggersRecorder.swift":"a9deba9ec39707325c2501517f96c3054459b0c3bba3c263b2963c5a7e10e22a","crates/recorder/record.sh":"b94949146f4fbab6b6d15cc296422e17dd18be391cfe1b802d8e7a1bdfb4c384","crates/recorder/visibility.patch":"5991e852c50eafdbd1d3f30af4a1b28cf308ba19a8fae545b4fed0d7c4427c0b"},"seed":6001133718490797396,"sha256":"2d2b120f51cc311c4ccc97caac84f5eda5bc7bd522806266ea17f809a1e36540","support":"crates/recorder/RecorderSupport.swift","support_sha256":"2736850b5d77d378abe2bc433b4f048295aef45f93a68a036afe1abaab1c72fa","test":"every_recorded_case_comes_out_the_same_or_is_listed","visibility_patch":"crates/recorder/visibility.patch"}
 {"expected":{"ok":{"gesture":"tap","keyCode":55,"keyName":"left-command","kind":"oneShotModifier","modifiers":[]}},"id":"shortcut-c-0001","input":{"fn":"shortcut.parse","in":{"text":"left-command"}},"kind":"constant"}
 {"expected":{"ok":{"gesture":"tap","keyCode":55,"keyName":"left-command","kind":"oneShotModifier","modifiers":[]}},"id":"shortcut-c-0002","input":{"fn":"shortcut.parse","in":{"text":"left-cmd"}},"kind":"constant"}
 {"expected":{"ok":{"gesture":"tap","keyCode":55,"keyName":"left-command","kind":"oneShotModifier","modifiers":[]}},"id":"shortcut-c-0003","input":{"fn":"shortcut.parse","in":{"text":"lcommand"}},"kind":"constant"}
@@ -159,7 +159,7 @@
 {"expected":{"ok":{"gesture":"tap","keyCode":0,"keyName":"a","kind":"keyPress","modifiers":["command"]}},"id":"shortcut-m-0046","input":{"fn":"shortcut.parse","in":{"text":"　cmd+a"}},"kind":"manual"}
 {"expected":{"ok":{"gesture":"tap","keyCode":0,"keyName":"a","kind":"keyPress","modifiers":["command"]}},"id":"shortcut-m-0047","input":{"fn":"shortcut.parse","in":{"text":"cmd+ a"}},"kind":"manual"}
 {"expected":{"ok":{"gesture":"tap","keyCode":0,"keyName":"a","kind":"keyPress","modifiers":["command"]}},"id":"shortcut-m-0048","input":{"fn":"shortcut.parse","in":{"text":"​cmd+a"}},"kind":"manual"}
-{"expected":{"ok":{"gesture":"tap","keyCode":0,"keyName":"a","kind":"keyPress","modifiers":["command"]}},"id":"shortcut-m-0049","input":{"fn":"shortcut.parse","in":{"text":"cmd+a"}},"kind":"manual"}
+{"expected":{"ok":{"gesture":"tap","keyCode":0,"keyName":"a","kind":"keyPress","modifiers":["command"]}},"id":"shortcut-m-0049","input":{"fn":"shortcut.parse","in":{"text":"cmd+a\u0085"}},"kind":"manual"}
 {"expected":{"ok":{"gesture":"tap","keyCode":40,"keyName":"k","kind":"keyPress","modifiers":["command"]}},"id":"shortcut-m-0050","input":{"fn":"shortcut.parse","in":{"text":"cmd+K"}},"kind":"manual"}
 {"expected":{"about":"i̇","error":"unknownKey"},"id":"shortcut-m-0051","input":{"fn":"shortcut.parse","in":{"text":"cmd+İ"}},"kind":"manual"}
 {"expected":{"about":"ασ","error":"unknownKey"},"id":"shortcut-m-0052","input":{"fn":"shortcut.parse","in":{"text":"cmd+ΑΣ"}},"kind":"manual"}
@@ -246,7 +246,7 @@
 {"expected":{"ok":{"gesture":"tap","keyCode":36,"keyName":"return","kind":"keyPress","modifiers":[]}},"id":"shortcut-r-0041","input":{"fn":"shortcut.parse","in":{"text":"RETURN"}},"kind":"random"}
 {"expected":{"about":"control","error":"duplicateModifier"},"id":"shortcut-r-0042","input":{"fn":"shortcut.parse","in":{"text":"  ctl+ +control+ +DOWN"}},"kind":"random"}
 {"expected":{"about":"aleftshift-commandcmd-shift","error":"unknownKey"},"id":"shortcut-r-0043","input":{"fn":"shortcut.parse","in":{"text":"aleft⇧_⌘cmd-shift"}},"kind":"random"}
-{"expected":{"about":"fn","error":"missingKey"},"id":"shortcut-r-0044","input":{"fn":"shortcut.parse","in":{"text":"fn"}},"kind":"random"}
+{"expected":{"about":"fn","error":"missingKey"},"id":"shortcut-r-0044","input":{"fn":"shortcut.parse","in":{"text":"fn\u0085"}},"kind":"random"}
 {"expected":{"about":"lcaps-lock","error":"unknownKey"},"id":"shortcut-r-0045","input":{"fn":"shortcut.parse","in":{"text":" alt\r\n+lcaps-lock+⌃+caps-lock+q"}},"kind":"random"}
 {"expected":{"ok":{"gesture":"tap","keyCode":45,"keyName":"n","kind":"keyPress","modifiers":["control"]}},"id":"shortcut-r-0046","input":{"fn":"shortcut.parse","in":{"text":"⌃+N"}},"kind":"random"}
 {"expected":{"about":"leftoption","error":"unknownKey"},"id":"shortcut-r-0047","input":{"fn":"shortcut.parse","in":{"text":"left-option+left option+⇪+option+\r\narrow_right"}},"kind":"random"}
@@ -273,7 +273,7 @@
 {"expected":{"about":"meta","error":"duplicateModifier"},"id":"shortcut-r-0068","input":{"fn":"shortcut.parse","in":{"text":"caps_lock+⌘+option+META+f13"}},"kind":"random"}
 {"expected":{"about":"left-cmd","error":"duplicateModifier"},"id":"shortcut-r-0069","input":{"fn":"shortcut.parse","in":{"text":"ctrl+meta+LEFT-CMD+shift+f2"}},"kind":"random"}
 {"expected":{"about":"capslock","error":"unknownKey"},"id":"shortcut-r-0070","input":{"fn":"shortcut.parse","in":{"text":"caps-lock+　control+left-option+COMMAND+CAPSLOCK"}},"kind":"random"}
-{"expected":{"about":"ctrl","error":"duplicateModifier"},"id":"shortcut-r-0071","input":{"fn":"shortcut.parse","in":{"text":"ctl​+Ctrl+\ncontrol+i"}},"kind":"random"}
+{"expected":{"about":"ctrl","error":"duplicateModifier"},"id":"shortcut-r-0071","input":{"fn":"shortcut.parse","in":{"text":"\u0085ctl​+Ctrl+\ncontrol+i"}},"kind":"random"}
 {"expected":{"error":"empty"},"id":"shortcut-r-0072","input":{"fn":"shortcut.parse","in":{"text":""}},"kind":"random"}
 {"expected":{"about":"lfn","error":"unknownKey"},"id":"shortcut-r-0073","input":{"fn":"shortcut.parse","in":{"text":"shift+lfn+İ"}},"kind":"random"}
 {"expected":{"about":"command","error":"duplicateModifier"},"id":"shortcut-r-0074","input":{"fn":"shortcut.parse","in":{"text":"META+⌃ +command+　⌘+ARROW_DOWN"}},"kind":"random"}
@@ -288,7 +288,7 @@
 {"expected":{"about":"ctl","error":"duplicateModifier"},"id":"shortcut-r-0083","input":{"fn":"shortcut.parse","in":{"text":" left-command+ctl\t+ctl+4"}},"kind":"random"}
 {"expected":{"about":"option","error":"unknownKey"},"id":"shortcut-r-0084","input":{"fn":"shortcut.parse","in":{"text":"ctrl+SHIFT+option"}},"kind":"random"}
 {"expected":{"about":"rcmd","error":"unknownKey"},"id":"shortcut-r-0085","input":{"fn":"shortcut.parse","in":{"text":"  rcmd+r"}},"kind":"random"}
-{"expected":{"about":"left-caps-lock","error":"unknownKey"},"id":"shortcut-r-0086","input":{"fn":"shortcut.parse","in":{"text":"RIGHT_OPTION+\tcontrol+LEFT-CAPS-LOCK+z"}},"kind":"random"}
+{"expected":{"about":"left-caps-lock","error":"unknownKey"},"id":"shortcut-r-0086","input":{"fn":"shortcut.parse","in":{"text":"RIGHT_OPTION+\tcontrol+LEFT-CAPS-LOCK+\u0085z"}},"kind":"random"}
 {"expected":{"about":"doubleleftacommand","error":"unknownKey"},"id":"shortcut-r-0087","input":{"fn":"shortcut.parse","in":{"text":"doublelefta⌘"}},"kind":"random"}
 {"expected":{"ok":{"gesture":"tap","keyCode":6,"keyName":"z","kind":"keyPress","modifiers":[]}},"id":"shortcut-r-0088","input":{"fn":"shortcut.parse","in":{"text":"z"}},"kind":"random"}
 {"expected":{"about":"rmeta","error":"unknownKey"},"id":"shortcut-r-0089","input":{"fn":"shortcut.parse","in":{"text":" rmeta  +meta+left_control\t+⇪+  q"}},"kind":"random"}
@@ -296,7 +296,7 @@
 {"expected":{"ok":{"gesture":"tap","keyCode":55,"keyName":"left-command","kind":"oneShotModifier","modifiers":[]}},"id":"shortcut-r-0091","input":{"fn":"shortcut.parse","in":{"text":"left-cmd"}},"kind":"random"}
 {"expected":{"ok":{"gesture":"tap","keyCode":7,"keyName":"x","kind":"keyPress","modifiers":[]}},"id":"shortcut-r-0092","input":{"fn":"shortcut.parse","in":{"text":"X"}},"kind":"random"}
 {"expected":{"about":"shiftashiftashiftshift","error":"unknownKey"},"id":"shortcut-r-0093","input":{"fn":"shortcut.parse","in":{"text":"shiftashifta⇧⇧"}},"kind":"random"}
-{"expected":{"about":"ralt","error":"unknownKey"},"id":"shortcut-r-0094","input":{"fn":"shortcut.parse","in":{"text":"command+Ralt+option+4"}},"kind":"random"}
+{"expected":{"about":"ralt","error":"unknownKey"},"id":"shortcut-r-0094","input":{"fn":"shortcut.parse","in":{"text":"command+Ralt+option+\u00854"}},"kind":"random"}
 {"expected":{"ok":{"gesture":"tap","keyCode":59,"keyName":"left-control","kind":"oneShotModifier","modifiers":[]}},"id":"shortcut-r-0095","input":{"fn":"shortcut.parse","in":{"text":"left-control"}},"kind":"random"}
 {"expected":{"about":"lalt","error":"unknownKey"},"id":"shortcut-r-0096","input":{"fn":"shortcut.parse","in":{"text":"⌃+\nLALT+shift+q"}},"kind":"random"}
 {"expected":{"ok":{"gesture":"doubleTap","keyCode":55,"keyName":"left-command","kind":"oneShotModifier","modifiers":[]}},"id":"shortcut-r-0097","input":{"fn":"shortcut.parse","in":{"text":"double-lcommand"}},"kind":"random"}
@@ -311,7 +311,7 @@
 {"expected":{"about":"ctrl","error":"duplicateModifier"},"id":"shortcut-r-0106","input":{"fn":"shortcut.parse","in":{"text":"RIGHT-CTL+option+ctrl　+x"}},"kind":"random"}
 {"expected":{"about":"capslock","error":"duplicateModifier"},"id":"shortcut-r-0107","input":{"fn":"shortcut.parse","in":{"text":" caps lock+caps lock+meta+Ctl+;"}},"kind":"random"}
 {"expected":{"about":"rctrl","error":"unknownKey"},"id":"shortcut-r-0108","input":{"fn":"shortcut.parse","in":{"text":"  rctrl  + +ctrl+ +ropt​+ +ctrl+ +J"}},"kind":"random"}
-{"expected":{"about":"right-capslock","error":"unknownKey"},"id":"shortcut-r-0109","input":{"fn":"shortcut.parse","in":{"text":"right-capslock+command+t"}},"kind":"random"}
+{"expected":{"about":"right-capslock","error":"unknownKey"},"id":"shortcut-r-0109","input":{"fn":"shortcut.parse","in":{"text":"right-capslock\u0085+command+t"}},"kind":"random"}
 {"expected":{"about":"left-command","error":"duplicateModifier"},"id":"shortcut-r-0110","input":{"fn":"shortcut.parse","in":{"text":"meta+Left-command+meta +ralt+opt "}},"kind":"random"}
 {"expected":{"about":"zshift","error":"unknownKey"},"id":"shortcut-r-0111","input":{"fn":"shortcut.parse","in":{"text":" Zshift"}},"kind":"random"}
 {"expected":{"about":"doubleleftshiftleftaa","error":"unknownKey"},"id":"shortcut-r-0112","input":{"fn":"shortcut.parse","in":{"text":"doubleleft⇧leftaa"}},"kind":"random"}
@@ -326,12 +326,12 @@
 {"expected":{"about":"shiftcmdshift","error":"unknownKey"},"id":"shortcut-r-0121","input":{"fn":"shortcut.parse","in":{"text":"⇧cmd⇧"}},"kind":"random"}
 {"expected":{"ok":{"gesture":"tap","keyCode":9,"keyName":"v","kind":"keyPress","modifiers":[]}},"id":"shortcut-r-0122","input":{"fn":"shortcut.parse","in":{"text":"v"}},"kind":"random"}
 {"expected":{"about":"left","error":"unknownKey"},"id":"shortcut-r-0123","input":{"fn":"shortcut.parse","in":{"text":"left+shiftcmd+left_ "}},"kind":"random"}
-{"expected":{"about":"cmd","error":"duplicateModifier"},"id":"shortcut-r-0124","input":{"fn":"shortcut.parse","in":{"text":"right-cmd+⌃+option+CMD+right"}},"kind":"random"}
+{"expected":{"about":"cmd","error":"duplicateModifier"},"id":"shortcut-r-0124","input":{"fn":"shortcut.parse","in":{"text":"right-cmd+⌃+option+CMD+\u0085right"}},"kind":"random"}
 {"expected":{"about":"leftaa-","error":"unknownKey"},"id":"shortcut-r-0125","input":{"fn":"shortcut.parse","in":{"text":"leftaa-"}},"kind":"random"}
 {"expected":{"about":"lcapslock","error":"unknownKey"},"id":"shortcut-r-0126","input":{"fn":"shortcut.parse","in":{"text":"capslock+\nlcapslock+control+SHIFT+c"}},"kind":"random"}
 {"expected":{"about":"right-capslock","error":"unknownKey"},"id":"shortcut-r-0127","input":{"fn":"shortcut.parse","in":{"text":"right-capslock+right_ctl+\nf2 "}},"kind":"random"}
 {"expected":{"ok":{"gesture":"tap","keyCode":50,"keyName":"`","kind":"keyPress","modifiers":["command","capsLock"]}},"id":"shortcut-r-0128","input":{"fn":"shortcut.parse","in":{"text":"\ncmd+Capslock+`"}},"kind":"random"}
-{"expected":{"about":"shift","error":"unknownKey"},"id":"shortcut-r-0129","input":{"fn":"shortcut.parse","in":{"text":"option+⇧"}},"kind":"random"}
+{"expected":{"about":"shift","error":"unknownKey"},"id":"shortcut-r-0129","input":{"fn":"shortcut.parse","in":{"text":"option+⇧\u0085"}},"kind":"random"}
 {"expected":{"about":"ü","error":"unknownKey"},"id":"shortcut-r-0130","input":{"fn":"shortcut.parse","in":{"text":"ü"}},"kind":"random"}
 {"expected":{"about":"leftcmd","error":"unknownKey"},"id":"shortcut-r-0131","input":{"fn":"shortcut.parse","in":{"text":"left cmd"}},"kind":"random"}
 {"expected":{"about":"shiftcmdshiftcommand","error":"unknownKey"},"id":"shortcut-r-0132","input":{"fn":"shortcut.parse","in":{"text":"⇧cmd ⇧⌘+_"}},"kind":"random"}
@@ -357,7 +357,7 @@
 {"expected":{"about":"f0","error":"unknownKey"},"id":"shortcut-r-0152","input":{"fn":"shortcut.parse","in":{"text":"opt+ctrl+SHIFT+caps_lock+F0"}},"kind":"random"}
 {"expected":{"about":"double-日本","error":"unknownKey"},"id":"shortcut-r-0153","input":{"fn":"shortcut.parse","in":{"text":"double-日本"}},"kind":"random"}
 {"expected":{"ok":{"gesture":"tap","keyCode":39,"keyName":"'","kind":"keyPress","modifiers":[]}},"id":"shortcut-r-0154","input":{"fn":"shortcut.parse","in":{"text":"'"}},"kind":"random"}
-{"expected":{"ok":{"gesture":"tap","keyCode":21,"keyName":"4","kind":"keyPress","modifierSides":{"command":"right"},"modifiers":["command"]}},"id":"shortcut-r-0155","input":{"fn":"shortcut.parse","in":{"text":"right-command+\t4"}},"kind":"random"}
+{"expected":{"ok":{"gesture":"tap","keyCode":21,"keyName":"4","kind":"keyPress","modifierSides":{"command":"right"},"modifiers":["command"]}},"id":"shortcut-r-0155","input":{"fn":"shortcut.parse","in":{"text":"right-command+\t4\u0085"}},"kind":"random"}
 {"expected":{"ok":{"gesture":"tap","keyCode":36,"keyName":"return","kind":"keyPress","modifiers":[]}},"id":"shortcut-r-0156","input":{"fn":"shortcut.parse","in":{"text":"enter"}},"kind":"random"}
 {"expected":{"about":"ralt","error":"unknownKey"},"id":"shortcut-r-0157","input":{"fn":"shortcut.parse","in":{"text":"command+⌥+ralt\r\n+​shift+i"}},"kind":"random"}
 {"expected":{"about":"leftcapslock","error":"unknownKey"},"id":"shortcut-r-0158","input":{"fn":"shortcut.parse","in":{"text":"caps-lock+\r\nLEFT CAPSLOCK+​right opt+left"}},"kind":"random"}
@@ -365,7 +365,7 @@
 {"expected":{"ok":{"gesture":"tap","keyCode":58,"keyName":"left-option","kind":"oneShotModifier","modifiers":[]}},"id":"shortcut-r-0160","input":{"fn":"shortcut.parse","in":{"text":"left-option"}},"kind":"random"}
 {"expected":{"about":"alt","error":"duplicateModifier"},"id":"shortcut-r-0161","input":{"fn":"shortcut.parse","in":{"text":"Shift+option+FN +alt +double-double-rshift"}},"kind":"random"}
 {"expected":{"about":"-","error":"unknownKey"},"id":"shortcut-r-0162","input":{"fn":"shortcut.parse","in":{"text":"-+a⇧"}},"kind":"random"}
-{"expected":{"about":"right-capslock","error":"unknownKey"},"id":"shortcut-r-0163","input":{"fn":"shortcut.parse","in":{"text":"opt+Right-capslock+right-alt+control+ up"}},"kind":"random"}
+{"expected":{"about":"right-capslock","error":"unknownKey"},"id":"shortcut-r-0163","input":{"fn":"shortcut.parse","in":{"text":"\u0085opt+Right-capslock+right-alt+control+ up"}},"kind":"random"}
 {"expected":{"about":"caps-lock","error":"unknownKey"},"id":"shortcut-r-0164","input":{"fn":"shortcut.parse","in":{"text":"meta+\nCAPS-LOCK\r\n+\t"}},"kind":"random"}
 {"expected":{"ok":{"gesture":"doubleTap","keyCode":61,"keyName":"right-option","kind":"oneShotModifier","modifiers":[]}},"id":"shortcut-r-0165","input":{"fn":"shortcut.parse","in":{"text":"double-right-alt"}},"kind":"random"}
 {"expected":{"ok":{"gesture":"tap","keyCode":39,"keyName":"'","kind":"keyPress","modifiers":["command"]}},"id":"shortcut-r-0166","input":{"fn":"shortcut.parse","in":{"text":"\r\nmeta​+ +'"}},"kind":"random"}
@@ -375,10 +375,10 @@
 {"expected":{"ok":{"gesture":"tap","keyCode":111,"keyName":"f12","kind":"keyPress","modifiers":["control","capsLock"]}},"id":"shortcut-r-0170","input":{"fn":"shortcut.parse","in":{"text":"capslock+\tctl+\tf12"}},"kind":"random"}
 {"expected":{"about":"-left-zleftleft","error":"unknownKey"},"id":"shortcut-r-0171","input":{"fn":"shortcut.parse","in":{"text":"-left- Zleftleft"}},"kind":"random"}
 {"expected":{"ok":{"gesture":"tap","keyCode":124,"keyName":"right","kind":"keyPress","modifiers":["option","control"]}},"id":"shortcut-r-0172","input":{"fn":"shortcut.parse","in":{"text":"Ctrl+option+arrow-right"}},"kind":"random"}
-{"expected":{"about":"shift","error":"duplicateModifier"},"id":"shortcut-r-0173","input":{"fn":"shortcut.parse","in":{"text":"shift+capslock+\nshift+ctl+r"}},"kind":"random"}
+{"expected":{"about":"shift","error":"duplicateModifier"},"id":"shortcut-r-0173","input":{"fn":"shortcut.parse","in":{"text":"shift\u0085+capslock+\nshift+ctl+r"}},"kind":"random"}
 {"expected":{"ok":{"gesture":"tap","keyCode":27,"keyName":"-","kind":"keyPress","modifiers":[]}},"id":"shortcut-r-0174","input":{"fn":"shortcut.parse","in":{"text":"_"}},"kind":"random"}
 {"expected":{"ok":{"gesture":"tap","keyCode":35,"keyName":"p","kind":"keyPress","modifiers":["option","control","capsLock"]}},"id":"shortcut-r-0175","input":{"fn":"shortcut.parse","in":{"text":"capslock+CTL+option+P"}},"kind":"random"}
-{"expected":{"about":"meta","error":"duplicateModifier"},"id":"shortcut-r-0176","input":{"fn":"shortcut.parse","in":{"text":"meta+meta+⌘+f5"}},"kind":"random"}
+{"expected":{"about":"meta","error":"duplicateModifier"},"id":"shortcut-r-0176","input":{"fn":"shortcut.parse","in":{"text":"meta+meta+⌘\u0085+f5"}},"kind":"random"}
 {"expected":{"about":"left-control","error":"duplicateModifier"},"id":"shortcut-r-0177","input":{"fn":"shortcut.parse","in":{"text":"⇧+CTRL+LEFT-CONTROL+Left-command  +a"}},"kind":"random"}
 {"expected":{"about":"lalt","error":"unknownKey"},"id":"shortcut-r-0178","input":{"fn":"shortcut.parse","in":{"text":"capslock+lalt+\r\né"}},"kind":"random"}
 {"expected":{"about":"rcapslock","error":"unknownKey"},"id":"shortcut-r-0179","input":{"fn":"shortcut.parse","in":{"text":"rcapslock+OPT+SHIFT"}},"kind":"random"}
@@ -407,9 +407,9 @@
 {"expected":{"about":"doublelcommand","error":"unknownKey"},"id":"shortcut-r-0202","input":{"fn":"shortcut.parse","in":{"text":"double lcommand"}},"kind":"random"}
 {"expected":{"ok":{"gesture":"tap","keyCode":61,"keyName":"right-option","kind":"oneShotModifier","modifiers":[]}},"id":"shortcut-r-0203","input":{"fn":"shortcut.parse","in":{"text":" roption "}},"kind":"random"}
 {"expected":{"about":"ralt","error":"unknownKey"},"id":"shortcut-r-0204","input":{"fn":"shortcut.parse","in":{"text":"CMD+ralt+D"}},"kind":"random"}
-{"expected":{"about":"command","error":"duplicateModifier"},"id":"shortcut-r-0205","input":{"fn":"shortcut.parse","in":{"text":"control +command+Shift+command+alt"}},"kind":"random"}
+{"expected":{"about":"command","error":"duplicateModifier"},"id":"shortcut-r-0205","input":{"fn":"shortcut.parse","in":{"text":"control +command+Shift\u0085+command+alt"}},"kind":"random"}
 {"expected":{"about":"right-control","error":"duplicateModifier"},"id":"shortcut-r-0206","input":{"fn":"shortcut.parse","in":{"text":"CTL+right-control+q"}},"kind":"random"}
-{"expected":{"about":"rcontrol","error":"unknownKey"},"id":"shortcut-r-0207","input":{"fn":"shortcut.parse","in":{"text":"RCONTROL\n+ctl+caps lock"}},"kind":"random"}
+{"expected":{"about":"rcontrol","error":"unknownKey"},"id":"shortcut-r-0207","input":{"fn":"shortcut.parse","in":{"text":"RCONTROL\n+ctl+\u0085caps lock"}},"kind":"random"}
 {"expected":{"ok":{"gesture":"tap","keyCode":0,"keyName":"a","kind":"keyPress","modifiers":[]}},"id":"shortcut-r-0208","input":{"fn":"shortcut.parse","in":{"text":"a"}},"kind":"random"}
 {"expected":{"about":"capslock","error":"duplicateModifier"},"id":"shortcut-r-0209","input":{"fn":"shortcut.parse","in":{"text":"capslock+capslock+  cmd"}},"kind":"random"}
 {"expected":{"ok":{"gesture":"tap","keyCode":6,"keyName":"z","kind":"keyPress","modifiers":["option"]}},"id":"shortcut-r-0210","input":{"fn":"shortcut.parse","in":{"text":" Option+z"}},"kind":"random"}
@@ -464,7 +464,7 @@
 {"expected":{"about":"-a\t\tcmdzshift","error":"unknownKey"},"id":"shortcut-r-0259","input":{"fn":"shortcut.parse","in":{"text":" _a\t\tcmdZshift"}},"kind":"random"}
 {"expected":{"about":"left","error":"unknownKey"},"id":"shortcut-r-0260","input":{"fn":"shortcut.parse","in":{"text":"left+-+leftcmdleft"}},"kind":"random"}
 {"expected":{"about":"ralt","error":"unknownKey"},"id":"shortcut-r-0261","input":{"fn":"shortcut.parse","in":{"text":"  ⌃+ralt+META+2　"}},"kind":"random"}
-{"expected":{"about":"right-fn","error":"unknownKey"},"id":"shortcut-r-0262","input":{"fn":"shortcut.parse","in":{"text":"right-fn+caps_lock"}},"kind":"random"}
+{"expected":{"about":"right-fn","error":"unknownKey"},"id":"shortcut-r-0262","input":{"fn":"shortcut.parse","in":{"text":"\u0085right-fn+caps_lock"}},"kind":"random"}
 {"expected":{"ok":{"gesture":"tap","keyCode":45,"keyName":"n","kind":"keyPress","modifierSides":{"command":"right"},"modifiers":["command"]}},"id":"shortcut-r-0263","input":{"fn":"shortcut.parse","in":{"text":"right-command+n"}},"kind":"random"}
 {"expected":{"ok":{"gesture":"tap","keyCode":125,"keyName":"down","kind":"keyPress","modifiers":[]}},"id":"shortcut-r-0264","input":{"fn":"shortcut.parse","in":{"text":"arrow-down "}},"kind":"random"}
 {"expected":{"about":"lctrl","error":"unknownKey"},"id":"shortcut-r-0265","input":{"fn":"shortcut.parse","in":{"text":"lctrl\n+right-alt"}},"kind":"random"}
@@ -474,7 +474,7 @@
 {"expected":{"about":"command","error":"duplicateModifier"},"id":"shortcut-r-0269","input":{"fn":"shortcut.parse","in":{"text":"⌘+control+command+y"}},"kind":"random"}
 {"expected":{"ok":{"gesture":"tap","keyCode":6,"keyName":"z","kind":"keyPress","modifiers":[]}},"id":"shortcut-r-0270","input":{"fn":"shortcut.parse","in":{"text":"Z"}},"kind":"random"}
 {"expected":{"about":"shiftshiftshiftcmdcommand","error":"unknownKey"},"id":"shortcut-r-0271","input":{"fn":"shortcut.parse","in":{"text":" shift shiftshiftcmd⌘\t"}},"kind":"random"}
-{"expected":{"ok":{"gesture":"tap","keyCode":122,"keyName":"f1","kind":"keyPress","modifierSides":{"control":"left"},"modifiers":["option","control"]}},"id":"shortcut-r-0272","input":{"fn":"shortcut.parse","in":{"text":"left-control\r\n+opt+\nf1"}},"kind":"random"}
+{"expected":{"ok":{"gesture":"tap","keyCode":122,"keyName":"f1","kind":"keyPress","modifierSides":{"control":"left"},"modifiers":["option","control"]}},"id":"shortcut-r-0272","input":{"fn":"shortcut.parse","in":{"text":"left-control\r\n+opt+\nf1\u0085"}},"kind":"random"}
 {"expected":{"about":"-commandz-","error":"unknownKey"},"id":"shortcut-r-0273","input":{"fn":"shortcut.parse","in":{"text":"\t\t-⌘Z-"}},"kind":"random"}
 {"expected":{"about":"ctrl","error":"missingKey"},"id":"shortcut-r-0274","input":{"fn":"shortcut.parse","in":{"text":"ctrl"}},"kind":"random"}
 {"expected":{"about":"capslock","error":"missingKey"},"id":"shortcut-r-0275","input":{"fn":"shortcut.parse","in":{"text":"capslock"}},"kind":"random"}
@@ -507,7 +507,7 @@
 {"expected":{"about":"ralt","error":"unknownKey"},"id":"shortcut-r-0302","input":{"fn":"shortcut.parse","in":{"text":"ralt+5"}},"kind":"random"}
 {"expected":{"ok":{"gesture":"tap","keyCode":96,"keyName":"f5","kind":"keyPress","modifiers":["control","shift"]}},"id":"shortcut-r-0303","input":{"fn":"shortcut.parse","in":{"text":"shift+control+f5"}},"kind":"random"}
 {"expected":{"ok":{"gesture":"tap","keyCode":55,"keyName":"left-command","kind":"oneShotModifier","modifiers":[]}},"id":"shortcut-r-0304","input":{"fn":"shortcut.parse","in":{"text":"lcommand"}},"kind":"random"}
-{"expected":{"about":"ralt","error":"unknownKey"},"id":"shortcut-r-0305","input":{"fn":"shortcut.parse","in":{"text":"⌥+ralt+CTL+p"}},"kind":"random"}
+{"expected":{"about":"ralt","error":"unknownKey"},"id":"shortcut-r-0305","input":{"fn":"shortcut.parse","in":{"text":"⌥+\u0085ralt+CTL+p"}},"kind":"random"}
 {"expected":{"about":"double-double-rshift","error":"unknownKey"},"id":"shortcut-r-0306","input":{"fn":"shortcut.parse","in":{"text":"capslock+ +control+ +double-double-rshift"}},"kind":"random"}
 {"expected":{"ok":{"gesture":"doubleTap","keyCode":58,"keyName":"left-option","kind":"oneShotModifier","modifiers":[]}},"id":"shortcut-r-0307","input":{"fn":"shortcut.parse","in":{"text":"DOUBLE_LALT"}},"kind":"random"}
 {"expected":{"ok":{"gesture":"tap","keyCode":55,"keyName":"left-command","kind":"oneShotModifier","modifiers":[]}},"id":"shortcut-r-0308","input":{"fn":"shortcut.parse","in":{"text":"lcmd"}},"kind":"random"}
@@ -544,7 +544,7 @@
 {"expected":{"about":"rcommand","error":"unknownKey"},"id":"shortcut-r-0339","input":{"fn":"shortcut.parse","in":{"text":"ctrl+RIGHT-COMMAND+rcommand+capslock+/"}},"kind":"random"}
 {"expected":{"about":"right-command","error":"duplicateModifier"},"id":"shortcut-r-0340","input":{"fn":"shortcut.parse","in":{"text":"right-ctl+right-command+left_alt　+right-command+3"}},"kind":"random"}
 {"expected":{"ok":{"gesture":"tap","keyCode":42,"keyName":"\\","kind":"keyPress","modifiers":["control"]}},"id":"shortcut-r-0341","input":{"fn":"shortcut.parse","in":{"text":"⌃+\\"}},"kind":"random"}
-{"expected":{"about":"loption","error":"unknownKey"},"id":"shortcut-r-0342","input":{"fn":"shortcut.parse","in":{"text":"\r\n⇪+\r\nALT+loption+opt+3"}},"kind":"random"}
+{"expected":{"about":"loption","error":"unknownKey"},"id":"shortcut-r-0342","input":{"fn":"shortcut.parse","in":{"text":"\r\n⇪+\r\nALT+\u0085loption+opt+3"}},"kind":"random"}
 {"expected":{"ok":{"gesture":"tap","keyCode":5,"keyName":"g","kind":"keyPress","modifiers":[]}},"id":"shortcut-r-0343","input":{"fn":"shortcut.parse","in":{"text":"g"}},"kind":"random"}
 {"expected":{"about":"left-left-cmd","error":"unknownKey"},"id":"shortcut-r-0344","input":{"fn":"shortcut.parse","in":{"text":"capslock+left-left-cmd"}},"kind":"random"}
 {"expected":{"about":"left-fn","error":"unknownKey"},"id":"shortcut-r-0345","input":{"fn":"shortcut.parse","in":{"text":"left-fn+CONTROL+\r\nf10"}},"kind":"random"}
