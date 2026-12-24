@@ -492,8 +492,15 @@ public final class EventTapMonitor: @unchecked Sendable {
         }
 
         autoSpace.cancel()
-        perform(binding.action, trigger: binding.trigger, evidenceEpoch: triggerEvidenceEpoch)
-        consumedKeyDowns.insert(keyCode)
+        let isRepeat = event.getIntegerValueField(.keyboardEventAutorepeat) != 0
+        // Holding the key asks for one switch or one look at the indicator, not one per repeat. A
+        // remapped key repeats like the key it stands for.
+        if !isRepeat || binding.action.type == .sendKey {
+            perform(binding.action, trigger: binding.trigger, evidenceEpoch: triggerEvidenceEpoch)
+        }
+        // A repeat that is the first to match (the modifiers were added while the key was held)
+        // follows a press the app received, so the app must receive the release too.
+        if !isRepeat { consumedKeyDowns.insert(keyCode) }
         return nil
     }
 
@@ -590,7 +597,7 @@ public final class EventTapMonitor: @unchecked Sendable {
             guard let output = action.output else {
                 return
             }
-            postKey(output)
+            (remappedKeyPoster ?? postKey)(output)
         case .disable:
             break
         case .showIndicator:
@@ -901,6 +908,9 @@ public final class EventTapMonitor: @unchecked Sendable {
 
     /// Set by tests to observe the prelude without posting real events.
     var kanaKeyPoster: (() -> Void)?
+
+    /// Set by tests to observe a remap without posting real events.
+    var remappedKeyPoster: ((KeyTrigger) -> Void)?
 
     public static func postKanaKeyEvent() {
         for isDown in [true, false] {

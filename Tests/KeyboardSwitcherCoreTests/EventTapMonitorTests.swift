@@ -176,6 +176,108 @@ final class EventTapMonitorTests: XCTestCase {
         XCTAssertFalse(monitor.handleKeyDownForTesting(freshPress) == nil)
     }
 
+    private func makeRepeat(keyCode: Int, flags: CGEventFlags) -> CGEvent {
+        let event = makeKeyboardEvent(keyCode: keyCode, flags: flags)
+        event.setIntegerValueField(.keyboardEventAutorepeat, value: 1)
+        return event
+    }
+
+    func testAHeldSwitchChordSwitchesOnce() throws {
+        // Option+J belongs to Japanese in the legacy defaults.
+        let service = StubInputSourceService(sources: makeSwitchSources())
+        let monitor = EventTapMonitor(config: .default, inputSources: service)
+        var roles: [InputRole] = []
+        monitor.onSwitch = { role, _ in roles.append(role) }
+
+        XCTAssertNil(monitor.handleKeyDownForTesting(makeKeyboardEvent(keyCode: 38, flags: .maskAlternate)))
+        drainMainQueue()
+        for _ in 0..<5 {
+            XCTAssertNil(monitor.handleKeyDownForTesting(makeRepeat(keyCode: 38, flags: .maskAlternate)))
+            drainMainQueue()
+        }
+
+        XCTAssertEqual(roles, [.japanese])
+        XCTAssertEqual(service.selectedIDs.count, 1)
+    }
+
+    func testAHeldToggleChordSwitchesOnce() throws {
+        let config = try SwitcherConfig.default.replacingToggleBinding(with: ShortcutParser.parse("option+t"), slots: .english, .chinese)
+        let monitor = EventTapMonitor(config: config, inputSources: StubInputSourceService(sources: makeSwitchSources()))
+        var roles: [InputRole] = []
+        monitor.onSwitch = { role, _ in roles.append(role) }
+
+        XCTAssertNil(monitor.handleKeyDownForTesting(makeKeyboardEvent(keyCode: 17, flags: .maskAlternate)))
+        drainMainQueue()
+        for _ in 0..<5 {
+            XCTAssertNil(monitor.handleKeyDownForTesting(makeRepeat(keyCode: 17, flags: .maskAlternate)))
+            drainMainQueue()
+        }
+
+        XCTAssertEqual(roles, [.english])
+    }
+
+    func testAHeldPeekChordPeeksOnce() throws {
+        let config = try SwitcherConfig.default.replacingPeekBinding(with: ShortcutParser.parse("option+p"))
+        let monitor = EventTapMonitor(config: config, inputSources: StubInputSourceService(sources: makeSwitchSources()))
+        var peeks = 0
+        monitor.onPeek = { peeks += 1 }
+
+        XCTAssertNil(monitor.handleKeyDownForTesting(makeKeyboardEvent(keyCode: 35, flags: .maskAlternate)))
+        for _ in 0..<5 {
+            XCTAssertNil(monitor.handleKeyDownForTesting(makeRepeat(keyCode: 35, flags: .maskAlternate)))
+        }
+        drainMainQueue()
+
+        XCTAssertEqual(peeks, 1)
+    }
+
+    /// The letter went to the app before the modifier made it a trigger, so its release must too.
+    func testAddingTheModifierToAHeldLetterNeitherSwitchesNorKeepsTheRelease() throws {
+        let service = StubInputSourceService(sources: makeSwitchSources())
+        let monitor = EventTapMonitor(config: .default, inputSources: service)
+
+        XCTAssertNotNil(monitor.handleKeyDownForTesting(makeKeyboardEvent(keyCode: 38)))
+        for _ in 0..<3 {
+            XCTAssertNil(monitor.handleKeyDownForTesting(makeRepeat(keyCode: 38, flags: .maskAlternate)))
+        }
+        drainMainQueue()
+
+        XCTAssertEqual(service.selectedIDs, [])
+        XCTAssertNotNil(monitor.handleKeyUpForTesting(makeKeyboardEvent(keyCode: 38, keyDown: false)))
+    }
+
+    func testAHeldRemappedKeyKeepsRepeating() throws {
+        let escape = try ShortcutParser.parse("escape")
+        let binding = KeyBinding(trigger: try ShortcutParser.parse("option+j"), action: .sendKey(escape))
+        let monitor = EventTapMonitor(config: SwitcherConfig(bindings: [binding], inputSources: [:]), inputSources: StubInputSourceService())
+        var sent: [KeyTrigger] = []
+        monitor.remappedKeyPoster = { sent.append($0) }
+
+        XCTAssertNil(monitor.handleKeyDownForTesting(makeKeyboardEvent(keyCode: 38, flags: .maskAlternate)))
+        for _ in 0..<5 {
+            XCTAssertNil(monitor.handleKeyDownForTesting(makeRepeat(keyCode: 38, flags: .maskAlternate)))
+        }
+
+        XCTAssertEqual(sent, Array(repeating: escape, count: 6))
+        XCTAssertNil(monitor.handleKeyUpForTesting(makeKeyboardEvent(keyCode: 38, keyDown: false)))
+    }
+
+    func testAChordFiresAgainAfterItsRelease() throws {
+        let config = try SwitcherConfig.default.replacingToggleBinding(with: ShortcutParser.parse("option+t"), slots: .english, .chinese)
+        let monitor = EventTapMonitor(config: config, inputSources: StubInputSourceService(sources: makeSwitchSources()))
+        var roles: [InputRole] = []
+        monitor.onSwitch = { role, _ in roles.append(role) }
+
+        for _ in 0..<2 {
+            XCTAssertNil(monitor.handleKeyDownForTesting(makeKeyboardEvent(keyCode: 17, flags: .maskAlternate)))
+            XCTAssertNil(monitor.handleKeyDownForTesting(makeRepeat(keyCode: 17, flags: .maskAlternate)))
+            XCTAssertNil(monitor.handleKeyUpForTesting(makeKeyboardEvent(keyCode: 17, flags: .maskAlternate, keyDown: false)))
+            drainMainQueue()
+        }
+
+        XCTAssertEqual(roles, [.english, .chinese])
+    }
+
     func testRemapOutputCarriesTheDeviceBitOfItsSide() throws {
         let monitor = EventTapMonitor(config: SwitcherConfig(bindings: [], inputSources: [:]), inputSources: StubInputSourceService())
 
