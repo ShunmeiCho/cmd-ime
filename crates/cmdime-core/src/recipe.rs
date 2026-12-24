@@ -88,7 +88,7 @@ pub enum RecipeProblem {
 
 /// Reads the recipe file entry by entry, so that one bad recipe does not discard the rest.
 pub fn read_file(contents: &str) -> (Vec<Recipe>, Vec<RecipeProblem>) {
-    let parsed = crate::json::parse(contents).ok();
+    let parsed = crate::loose_json::parse(contents);
     let Some(entries) = parsed.as_ref().and_then(|v| v.get("recipes")).and_then(Value::as_array) else {
         return (Vec::new(), vec![RecipeProblem::InvalidFile]);
     };
