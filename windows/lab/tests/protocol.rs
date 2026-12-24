@@ -1,7 +1,11 @@
 mod common;
 
+use std::collections::BTreeSet;
+
 use common::{protocol, protocol_json};
-use lab::protocol::Protocol;
+use lab::model::{Path, Start};
+use lab::protocol::{Cell, HOSTS, OWN, Protocol};
+use lab::report::MIN_N;
 use serde_json::{Value, json};
 
 fn refused(edit: impl Fn(&mut Value)) -> String {
@@ -76,4 +80,53 @@ fn the_protocol_is_the_one_block_of_json_in_a_text() {
     assert!(parse("# Protocol\n".into()).unwrap_err().contains("no block"));
     assert!(parse(format!("# Protocol\n{block}{block}")).unwrap_err().contains("more than one"));
     assert!(parse("# Protocol\n\n```json\n{}\n".into()).unwrap_err().contains("does not end"));
+}
+
+/// The document that is going to be used, not an example.
+const DOCUMENT: &str = include_str!("../PROTOCOL.md");
+
+#[test]
+fn the_document_plans_every_main_cell_and_every_step_of_the_series() {
+    let protocol = Protocol::parse(DOCUMENT).unwrap();
+    let main = protocol.cells.iter().filter(|cell| cell.main).collect::<Vec<_>>();
+    let grid = main.iter().map(|cell| (cell.dims.path, cell.dims.host.as_str())).collect::<BTreeSet<_>>();
+    let wanted = [Path::Message, Path::Profile, Path::Both].into_iter().flat_map(|path| HOSTS.map(|host| (path, host)));
+    assert_eq!(grid, wanted.collect());
+    assert_eq!(main.len(), 15);
+    let same = |cell: &Cell| (cell.dims.source.clone(), cell.dims.target.clone(), cell.dims.state, cell.dims.delay);
+    assert!(main.iter().all(|cell| same(cell) == same(main[0]) && cell.dims.state == Start::Typed));
+
+    let varied = |factor: &str| {
+        let cells = protocol.cells.iter().filter(|cell| cell.factors.iter().any(|varied| varied == factor));
+        let cells = cells.collect::<Vec<_>>();
+        assert!(cells.iter().all(|cell| cell.dims.host == OWN && cell.dims.path == Path::Both), "{factor}");
+        cells
+    };
+    let delays = varied("delay").iter().map(|cell| cell.dims.delay).collect::<BTreeSet<_>>();
+    assert_eq!(delays, BTreeSet::from([0, 50, 200, 500]));
+    let states = varied("state").iter().map(|cell| cell.dims.state).collect::<BTreeSet<_>>();
+    assert_eq!(states, BTreeSet::from([Start::Typed, Start::Fresh, Start::LatinMode]));
+    let directions = varied("direction").iter().map(|cell| cell.direction.as_str()).collect::<BTreeSet<_>>();
+    assert_eq!(directions, BTreeSet::from(["拉丁到中文", "中文到拉丁", "拉丁到日文", "拉丁到俄文"]));
+    assert!(protocol.cells.iter().all(|cell| cell.n >= MIN_N && (cell.main || !cell.factors.is_empty())));
+}
+
+#[test]
+fn the_document_states_the_numbers_it_uses() {
+    let protocol = serde_json::to_value(Protocol::parse(DOCUMENT).unwrap()).unwrap();
+    let section = DOCUMENT.split("\n## Numbers in use\n").nth(1).unwrap().split("\n## ").next().unwrap();
+    let rows = section.lines().filter_map(|line| line.strip_prefix("| `")?.split_once("` | "));
+    let stated = rows.map(|(field, rest)| {
+        let value = rest.split(" | ").next().unwrap().parse::<u64>().unwrap();
+        assert_eq!(protocol.pointer(&format!("/{}", field.replace('.', "/"))), Some(&Value::from(value)), "{field}");
+        field
+    });
+    let single = ["key_gap_ms", "stop_after_bad", "block"].map(str::to_string);
+    let grouped = ["settle", "expand", "bound"].into_iter().flat_map(|group| {
+        let fields = protocol[group].as_object().unwrap();
+        let numbers = fields.iter().filter(|(_, value)| value.is_number());
+        numbers.map(move |(key, _)| format!("{group}.{key}")).collect::<Vec<_>>()
+    });
+    let all = grouped.chain(single).collect::<BTreeSet<_>>();
+    assert_eq!(stated.map(str::to_string).collect::<BTreeSet<_>>(), all);
 }
