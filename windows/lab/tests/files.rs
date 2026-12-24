@@ -56,18 +56,28 @@ fn a_torn_end_line_is_moved_aside_and_its_place_is_marked() {
 
     let before = attempts(&folder.0.join("attempts")).unwrap();
     assert_eq!(quarantine(&folder.0.join("attempts")).unwrap(), ["b1.jsonl:4"]);
-    assert_eq!(&folder.read("bad/b1-2.raw"), torn);
     let text = folder.read("attempts/b1.jsonl");
     let marked = serde_json::from_str::<Value>(text.lines().last().unwrap()).unwrap();
     assert_eq!((&marked["event"], &marked["attempt"]), (&json!("坏行"), &json!("b1-2")));
-    assert_eq!((&marked["file"], &marked["reason"]), (&json!("b1-2.raw"), &json!("torn end line")));
-    assert_eq!(marked["sha256"], sha256(&folder.0.join("bad/b1-2.raw")).unwrap());
+    assert_eq!(marked["reason"], "torn end line");
+    let kept = format!("bad/{}", marked["file"].as_str().unwrap());
+    assert_eq!(&folder.read(&kept), torn);
+    assert_eq!(marked["sha256"], sha256(&folder.0.join(&kept)).unwrap());
     assert_eq!(text.lines().count(), 4);
     assert_eq!(folder.read("attempts/b2.jsonl"), untouched);
 
     let after = attempts(&folder.0.join("attempts")).unwrap();
     assert_eq!(before.counts, after.counts, "it was counted as a bad line before, and still is");
     assert!(quarantine(&folder.0.join("attempts")).unwrap().is_empty(), "nothing is left to move");
+}
+
+#[test]
+fn an_attempt_cannot_name_a_place_outside_the_folder() {
+    let folder = Folder::new("escape");
+    folder.write("attempts/b1.jsonl", [&start("../outside"), &end("../outside")[..70]].concat());
+    quarantine(&folder.0.join("attempts")).unwrap();
+    assert!(!folder.0.join("outside.raw").exists());
+    assert_eq!(fs::read_dir(folder.0.join("bad")).unwrap().count(), 1);
 }
 
 #[test]

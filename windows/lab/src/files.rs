@@ -97,7 +97,9 @@ pub fn quarantine(folder_path: &Path) -> Result<Vec<String>, String> {
                 Line::Unreadable => {
                     let place = format!("{}:{}", name_of(&path), index + 1);
                     let attempt = open.take().ok_or(format!("{place}: unreadable, and no attempt is open there"))?;
-                    let file = format!("{attempt}.raw");
+                    // Not after the attempt: its name came out of the file and could be a path.
+                    let sha256 = digest(line);
+                    let file = format!("{sha256}.raw");
                     fs::create_dir_all(&bad).map_err(|error| error.to_string())?;
                     replace(&bad.join(&file), line)?;
                     let row = BadRow {
@@ -105,7 +107,7 @@ pub fn quarantine(folder_path: &Path) -> Result<Vec<String>, String> {
                         attempt,
                         time: Stamp::now(),
                         file,
-                        sha256: digest(line),
+                        sha256,
                         reason: "torn end line".into(),
                     };
                     let row = serde_json::to_value(row).map_err(|error| error.to_string())?;
