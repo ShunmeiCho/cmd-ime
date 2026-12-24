@@ -151,7 +151,7 @@ fn every_recorded_case_comes_out_the_same_or_is_listed() {
     // Every case that differs, for making EXCEPTIONS.tsv from.
     std::fs::write(evidence("vector-differences.tsv"), differing).expect("a writable folder");
     let shown = wrong.iter().take(20).cloned().collect::<Vec<_>>().join("\n");
-    assert!(wrong.is_empty(), "{} of the recorded cases are wrong, all in {}:\n{shown}", wrong.len(), evidence("").display());
+    assert_eq!(wrong.len(), 0, "recorded cases are wrong, all in {}:\n{shown}", evidence("").display());
 }
 
 #[test]
