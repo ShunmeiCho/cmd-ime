@@ -35,8 +35,12 @@ pub struct Mock {
     pub latin_mode: bool,
     /// The switch reports success and changes nothing.
     pub broken: bool,
+    /// The switch is refused, though it works.
+    pub refused: bool,
     /// Keys do nothing while this source is active.
     pub deaf_to: Option<String>,
+    /// The keys after this switch get lost.
+    pub lost_probe: Option<usize>,
     pub checks: usize,
     /// The focus is gone after so many checks.
     pub lose_focus_at: Option<usize>,
@@ -95,7 +99,9 @@ impl Mock {
     }
 
     fn take(&mut self, scan: u16) {
-        if self.deaf_to.as_ref() == Some(&self.source) {
+        let switches = self.log.iter().filter(|event| matches!(event, Event::Switch(_))).count();
+        let lost = self.source == "zh" && self.lost_probe == Some(switches);
+        if lost || self.deaf_to.as_ref() == Some(&self.source) {
             return;
         }
         let letters = [(0x31, 'n'), (0x17, 'i'), (0x23, 'h'), (0x1e, 'a'), (0x18, 'o'), (0x30, 'b'), (0x2e, 'c')];
@@ -181,7 +187,8 @@ impl Desk for Mock {
             let (api, ret) = (api.into(), ret.into());
             Call { api, ret, last_error: None, args: None, time, done: self.now }
         };
-        let (profile, message) = (call("ActivateProfile", "0x00000000"), call("PostMessageW", "0x1"));
+        let (profile, message) =
+            (call("ActivateProfile", "0x00000000"), call("PostMessageW", if self.refused { "0x0" } else { "0x1" }));
         match path {
             Path::Message => vec![message],
             Path::Profile => vec![profile],

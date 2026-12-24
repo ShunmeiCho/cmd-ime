@@ -54,8 +54,14 @@ impl Lines {
     }
 }
 
+/// A cell of the first round that has nothing yet but what is missing.
 fn job(cell: &str, missing: u32) -> Job {
-    Job { cell: cell.into(), missing, bad_in_a_row: 0 }
+    Job { cell: cell.into(), missing, room: missing + 8, bad_in_a_row: 0 }
+}
+
+/// A cell of the second round, where every decidable attempt counts.
+fn expanded(cell: &str, missing: u32) -> Job {
+    Job { room: missing, ..job(cell, missing) }
 }
 
 /// Self tests that passed for the cells in these hosts, except the one with the Russian layout.
@@ -172,7 +178,33 @@ fn a_cell_is_given_up_after_twenty_bad_attempts_in_a_row_and_the_others_go_on() 
     let stopped = lines.noted("stop_cell");
     assert_eq!((&stopped[0]["version"], &stopped[0]["id"]), (&"7".into(), &"back-lab".into()));
     assert!(stopped[0]["reason"].as_str().unwrap().contains("30 short"));
-    assert_eq!(lines.started_in("A-lab"), 1);
+    assert_eq!(lines.started_in("A-lab"), 9, "nothing comes out there either, which is decidable");
+}
+
+#[test]
+fn an_attempt_that_shows_no_language_is_made_up_for() {
+    let mut desk = Mock { source: "latin".into(), lost_probe: Some(3), ..Mock::default() };
+    let (ended, lines) = go(&mut desk, &[job("C-lab", 30)], NEVER);
+    assert_eq!((ended, lines.started().len()), (Ended::Done, 31));
+    let nothing = lines.ended().iter().filter(|row| row["typing"] == "没出字").count();
+    assert_eq!(nothing, 1);
+
+    // One that is refused every time never gets there, and is not tried for ever.
+    let mut desk = Mock { source: "latin".into(), refused: true, ..Mock::default() };
+    let (ended, lines) = go(&mut desk, &[job("C-lab", 30)], NEVER);
+    assert_eq!((ended, lines.started().len()), (Ended::Done, 38));
+
+    let mut summary = empty_summary();
+    let mut left = |decidable: u32, wide_n: u32| {
+        (summary.cells[0].decidable, summary.cells[0].wide_n) = (decidable, wide_n);
+        let jobs = plan(&protocol(), &summary, &choice());
+        jobs.into_iter().find(|job| job.cell == "A-lab").map(|job| (job.missing, job.room))
+    };
+    assert_eq!(left(0, 0), Some((30, 38)));
+    assert_eq!(left(30, 30), None);
+    assert_eq!(left(30, 29), Some((1, 8)));
+    assert_eq!(left(37, 10), Some((20, 1)));
+    assert_eq!(left(38, 10), None);
 }
 
 #[test]
@@ -220,8 +252,8 @@ fn a_batch_stops_between_attempts_when_its_time_is_up() {
 fn the_plan_asks_for_what_is_missing() {
     let protocol = protocol();
     let mut summary = empty_summary();
-    summary.cells[0].decidable = 12;
-    summary.cells[1].decidable = 30;
+    (summary.cells[0].decidable, summary.cells[0].wide_n) = (12, 12);
+    (summary.cells[1].decidable, summary.cells[1].wide_n) = (30, 30);
     let jobs = plan(&protocol, &summary, &choice());
     assert_eq!(jobs[0], job("A-lab", 18));
     assert_eq!(jobs[1], job("C-lab", 30), "B-own is complete");
@@ -254,7 +286,7 @@ fn the_second_round_expands_failing_and_listed_cells_across_boots() {
     let mut summary = empty_summary();
     let expand = Choice { expand: true, ..choice() };
     // Thirty of the hundred wait for the second boot.
-    assert_eq!(plan(&protocol, &summary, &expand), [job("A-notepad", 70)]);
+    assert_eq!(plan(&protocol, &summary, &expand), [expanded("A-notepad", 70)]);
 
     let (now, yesterday) = (Stamp(60_000_000), Stamp(-86_400_000_000));
     let mut left = |boots: &[(Stamp, u32)]| {
@@ -273,7 +305,7 @@ fn the_second_round_expands_failing_and_listed_cells_across_boots() {
     summary.cells[2].boots = vec![BootCount { boot: now, decidable: 90 }];
     summary.cells[2].decidable = 90;
     summary.cells[2].no_reboot = Some(NoReboot { reference: "Q1".into(), answer: "no reboot".into() });
-    assert!(plan(&protocol, &summary, &expand).contains(&job("C-lab", 10)), "there will be no other boot");
+    assert!(plan(&protocol, &summary, &expand).contains(&expanded("C-lab", 10)), "there will be no other boot");
 }
 
 #[test]

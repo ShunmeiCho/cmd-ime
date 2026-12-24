@@ -204,7 +204,12 @@ used. It answered these questions for that machine, and the self test asks them 
   accessibility support is switched on from the start;
 - the test window comes to the front although the tool runs in a console. Windows lets [the process that
   received the last input][setfront] do it, so the tool first injects a mouse event that moves nothing,
-  and then checks which window is in front.
+  and then checks which window is in front;
+- the whole check before the first key costs 3 to 4 ms in the four other programs: of 200 ms asked for, half
+  of the attempts kept less than 204 ms, and the slowest 214 ms. In the test window it costs nothing;
+- once in 90 attempts Windows Terminal gave nothing to its program for three seconds, and handed the text
+  over while the next attempt typed its baseline. The first attempt then reads 没出字 and the second 无效, so
+  neither passes for a result of the switch.
 
 Still open:
 

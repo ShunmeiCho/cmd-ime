@@ -158,6 +158,13 @@ pub struct Judged {
     pub state: StateResult,
 }
 
+impl Judged {
+    /// It belongs to the wide N: the call succeeded and the text names a language.
+    pub fn counts_as_wide(&self) -> bool {
+        self.call == CallResult::Ok && self.text.names_a_language()
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum SourceKind {
     /// A keyboard layout: only the HKL says which one is active.

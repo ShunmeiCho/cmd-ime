@@ -4,7 +4,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::clock::Stamp;
 use crate::judge::{Calibrated, Expect, judge, keeps_enter, settled_text};
-use crate::model::{CallResult, Judged, Path, Raw, Reading, SourceKind, Start, TextResult, UNREAD, known, reading};
+use crate::model::{Judged, Path, Raw, Reading, SourceKind, Start, TextResult, UNREAD, known, reading};
 use crate::protocol::{HOSTS, Pair, Protocol, readback, says_committed};
 
 /// Attempts in each of the two required groups.
@@ -107,10 +107,6 @@ pub struct TrialRow {
     pub raw: Raw,
 }
 
-fn counts_as_wide(judged: &Judged) -> bool {
-    judged.call == CallResult::Ok && judged.text.names_a_language()
-}
-
 /// All groups are judged alike, the one in the internal latin mode included: the baseline was typed,
 /// and no state is known yet to compare with.
 fn group_expect<'a>(protocol: &'a Protocol, path: Path, host: &'a str, pair: &'a Pair) -> Expect<'a> {
@@ -122,7 +118,7 @@ impl Group {
         let expect = group_expect(protocol, path, host, pair);
         let trials = raws.into_iter().map(|raw| {
             let judged = judge(&raw, &expect);
-            TrialRow { typing: judged.text, wide: counts_as_wide(&judged), raw }
+            TrialRow { typing: judged.text, wide: judged.counts_as_wide(), raw }
         });
         Group { trials: trials.collect(), completed: Stamp::now() }
     }
@@ -132,7 +128,7 @@ impl Group {
         let expect = group_expect(protocol, path, host, pair);
         let judged = self.trials.iter().map(|trial| (trial, judge(&trial.raw, &expect)));
         let judged = judged.map(|(trial, judged)| {
-            let same = trial.typing == judged.text && trial.wide == counts_as_wide(&judged);
+            let same = trial.typing == judged.text && trial.wide == judged.counts_as_wide();
             same.then_some(judged).ok_or("the raw fields of a trial give another verdict than the stored one")
         });
         Ok(judged.collect::<Result<_, _>>()?)
@@ -151,7 +147,7 @@ impl Calibration {
             return Err("the self test typed another probe or read it another way".into());
         }
         let unswitched = self.unswitched.judged(protocol, Path::Pretended, &self.host, pair)?;
-        let old = unswitched.iter().filter(|judged| judged.text == TextResult::Old && counts_as_wide(judged)).count();
+        let old = unswitched.iter().filter(|judged| judged.text == TextResult::Old && judged.counts_as_wide()).count();
         if unswitched.len() != GROUP || old != GROUP {
             return Err(format!("not switched: {old} of {} read as old, {GROUP} wanted", unswitched.len()));
         }

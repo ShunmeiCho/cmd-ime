@@ -7,7 +7,7 @@ use serde_json::{Value, json};
 use crate::clock::Stamp;
 use crate::engine::{Desk, Halt, Trial, attempt};
 use crate::judge::{Calibrated, Expect, judge};
-use crate::model::{END, EndRow, Path, Raw, START, StartRow, TextResult, known};
+use crate::model::{END, EndRow, Judged, Path, Raw, START, StartRow, known};
 use crate::protocol::{Cell, Protocol, readback};
 use crate::report::{CellSummary, Summary};
 
@@ -61,8 +61,10 @@ pub trait Journal {
 #[derive(Clone, Debug, PartialEq)]
 pub struct Job {
     pub cell: String,
-    /// Decidable attempts still wanted.
+    /// Attempts still wanted that count towards the wide N.
     pub missing: u32,
+    /// Decidable attempts that may still be made for them.
+    pub room: u32,
     /// Invalid and undecided attempts that the raw files end with.
     pub bad_in_a_row: u32,
 }
@@ -126,17 +128,27 @@ pub struct Plan {
 pub fn plan(protocol: &Protocol, summary: &Summary, choice: &Choice) -> Plan {
     let jobs = protocol.cells.iter().filter(|cell| choice.takes(cell)).filter_map(|cell| {
         let row = summary.cells.iter().find(|row| row.cell == cell.dims)?;
-        let missing = missing(protocol, row, cell, choice);
-        (missing > 0).then(|| Job { cell: cell.dims.id.clone(), missing, bad_in_a_row: row.bad_in_a_row })
+        let (missing, room) = left(protocol, row, cell, choice);
+        let id = cell.dims.id.clone();
+        (missing > 0 && room > 0).then_some(Job { cell: id, missing, room, bad_in_a_row: row.bad_in_a_row })
     });
     let (given_up, jobs) = jobs.partition(|job| job.bad_in_a_row >= protocol.stop_after_bad);
     Plan { jobs, given_up }
 }
 
-fn missing(protocol: &Protocol, row: &CellSummary, cell: &Cell, choice: &Choice) -> u32 {
-    if !choice.expand {
-        return cell.n.saturating_sub(row.decidable);
+/// The attempts still wanted, and how many decidable ones may be made for them.
+fn left(protocol: &Protocol, row: &CellSummary, cell: &Cell, choice: &Choice) -> (u32, u32) {
+    if choice.expand {
+        let missing = missing_in_this_boot(protocol, row, cell, choice);
+        return (missing, missing);
     }
+    // What shows no language is made up for, up to a quarter more than planned. A cell that loses more
+    // than that has no conclusion anyway.
+    let most = cell.n + cell.n.div_ceil(4);
+    (cell.n.saturating_sub(row.wide_n), most.saturating_sub(row.decidable))
+}
+
+fn missing_in_this_boot(protocol: &Protocol, row: &CellSummary, cell: &Cell, choice: &Choice) -> u32 {
     if !protocol.expands(cell, row.wide_fail > 0) {
         return 0;
     }
@@ -179,13 +191,14 @@ pub enum Ended {
 
 struct Progress {
     missing: u32,
+    room: u32,
     starts_left: u32,
     bad_in_a_row: u32,
 }
 
 impl Progress {
     fn goes_on(&self) -> bool {
-        self.missing > 0 && self.starts_left > 0
+        self.missing > 0 && self.room > 0 && self.starts_left > 0
     }
 }
 
@@ -221,7 +234,8 @@ impl Batch<'_> {
             .filter_map(|job| {
                 let left = Progress {
                     missing: job.missing,
-                    // Room for attempts that turn out invalid, but not for ever.
+                    room: job.room,
+                    // Enough for attempts that turn out invalid, but not for ever.
                     starts_left: 2 * job.missing + self.protocol.stop_after_bad,
                     bad_in_a_row: job.bad_in_a_row,
                 };
@@ -236,7 +250,7 @@ impl Batch<'_> {
             }
             todo.reverse();
         }
-        todo.retain(|(_, progress)| progress.missing > 0);
+        todo.retain(|(_, progress)| progress.missing > 0 && progress.room > 0);
         let mut short = todo.into_iter().map(|(cell, _)| cell.dims.id.clone()).collect::<Vec<_>>();
         short.sort_unstable();
         Ok(if short.is_empty() { Ended::Done } else { Ended::Incomplete(short) })
@@ -264,12 +278,13 @@ impl Batch<'_> {
                 return Ok(Some(Ended::OutOfTime));
             }
             progress.starts_left -= 1;
-            let text = match self.one(cell, calibration, calibrated)? {
-                Ok(text) => text,
+            let judged = match self.one(cell, calibration, calibrated)? {
+                Ok(judged) => judged,
                 Err(ended) => return Ok(Some(ended)),
             };
-            if text.decidable() {
-                progress.missing -= 1;
+            if judged.text.decidable() {
+                progress.missing -= u32::from(judged.counts_as_wide());
+                progress.room -= 1;
                 progress.bad_in_a_row = 0;
             } else {
                 progress.bad_in_a_row += 1;
@@ -305,7 +320,7 @@ impl Batch<'_> {
         cell: &Cell,
         calibration: &str,
         calibrated: &Calibrated,
-    ) -> Result<Result<TextResult, Ended>, String> {
+    ) -> Result<Result<Judged, Ended>, String> {
         self.sequence += 1;
         let id = format!("{}-{:05}", self.identity.batch, self.sequence);
         let dims = &cell.dims;
@@ -343,14 +358,14 @@ impl Batch<'_> {
             interactive: start.interactive,
             ..Expect::new(self.protocol, dims.path, dims.state, &dims.host, pair, calibrated.clone())
         };
-        let text = self.record(&start, raw, &expect)?;
+        let judged = self.record(&start, raw, &expect)?;
         Ok(match ended {
             Some(ended) => Err(ended),
-            None => Ok(text),
+            None => Ok(judged),
         })
     }
 
-    fn record(&mut self, start: &StartRow, raw: Raw, expect: &Expect) -> Result<TextResult, String> {
+    fn record(&mut self, start: &StartRow, raw: Raw, expect: &Expect) -> Result<Judged, String> {
         let judged = judge(&raw, expect);
         let end = EndRow {
             event: END.into(),
@@ -362,7 +377,7 @@ impl Batch<'_> {
             raw,
         };
         self.journal.write(&line(&end)?)?;
-        Ok(judged.text)
+        Ok(judged)
     }
 }
 
