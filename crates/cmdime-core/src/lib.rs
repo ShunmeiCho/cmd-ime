@@ -7,6 +7,7 @@ pub mod gesture;
 pub mod herdr;
 pub mod json;
 pub mod language_names;
+pub mod loose_json;
 pub mod matcher;
 pub mod memory;
 pub mod model;
