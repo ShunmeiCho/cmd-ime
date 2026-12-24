@@ -1052,17 +1052,17 @@ final class AppModel: ObservableObject {
     func startUpdateReminder() {
         runUpdateReminderIfDue()
         updateReminderTimer = Timer.scheduledTimer(withTimeInterval: 60 * 60, repeats: true) { [weak self] _ in
-            MainActor.assumeIsolated { self?.runUpdateReminderIfDue() }
+            MainActor.assumeIsolated { self?.runUpdateReminderIfDue(isHourly: true) }
         }
     }
 
-    private func runUpdateReminderIfDue() {
+    private func runUpdateReminderIfDue(isHourly: Bool = false) {
         guard !updateStatus.isChecking else { return }
         let currentVersion = Self.currentVersion
         Task {
             // A failed background check stays quiet; the hourly timer brings the next one.
             guard let result = await updateReminderCheck.runIfDue(
-                now: Date(), state: reminderState,
+                isHourly: isHourly, now: Date(), state: reminderState,
                 check: { try await self.updates.check(currentVersion: currentVersion) },
                 answered: { UserDefaults.standard.set(Date(), forKey: ReminderKey.lastCheck) }
             ), result.isUpdateAvailable,

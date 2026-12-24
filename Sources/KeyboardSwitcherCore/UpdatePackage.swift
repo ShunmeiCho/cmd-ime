@@ -92,21 +92,27 @@ public enum UpdateReminderPolicy {
 @MainActor
 public final class UpdateReminderCheck {
     private var isRunning = false
+    private var lastOneFailed = false
 
     public init() {}
 
     /// Runs `check` when one is due, and `answered` right after it returns. Nil when none was due,
-    /// one is still running, or this one failed; after a failure the next call tries again.
+    /// one is still running, or this one failed. After a failure only the hourly call tries again,
+    /// not one made because a setting changed.
     public func runIfDue<Answer: Sendable>(
+        isHourly: Bool,
         now: Date,
         state: UpdateReminderState,
         check: @MainActor () async throws -> Answer,
         answered: () -> Void
     ) async -> Answer? {
-        guard !isRunning, UpdateReminderPolicy.shouldCheck(now: now, state: state) else { return nil }
+        guard !isRunning, isHourly || !lastOneFailed,
+              UpdateReminderPolicy.shouldCheck(now: now, state: state) else { return nil }
         isRunning = true
         defer { isRunning = false }
+        lastOneFailed = true
         guard let answer = try? await check() else { return nil }
+        lastOneFailed = false
         answered()
         return answer
     }
