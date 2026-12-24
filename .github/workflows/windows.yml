@@ -76,6 +76,17 @@ jobs:
       - name: Install the missing editor
         run: choco install vscode --yes --no-progress --limit-output
 
+      # The terminal of the system runs there already, elevated, and an elevated window takes in every
+      # new one. A copy of its own does not ask it.
+      - name: Unpack a terminal
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release download --repo microsoft/terminal --pattern '*_x64.zip' --output terminal.zip
+          Expand-Archive terminal.zip unpacked
+          mkdir programs/Microsoft
+          Move-Item unpacked/terminal-* programs/Microsoft/WindowsApps
+
       - name: Add the input sources
         shell: powershell
         run: |
@@ -105,12 +116,25 @@ jobs:
               Start-Sleep 5
             }
           }
+          $env:LOCALAPPDATA = "$PWD/programs"
           ./lab.exe selftest --machine runner --protocol windows/lab/PROTOCOL.md --folder trial
           exit $LASTEXITCODE
 
-      - name: A few attempts
+      - name: A few attempts of every cell
         if: ${{ !cancelled() }}
-        run: ./lab.exe run --minutes 10 --protocol windows/lab/PROTOCOL.md --selftests trial --attempts trial/attempts
+        run: |
+          $env:LOCALAPPDATA = "$PWD/programs"
+          $files = '--protocol', 'windows/lab/PROTOCOL.md', '--selftests', 'trial', '--attempts', 'trial/attempts'
+          ./lab.exe run --minutes 25 @files
+          ./lab.exe run --minutes 15 --resume --group delay,state,direction @files
+
+      - name: Nothing is left behind
+        if: ${{ !cancelled() }}
+        run: |
+          $left = Get-Process lab, notepad, msedge, Code, WindowsTerminal -ErrorAction Ignore |
+            Where-Object { $_.Path -notlike "$env:ProgramFiles\WindowsApps\*" }
+          $left | Group-Object Name -NoElement
+          exit $left.Count
 
       - name: Report
         if: ${{ !cancelled() }}
