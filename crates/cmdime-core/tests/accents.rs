@@ -3,6 +3,8 @@
 //! Each test repeats the recorded cases it names.
 
 use cmdime_core::api::call;
+use cmdime_core::model::Config;
+use cmdime_core::rules::{ProgramRule, RuleTarget, WebsiteRule};
 use serde_json::{Value, json};
 
 const COMPOSED: &str = "caf\u{e9}";
@@ -182,6 +184,33 @@ fn a_website_rule_is_replaced_and_removed_whichever_way_it_is_written() {
         assert_eq!(rules_after("rules.setWebsite", json!({ "config": config, "rule": rule }), "websiteRules"), json!([rule]));
         // rules-m-0296, rules-m-0298
         assert_eq!(rules_after("rules.removeWebsite", json!({ "config": config, "domain": given }), "websiteRules"), json!([]));
+    }
+}
+
+#[test]
+fn a_settings_file_with_a_rule_written_both_ways_has_it_once() {
+    for (first, second) in BOTH_WAYS {
+        let mut config =
+            settings("/programRules", json!([{ "name": first, "kind": "keep" }, { "name": second, "kind": "slot", "slot": "english" }]));
+        let website =
+            |name: &str, kind: &str| json!({ "match": "domain", "domain": format!("{name}.com"), "subdomains": true, "kind": kind });
+        let mut later = website(second, "slot");
+        later["slot"] = json!("english");
+        config["websiteRules"] = json!([website(first, "keepAsIs"), later]);
+        for list in ["programRules", "websiteRules"] {
+            let last = json!([config[list][1]]);
+            assert_eq!(rules_after("config.migrated", json!({ "config": config }), list), last);
+        }
+    }
+}
+
+#[test]
+fn a_rule_is_looked_up_whichever_way_it_is_written() {
+    for (kept, asked) in BOTH_WAYS {
+        let config = Config::default()
+            .setting_program_rule(ProgramRule::new(kept, RuleTarget::KeepAsIs))
+            .setting_website_rule(WebsiteRule::new(kept, RuleTarget::KeepAsIs));
+        assert!(config.program_rule(asked).is_some() && config.website_rule(asked).is_some());
     }
 }
 
