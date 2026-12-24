@@ -21,9 +21,18 @@ index e14287f..cfb0245 100644
      public static var bundleIDs: Set<String> { Set(engines.keys) }
  
 diff --git a/Sources/KeyboardSwitcherCore/EventTapMonitor.swift b/Sources/KeyboardSwitcherCore/EventTapMonitor.swift
-index 3c8c6c7..d2e3782 100644
+index 3c8c6c7..9303db8 100644
 --- a/Sources/KeyboardSwitcherCore/EventTapMonitor.swift
 +++ b/Sources/KeyboardSwitcherCore/EventTapMonitor.swift
+@@ -61,7 +61,7 @@ public final class EventTapMonitor: @unchecked Sendable {
+     private var consumedKeyDowns = Set<Int>()
+     private var resolvedSources: [InputRole: InputSourceInfo] = [:]
+     private var sourceSnapshot: [InputSourceInfo]?
+-    private var pendingSingleTapTimer: Timer?
++    var pendingSingleTapTimer: Timer?
+     private let eventTapConfirmationRetryDelays: [TimeInterval] = [0.01]
+     /// Physically held one-shot modifier keys, tracked per keyCode so a left/right
+     /// release is not misread while the sibling key keeps the aggregate flag set.
 @@ -69,9 +69,9 @@ public final class EventTapMonitor: @unchecked Sendable {
      /// Bumped on every switch request; a switch whose generation is no longer
      /// current abandons its pending start and confirmation retries.

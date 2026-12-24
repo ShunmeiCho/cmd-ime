@@ -10,7 +10,7 @@ final class RecordShortcut: XCTestCase {
 
     func testRecord() throws {
         try requireRecording()
-        let recording = Recording(className: "快捷键", file: "shortcut.jsonl", prefix: "shortcut",
+        let recording = Recording(className: "快捷键（文字与触发键互转）", file: "shortcut.jsonl", prefix: "shortcut",
                                   recorder: "crates/recorder/ShortcutRecorder.swift", seed: Self.seed)
         var random = Random(seed: Self.seed)
         let tables = recordTables(recording)

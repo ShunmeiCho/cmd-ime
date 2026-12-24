@@ -298,6 +298,15 @@ final class Recording {
 
     var constantRows: Int { constants.count }
 
+    /// Every file in crates/recorder with its sha256, so a header names all the code behind it.
+    private static func recorderFiles() -> [String: J] {
+        let folder = Place.newTree.appendingPathComponent("crates/recorder")
+        let names = try! FileManager.default.contentsOfDirectory(atPath: folder.path).filter { !$0.hasPrefix(".") }
+        return Dictionary(uniqueKeysWithValues: names.map {
+            ("crates/recorder/\($0)", J.string(sha256(of: folder.appendingPathComponent($0))))
+        })
+    }
+
     func save() {
         guard let folder = Place.vectors else { return }
         let recorderURL = Place.newTree.appendingPathComponent(recorder)
@@ -312,6 +321,7 @@ final class Recording {
             "support_sha256": .string(sha256(of: Place.newTree.appendingPathComponent(supportPath))),
             "visibility_patch": .string(patchPath),
             "patch_sha256": .string(sha256(of: Place.newTree.appendingPathComponent(patchPath))),
+            "recorder_files": .object(Self.recorderFiles()),
             "seed": .int(Int(seed)),
             "count": .int(lines.count),
             "test": .string("every_recorded_case_comes_out_the_same_or_is_listed"),
