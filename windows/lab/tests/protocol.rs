@@ -80,6 +80,8 @@ fn the_protocol_is_the_one_block_of_json_in_a_text() {
     assert!(parse("# Protocol\n".into()).unwrap_err().contains("no block"));
     assert!(parse(format!("# Protocol\n{block}{block}")).unwrap_err().contains("more than one"));
     assert!(parse("# Protocol\n\n```json\n{}\n".into()).unwrap_err().contains("does not end"));
+    // Git may check a text out with the line ends of Windows.
+    assert!(parse(format!("# Protocol\n{block}").replace('\n', "\r\n")).is_ok());
 }
 
 /// The document that is going to be used, not an example.

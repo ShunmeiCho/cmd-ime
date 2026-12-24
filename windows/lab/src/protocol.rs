@@ -156,7 +156,9 @@ pub fn scan_code(key: &str) -> Option<u16> {
 impl Protocol {
     /// Takes the JSON itself, or a Markdown text with exactly one block of it.
     pub fn parse(text: &str) -> Result<Protocol, String> {
-        let json = if text.trim_start().starts_with('{') { text } else { only_block(text)? };
+        // Git may have given the text the line ends of Windows.
+        let text = text.replace("\r\n", "\n");
+        let json = if text.trim_start().starts_with('{') { &text } else { only_block(&text)? };
         let protocol: Protocol = serde_json::from_str(json).map_err(|error| error.to_string())?;
         protocol.check()?;
         Ok(protocol)
