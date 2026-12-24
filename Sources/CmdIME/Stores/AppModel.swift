@@ -247,7 +247,7 @@ final class AppModel: ObservableObject {
     }
 
     /// Picks up config.json edits made outside the app (`keyboardctl`, an editor, an import).
-    /// The app's own saves read back as unchanged and do nothing.
+    /// The app's own saves read back as unchanged, which leaves nothing to apply.
     func reloadConfigFromDisk() {
         // An import writes config.json before its themes, fonts and recipes and makes them
         // live together when it ends; reading now would apply half of it.
@@ -259,7 +259,7 @@ final class AppModel: ObservableObject {
         notices.configReloaded(decision)
         switch decision {
         case .unchanged:
-            return
+            syncSystemInputIndicator()
         case .unreadable:
             // Kept as is: a later save here copies the file aside before replacing it.
             if let failure = notices.failure { statusText = failure }

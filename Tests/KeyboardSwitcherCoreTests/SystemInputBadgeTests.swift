@@ -176,6 +176,23 @@ final class SystemInputBadgeTests: XCTestCase {
         XCTAssertNil(notes.object(forKey: SystemInputBadge.NoteKey.legacyMark))
     }
 
+    /// Quitting for good, or a macOS where CmdIME leaves the badge alone, may be the first look at it.
+    func testAValueTheUserChangedSurvivesAQuitOrAnUpgradeInBetween() throws {
+        for lookInBetween: (SystemInputBadge) throws -> Void in [
+            { try $0.restoreBeforeQuitting() }, { try $0.sync(bubbleOn: true) },
+        ] {
+            let preference = FakePreference()
+            let notes = FakeNotes()
+            try badge("26.4", preference, notes).sync(bubbleOn: true)
+            preference.storedValue = true
+
+            try lookInBetween(badge("27.0", preference, notes))
+            try badge("27.2", preference, notes).sync(bubbleOn: true)
+
+            assertSame(preference.storedValue, true)
+        }
+    }
+
     func testTurningTheBubbleOffAndOnHandsTheBadgeBackToCmdIME() throws {
         let preference = FakePreference()
         let notes = FakeNotes()

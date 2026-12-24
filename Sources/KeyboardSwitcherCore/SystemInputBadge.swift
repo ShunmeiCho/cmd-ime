@@ -53,15 +53,16 @@ public final class SystemInputBadge {
     /// (`SystemInputIndicator.hidesBadge`) this undoes what an earlier CmdIME wrote.
     public func sync(bubbleOn: Bool) throws {
         if !bubbleOn { notes.removeObject(forKey: NoteKey.leftToUser) }
-        try apply(hiding: bubbleOn && SystemInputIndicator.hidesBadge(on: version))
+        try apply(hiding: bubbleOn && SystemInputIndicator.hidesBadge(on: version), bubbleOn: bubbleOn)
     }
 
     /// CmdIME is quitting for good: the user gets the badge back, the bubble's setting stays.
     public func restoreBeforeQuitting() throws {
-        try apply(hiding: false)
+        // A note from CmdIME means the bubble is on: turning it off takes the note away.
+        try apply(hiding: false, bubbleOn: true)
     }
 
-    private func apply(hiding: Bool) throws {
+    private func apply(hiding: Bool, bubbleOn: Bool) throws {
         let stored = preference.storedValue
         let hasNote = notes.object(forKey: NoteKey.before) != nil
             || (notes.object(forKey: NoteKey.legacyMark) as? NSNumber)?.boolValue == true
@@ -69,7 +70,8 @@ public final class SystemInputBadge {
         let isOurs = hasNote && Self.isSame(stored, false)
         if hasNote, !isOurs {
             forgetOriginal()
-            if hiding { notes.set(true, forKey: NoteKey.leftToUser) }
+            // Noted whether or not this run hides the badge: the next launch, or the next macOS, may.
+            if bubbleOn { notes.set(true, forKey: NoteKey.leftToUser) }
         }
         let action = SystemInputIndicator.sync(
             bubbleOn: hiding && notes.object(forKey: NoteKey.leftToUser) == nil,
