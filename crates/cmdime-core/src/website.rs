@@ -50,7 +50,9 @@ pub fn host_of(address: &Address) -> Option<String> {
 
 /// The shortest standard spelling of an IPv6 address, none when it is not one.
 pub fn canonical_ipv6(host: &str) -> Option<String> {
-    let address: Ipv6Addr = host.parse().ok()?;
+    // inet_pton reads a zone (%en0) and leaves it out; only a link-local address with the name of an
+    // interface the machine has gets that interface's number in its second word, which no core can know.
+    let address: Ipv6Addr = host.split('%').next()?.parse().ok()?;
     let words = address.segments();
     let [.., a, b] = words;
     // The C library writes an address in the old IPv4-compatible range with dots only when its zero
