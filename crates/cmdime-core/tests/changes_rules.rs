@@ -348,6 +348,23 @@ fn c4_a_title_drawn_by_herdr_is_still_recognised() {
     assert_eq!(machine_shown("mac: editor"), Value::Null, "this machine");
 }
 
+// C5: terminals that open web links
+
+#[test]
+fn c5_a_terminal_that_opens_web_links_is_not_a_browser() {
+    let iterm = ok("catalog.app", json!({ "app": "com.googlecode.iterm2", "schemes": ["http", "https", "ftp", "ssh"] }));
+    assert_eq!(iterm["isTerminal"], true);
+    assert_eq!(iterm["isBrowser"], false);
+}
+
+#[test]
+fn c5_a_browser_not_listed_is_still_read() {
+    let browser = ok("catalog.app", json!({ "app": "com.example.browser", "schemes": ["http", "https"] }));
+    assert_eq!(browser["isBrowser"], true);
+    let editor = ok("catalog.app", json!({ "app": "com.example.editor", "schemes": ["editor"] }));
+    assert_eq!(editor["isBrowser"], false);
+}
+
 // T2: what this version does not know
 
 #[test]

@@ -337,6 +337,18 @@ fn b4_a_remap_onto_another_trigger_does_not_set_it_off() {
     assert_eq!(press_and_post(&bindings, f6), [1], "pressed by hand it is a trigger as before");
 }
 
+#[test]
+fn b4_a_modifier_the_app_moves_itself_is_not_a_tap() {
+    let bindings = [switch(tap(LEFT_COMMAND_KEY), "japanese")];
+    let steps = [flags(LEFT_COMMAND_KEY, LEFT_COMMAND, 1.0), flags(LEFT_COMMAND_KEY, 0, 1.05)];
+    assert_eq!(fired(&bindings, &steps), [NOTHING, vec![0]]);
+    let own = steps.map(|mut step| {
+        step["own"] = json!(true);
+        step
+    });
+    assert_eq!(fired(&bindings, &own), vec![NOTHING; 2]);
+}
+
 // T1: the times events carry
 
 #[test]
