@@ -192,7 +192,9 @@ impl Extra {
 
     /// Adds these fields to an object about to be written; a known field already there stands.
     pub fn add_to(&self, object: &mut Object) {
-        let _ = object;
+        for (key, value) in &self.0 {
+            object.entry(key.clone()).or_insert_with(|| value.clone());
+        }
     }
 }
 

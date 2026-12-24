@@ -769,9 +769,15 @@ impl Config {
             auto_space: f.or("autoSpaceBetweenChineseAndEnglish", false)?,
             bindings,
             input_sources: f.need("inputSources")?,
-            kept: Kept::default(),
+            kept: Kept {
+                fields: f.rest(&KNOWN_FIELDS),
+                bindings: unread_bindings,
+                app_rules: unread_app_rules,
+                website_rules: unread_website_rules,
+                program_rules: unread_program_rules,
+                launcher,
+            },
         };
-        let _ = (unread_bindings, unread_app_rules, unread_website_rules, unread_program_rules, launcher, KNOWN_FIELDS);
         Ok((config, unread_count))
     }
 }
