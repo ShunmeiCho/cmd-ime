@@ -3,7 +3,7 @@
 
 use crate::auto_space::{self, Before, Direction};
 use crate::catalog;
-use crate::gesture::{Arbiter, EventKind, Fate, Fired, Interruption, KeyEvent};
+use crate::gesture::{Arbiter, EventKind, Fate, Fired, KeyEvent};
 use crate::herdr::{self, Machine};
 use crate::json::{Fields, Json, Object, ReadError, ReadResult};
 use crate::language_names;
@@ -544,9 +544,7 @@ fn gesture_step(arbiter: &mut Arbiter, f: Fields<'_>) -> Answer {
             "bindings" => arbiter.set_bindings(f.need("bindings")?, f.or("startsEpoch", true)?),
             "click" => arbiter.pointer_used(true),
             "scroll" => arbiter.pointer_used(false),
-            "tapReenabled" => arbiter.interrupted(Interruption::TapReenabled),
-            "wake" => arbiter.interrupted(Interruption::Wake),
-            "unlock" => arbiter.interrupted(Interruption::Unlock),
+            "tapReenabled" | "wake" | "unlock" => arbiter.interrupted(),
             "stop" => arbiter.stop(),
             "armSpace" => {
                 let generation = arbiter.auto_space.arm(f.need("direction")?);

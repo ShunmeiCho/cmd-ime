@@ -77,12 +77,6 @@ public struct Verdict: Equatable, Sendable {
 
 /// The gesture decisions of one listener. Safe from any thread: the core lets one call in at a time.
 public final class Arbiter: Sendable {
-    public enum Interruption: UInt8, Sendable {
-        case tapReenabled = 0
-        case wake = 1
-        case unlock = 2
-    }
-
     private let number = cmdime_arbiter_new()
 
     public init() {}
@@ -137,9 +131,9 @@ public final class Arbiter: Sendable {
         cmdime_arbiter_set_capturing(number, isCapturing)
     }
 
-    /// Events may have been missed.
-    public func interrupted(by interruption: Interruption) {
-        cmdime_arbiter_interrupted(number, interruption.rawValue)
+    /// Events may have gone by unseen: the tap was off, the Mac slept or the screen was locked.
+    public func interrupted() {
+        cmdime_arbiter_interrupted(number)
     }
 
     public func stop() {

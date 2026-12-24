@@ -77,8 +77,8 @@ bool cmdime_arbiter_watches_pointer(uint64_t arbiter);
 CmdimeVerdict cmdime_arbiter_pointer_used(uint64_t arbiter, bool is_click);
 // The settings window records a shortcut, or stopped.
 void cmdime_arbiter_set_capturing(uint64_t arbiter, bool is_capturing);
-// Events may have been missed: 0 the tap is on again, 1 the Mac woke, 2 the screen was unlocked.
-void cmdime_arbiter_interrupted(uint64_t arbiter, uint8_t by);
+// Events may have gone by unseen: the tap was off, the machine slept or the screen was locked.
+void cmdime_arbiter_interrupted(uint64_t arbiter);
 void cmdime_arbiter_stop(uint64_t arbiter);
 void cmdime_arbiter_seed_caps_lock(uint64_t arbiter, bool is_on);
 // A trigger switch crossed into Latin (0) or into Chinese (1). Gives the number to report what is

@@ -6,7 +6,7 @@
 //! instead of read.
 
 use cmdime_core::auto_space::{Before, Direction, Phase};
-use cmdime_core::gesture::{Arbiter, EventKind, Fate, Fired, Interruption, KeyEvent, Verdict};
+use cmdime_core::gesture::{Arbiter, EventKind, Fate, Fired, KeyEvent, Verdict};
 use cmdime_core::json::Json;
 use cmdime_core::model::Binding;
 use std::collections::BTreeMap;
@@ -258,15 +258,10 @@ pub extern "C" fn cmdime_arbiter_set_capturing(arbiter: u64, is_capturing: bool)
     with(arbiter, (), |a| a.set_capturing(is_capturing));
 }
 
-/// Events may have been missed: 0 the tap is on again, 1 the Mac woke, 2 the screen was unlocked.
+/// Events may have gone by unseen: the tap was off, the machine slept or the screen was locked.
 #[unsafe(no_mangle)]
-pub extern "C" fn cmdime_arbiter_interrupted(arbiter: u64, by: u8) {
-    let by = match by {
-        0 => Interruption::TapReenabled,
-        1 => Interruption::Wake,
-        _ => Interruption::Unlock,
-    };
-    with(arbiter, (), |a| a.interrupted(by));
+pub extern "C" fn cmdime_arbiter_interrupted(arbiter: u64) {
+    with(arbiter, (), Arbiter::interrupted);
 }
 
 #[unsafe(no_mangle)]

@@ -61,19 +61,21 @@ pub mod flags {
 
 pub const CAPS_LOCK_KEY: i64 = 57;
 
-/// Which modifier a macOS key code is, for the keys that can be tapped on their own.
+/// The macOS key codes of the keys that can be tapped on their own.
+const MODIFIER_KEYS: [(i64, Modifier, Side); 8] = [
+    (54, Modifier::Command, Side::Right),
+    (55, Modifier::Command, Side::Left),
+    (58, Modifier::Option, Side::Left),
+    (61, Modifier::Option, Side::Right),
+    (59, Modifier::Control, Side::Left),
+    (62, Modifier::Control, Side::Right),
+    (56, Modifier::Shift, Side::Left),
+    (60, Modifier::Shift, Side::Right),
+];
+
+/// Which modifier a key is, none for a key that cannot be tapped on its own.
 pub fn modifier_key(key_code: i64) -> Option<(Modifier, Side)> {
-    Some(match key_code {
-        54 => (Modifier::Command, Side::Right),
-        55 => (Modifier::Command, Side::Left),
-        58 => (Modifier::Option, Side::Left),
-        61 => (Modifier::Option, Side::Right),
-        59 => (Modifier::Control, Side::Left),
-        62 => (Modifier::Control, Side::Right),
-        56 => (Modifier::Shift, Side::Left),
-        60 => (Modifier::Shift, Side::Right),
-        _ => return None,
-    })
+    MODIFIER_KEYS.iter().find(|(key, ..)| *key == key_code).map(|(_, modifier, side)| (*modifier, *side))
 }
 
 /// Whether the modifiers held match a chord's exactly. A lock (Caps Lock, Fn) counts only when the
@@ -164,15 +166,6 @@ impl Verdict {
     }
 }
 
-/// Something that may have hidden events from the arbiter.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Interruption {
-    /// The system turned the event tap off and it is on again.
-    TapReenabled,
-    Wake,
-    Unlock,
-}
-
 /// What a modifier key does when it is tapped, tapped twice, held or used in a chord.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct TapState {
@@ -228,6 +221,14 @@ impl TapState {
         self.active = None;
         self.saw_other_key = false;
         self.pending = None;
+    }
+
+    /// This key is up though its release was never seen.
+    pub fn forget(&mut self, key_code: i64) {
+        if self.active == Some(key_code) {
+            self.active = None;
+            self.saw_other_key = false;
+        }
     }
 
     pub fn take_pending(&mut self) -> Option<i64> {
@@ -324,7 +325,12 @@ impl Arbiter {
         self.pending_epoch = None;
     }
 
-    pub fn interrupted(&mut self, _by: Interruption) {}
+    /// Events may have gone by unseen: the system had turned the tap off, the machine slept or the
+    /// screen was locked. Nothing begun before counts any more.
+    pub fn interrupted(&mut self) {
+        self.stop();
+        self.auto_space.cancel();
+    }
 
     /// A mouse button went down or the user scrolled. Either cancels a tap in progress; a click can
     /// also move the caret, so auto space forgets what was before it.
@@ -410,6 +416,10 @@ impl Arbiter {
     }
 
     pub fn handle(&mut self, event: &KeyEvent) -> Verdict {
+        if event.is_own {
+            return Verdict::default();
+        }
+        self.catch_up(event);
         match event.kind {
             EventKind::FlagsChanged => self.modifier_changed(event),
             EventKind::KeyDown => self.key_down(event),
@@ -417,20 +427,46 @@ impl Arbiter {
         }
     }
 
-    /// Records a modifier event and says whether it is a press. The modifier's own flag stays set
-    /// while either of its two keys is held, so which key is down is tracked here; a cleared flag
-    /// means every key of that modifier is up.
-    fn is_press(&mut self, key_code: i64, modifier: Modifier, event_flags: u64) -> bool {
-        if event_flags & flags::of(modifier) == 0 {
-            self.held.retain(|k| modifier_key(*k).is_none_or(|(m, _)| m != modifier));
-            return false;
+    /// Whether the flags of an event say that a modifier key is down. A modifier's own flag stays
+    /// set while either of its keys is held; the bit of the key decides then. None when a synthesized
+    /// event carries neither key's bit.
+    fn is_down(modifier: Modifier, side: Side, event_flags: u64) -> Option<bool> {
+        let sides = event_flags & flags::of_sides(modifier);
+        match (event_flags & flags::of(modifier) != 0, sides != 0) {
+            (false, _) => Some(false),
+            (true, true) => Some(sides & flags::of_side(modifier, side) != 0),
+            (true, false) => None,
         }
-        if let Some(index) = self.held.iter().position(|k| *k == key_code) {
-            self.held.remove(index);
-            return false;
+    }
+
+    /// Every event says which modifiers are held, so a press or a release that went by unseen shows
+    /// in the next one. A tap whose release was missed is no tap.
+    fn catch_up(&mut self, event: &KeyEvent) {
+        for (key_code, modifier, side) in MODIFIER_KEYS {
+            let is_moving = event.kind == EventKind::FlagsChanged && event.key_code == key_code;
+            let is_held = self.held.contains(&key_code);
+            match Self::is_down(modifier, side, event.flags) {
+                Some(true) if !is_moving && !is_held => self.held.push(key_code),
+                Some(false) if !is_moving && is_held => {
+                    self.held.retain(|k| *k != key_code);
+                    self.epoch_at_press.retain(|(k, _)| *k != key_code);
+                    self.taps.forget(key_code);
+                }
+                _ => {}
+            }
         }
-        self.held.push(key_code);
-        true
+    }
+
+    /// Records a modifier event and says whether it is a press.
+    fn is_press(&mut self, key_code: i64, modifier: Modifier, side: Side, event_flags: u64) -> bool {
+        let was_held = self.held.contains(&key_code);
+        self.held.retain(|k| *k != key_code);
+        // A key already held that goes down again was let go unseen.
+        let is_press = Self::is_down(modifier, side, event_flags).unwrap_or(!was_held);
+        if is_press {
+            self.held.push(key_code);
+        }
+        is_press
     }
 
     fn modifier_changed(&mut self, event: &KeyEvent) -> Verdict {
@@ -440,8 +476,8 @@ impl Arbiter {
             verdict.caps_lock = self.caps_lock.observe(event.flags & flags::CAPS_LOCK != 0);
         }
         self.another_key(key_code, &mut verdict);
-        let Some((modifier, _)) = modifier_key(key_code) else { return verdict };
-        let is_press = self.is_press(key_code, modifier, event.flags);
+        let Some((modifier, side)) = modifier_key(key_code) else { return verdict };
+        let is_press = self.is_press(key_code, modifier, side, event.flags);
         // Which keys are held stays current while recording, but nothing is recognised.
         if self.is_capturing {
             return verdict;
@@ -488,9 +524,6 @@ impl Arbiter {
 
     fn key_down(&mut self, event: &KeyEvent) -> Verdict {
         let mut verdict = Verdict::default();
-        if event.is_own {
-            return verdict;
-        }
         let key_code = event.key_code;
         self.taps.key_down(key_code);
         if self.is_capturing {
@@ -529,9 +562,7 @@ impl Arbiter {
 
     fn key_up(&mut self, event: &KeyEvent) -> Verdict {
         let mut verdict = Verdict::default();
-        if !event.is_own
-            && let Some(index) = self.swallowed.iter().position(|k| *k == event.key_code)
-        {
+        if let Some(index) = self.swallowed.iter().position(|k| *k == event.key_code) {
             self.swallowed.remove(index);
             verdict.fate = Fate::Swallow;
         }

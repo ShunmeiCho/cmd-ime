@@ -116,7 +116,7 @@ struct ArbiterTests {
                     for _ in 0..<500 {
                         _ = arbiter.handle(press)
                         _ = arbiter.handle(release)
-                        arbiter.interrupted(by: .wake)
+                        arbiter.interrupted()
                     }
                 }
             }
