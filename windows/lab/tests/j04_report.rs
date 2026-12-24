@@ -380,6 +380,13 @@ fn j05_a_bad_line_nobody_owns_is_charged_to_every_cell_of_its_file() {
 }
 
 #[test]
+fn j05_report_refuses_a_file_whose_bad_lines_cannot_be_charged() {
+    let mut intake = Intake::default();
+    intake.add_file("x.jsonl", b"\xff\xfe\x00{\n");
+    assert_eq!(intake.errors, ["x.jsonl:1: unreadable, and no line of the file names a cell"]);
+}
+
+#[test]
 fn j05_report_refuses_when_the_counts_do_not_add_up() {
     let mut twice = attempts(&[("nihao ", FAILED)]);
     twice.push(twice[1].clone());

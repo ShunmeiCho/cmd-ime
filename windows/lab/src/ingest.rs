@@ -187,6 +187,9 @@ impl Intake {
             self.lost.entry(cell).or_default().push(start.time);
         }
         for number in nobodys {
+            if cells.is_empty() {
+                self.errors.push(format!("{name}:{number}: unreadable, and no line of the file names a cell"));
+            }
             self.unattributed.push(format!("{name}:{number}"));
             for cell in &cells {
                 let counts = self.count(cell.clone());

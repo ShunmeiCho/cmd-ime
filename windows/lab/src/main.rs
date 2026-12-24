@@ -115,6 +115,9 @@ fn overview(summary: &Summary) -> String {
             missing.unwrap_or_default()
         ));
     }
+    if !summary.unattributed_bad_lines.is_empty() {
+        lines.push(format!("charged to every cell of its file: {}", summary.unattributed_bad_lines.join(", ")));
+    }
     lines.join("\n") + "\n"
 }
 

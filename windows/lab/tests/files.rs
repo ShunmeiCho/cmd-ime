@@ -129,6 +129,10 @@ fn the_report_reads_the_folders_and_gives_the_same_bytes_every_time() {
     assert_eq!(summary["cells"][0]["interrupted"], 1);
     assert_eq!(summary["cells"][3]["reason"], "not here");
 
+    folder.write("attempts/b1.jsonl", start("b1-1") + "\n{}\n{}\n");
+    let table = String::from_utf8(lab(&[&args[..1], &args[2..]].concat()).stdout).unwrap();
+    assert!(table.ends_with("charged to every cell of its file: b1.jsonl:4\n"), "{table}");
+
     // Without a self test nothing may be judged.
     folder.write("attempts/b1.jsonl", start("b1-1") + &end("b1-1"));
     let refused = lab(&args);
