@@ -6,7 +6,7 @@ status: accepted
 
 The rules for what a key press means, which source a slot stands for and which rule applies are needed on two platforms. They move out of Swift into a Rust crate that calls no platform library, and each platform keeps a thin shell: on the Mac, Swift keeps the interface, the event tap, Accessibility and the input-source calls.
 
-Versions and counts below are from 2026-12-25; the counts are the crates cargo builds for a library that only adds the tool, against 8 for the whole workspace now.
+Versions and counts below are from 2026-12-25; the counts are the crates cargo builds for a library that only adds the tool, against 10 for the whole workspace now.
 
 ## Bridging approach
 
