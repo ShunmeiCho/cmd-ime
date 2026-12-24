@@ -1,0 +1,4 @@
+module CmdimeFFI {
+    header "cmdime.h"
+    export *
+}
