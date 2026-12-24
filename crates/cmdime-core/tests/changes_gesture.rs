@@ -2,7 +2,7 @@
 //! belongs to; everything else about gestures is covered by the recorded cases and the ported tests.
 
 use cmdime_core::api::call;
-use cmdime_core::gesture::{Arbiter, EventKind, Fate, KeyEvent, posted_key};
+use cmdime_core::gesture::{Arbiter, EventKind, KeyEvent, Verdict, posted_key};
 use cmdime_core::json::Json;
 use cmdime_core::model::Binding;
 use serde_json::{Value, json};
@@ -161,10 +161,10 @@ fn b1_a_release_missed_while_a_shortcut_is_recorded_does_not_cost_the_next_tap()
 /// A tap in progress, a tap waiting for a second one and a key thought to be held all end there.
 fn ends_every_gesture(notice: &str) {
     let bindings = [switch(tap(LEFT_COMMAND_KEY), "english"), switch(double_tap(LEFT_COMMAND_KEY), "chinese")];
-    let in_progress = [flags(LEFT_COMMAND_KEY, LEFT_COMMAND, 1.0), event(notice), flags(LEFT_COMMAND_KEY, 0, 1.1), wait_over(9.0)];
+    let in_progress = [flags(LEFT_COMMAND_KEY, LEFT_COMMAND, 1.0), event(notice), flags(LEFT_COMMAND_KEY, 0, 1.1), wait_over(1.33)];
     assert_eq!(fired(&bindings, &in_progress), [NOTHING, NOTHING, NOTHING, NOTHING], "in progress");
 
-    let waiting = [flags(LEFT_COMMAND_KEY, LEFT_COMMAND, 1.0), flags(LEFT_COMMAND_KEY, 0, 1.05), event(notice), wait_over(9.0)];
+    let waiting = [flags(LEFT_COMMAND_KEY, LEFT_COMMAND, 1.0), flags(LEFT_COMMAND_KEY, 0, 1.05), event(notice), wait_over(1.28)];
     assert_eq!(fired(&bindings, &waiting), [NOTHING, NOTHING, NOTHING, NOTHING], "waiting");
 
     let held = [
@@ -308,7 +308,9 @@ fn press_and_post(bindings: &[Value], key: i64) -> Vec<usize> {
             arrived_at: 1.0,
         };
         let verdict = arbiter.handle(&press);
-        assert!(!is_own || verdict.fate == Fate::Pass, "a key CmdIME posted reaches the app");
+        if is_own {
+            assert_eq!(verdict, Verdict::default(), "a key CmdIME posted reaches the app and does nothing else");
+        }
         for fired in verdict.fired() {
             carried_out.push(fired.binding);
             presses.extend(posted_key(&bindings[fired.binding]).map(|k| (k.key_code, k.flags, k.is_marked)));
