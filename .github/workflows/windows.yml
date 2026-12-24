@@ -111,16 +111,19 @@ jobs:
         if: ${{ !cancelled() }}
         run: |
           $env:LOCALAPPDATA = "$PWD/programs"
-          $files = '--protocol', 'windows/lab/PROTOCOL.md', '--selftests', 'trial', '--attempts', 'trial/attempts'
+          $files = '--machine', 'runner', '--protocol', 'windows/lab/PROTOCOL.md', '--selftests', 'trial', '--attempts', 'trial/attempts'
           ./lab.exe run --minutes 25 @files
+          $first = $LASTEXITCODE
           ./lab.exe run --minutes 15 --resume --group delay,state,direction @files
+          "exit codes $first and $LASTEXITCODE"
+          exit $first + $LASTEXITCODE
 
       # Exit code 4: it noticed, stopped and put the input source back.
       - name: Somebody moves the mouse
         if: ${{ !cancelled() }}
         run: |
           Add-Type -AssemblyName System.Windows.Forms, System.Drawing
-          $words = -split 'run --minutes 5 --group state --cell C-lab-english-mode --protocol windows/lab/PROTOCOL.md --selftests trial --attempts trial/stopped'
+          $words = -split 'run --machine runner --minutes 5 --group state --cell C-lab-english-mode --protocol windows/lab/PROTOCOL.md --selftests trial --attempts trial/stopped'
           $run = Start-Process ./lab.exe -ArgumentList $words -NoNewWindow -PassThru
           $null = $run.Handle
           Start-Sleep 30

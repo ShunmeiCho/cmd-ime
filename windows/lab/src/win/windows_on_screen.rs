@@ -1,19 +1,78 @@
-//! Finding our own windows and checking that they still have the focus. Windows of other programs
-//! are only ever compared by handle and class; their titles and contents are not read.
+//! Finding our own windows and checking that they still have the focus. Of windows of other programs
+//! only handle, class and process are looked at; their titles and contents are not read.
 
 use std::time::{Duration, Instant};
 
 use windows::Win32::Foundation::{HWND, LPARAM, WPARAM};
 use windows::Win32::UI::WindowsAndMessaging::{
-    EnumWindows, GUITHREADINFO, GW_CHILD, GetClassNameW, GetForegroundWindow, GetGUIThreadInfo, GetWindow,
-    GetWindowTextW, GetWindowThreadProcessId, IsIconic, IsWindow, IsWindowVisible, PostMessageW, SMTO_ABORTIFHUNG,
-    SW_RESTORE, SendMessageTimeoutW, SetForegroundWindow, ShowWindow, WM_CLOSE, WM_GETTEXT,
+    EnumWindows, FindWindowExW, GA_ROOT, GUITHREADINFO, GW_CHILD, GW_ENABLEDPOPUP, GetAncestor, GetClassNameW,
+    GetForegroundWindow, GetGUIThreadInfo, GetWindow, GetWindowTextW, GetWindowThreadProcessId, IsIconic, IsWindow,
+    IsWindowVisible, PostMessageW, SMTO_ABORTIFHUNG, SW_RESTORE, SendMessageTimeoutW, SetForegroundWindow, ShowWindow,
+    WM_CLOSE, WM_GETTEXT,
 };
-use windows::core::BOOL;
+use windows::core::{BOOL, PCWSTR};
 
-use super::{input, pump_messages};
+use super::session::started;
+use super::{input, pump_messages, wide};
+use crate::clock::Stamp;
 
-pub fn visible_windows() -> Vec<HWND> {
+/// What was there at some moment, to tell what came later.
+pub struct Before {
+    windows: Vec<HWND>,
+    time: Stamp,
+}
+
+impl Before {
+    pub fn now() -> Before {
+        Before { windows: visible_windows(), time: Stamp::now() }
+    }
+
+    pub fn had(&self, class: &str) -> bool {
+        self.windows.iter().any(|hwnd| class_of(*hwnd) == class)
+    }
+
+    fn new_ones(&self, class: &str) -> impl Iterator<Item = HWND> {
+        visible_windows().into_iter().filter(move |hwnd| !self.windows.contains(hwnd) && class_of(*hwnd) == class)
+    }
+
+    /// The window with this mark in its title, among those of this program that came later. The title
+    /// is read only after the process turned out to be one that was started since.
+    pub fn new_window(&self, class: &str, program: &str, mark: &str) -> Option<HWND> {
+        let ours = |hwnd: &HWND| started(owner(*hwnd).1).is_some_and(|start| start.may_be_ours(program, self.time));
+        self.new_ones(class).filter(ours).find(|hwnd| title_of(*hwnd).contains(mark))
+    }
+
+    /// How many windows of this class came later, and how many of them are of that program.
+    pub fn count(&self, class: &str, program: &str) -> (usize, usize) {
+        let new = self.new_ones(class).map(|hwnd| started(owner(hwnd).1)).collect::<Vec<_>>();
+        let ours = new.iter().flatten().filter(|start| start.may_be_ours(program, self.time)).count();
+        (new.len(), ours)
+    }
+}
+
+/// The visible window of this class with exactly this title. The system compares; no other title is
+/// read here.
+pub fn window_titled(class: &str, title: &str) -> Option<HWND> {
+    let (class, title) = (wide(class), wide(title));
+    // SAFETY: both strings outlive the call.
+    let found = unsafe { FindWindowExW(None, None, PCWSTR(class.as_ptr()), PCWSTR(title.as_ptr())) }.ok()?;
+    // SAFETY: any value may be asked about.
+    unsafe { IsWindowVisible(found) }.as_bool().then_some(found)
+}
+
+/// The top-level window a control is in.
+pub fn top_of(hwnd: HWND) -> HWND {
+    // SAFETY: a stale handle only makes this fail.
+    unsafe { GetAncestor(hwnd, GA_ROOT) }
+}
+
+/// The window or dialog that a window waits for before it goes on itself.
+pub fn dialog_of(top: HWND) -> Option<HWND> {
+    // SAFETY: a stale handle only makes this fail.
+    unsafe { GetWindow(top, GW_ENABLEDPOPUP) }.ok().filter(|dialog| *dialog != top)
+}
+
+fn visible_windows() -> Vec<HWND> {
     unsafe extern "system" fn collect(hwnd: HWND, list: LPARAM) -> BOOL {
         // SAFETY: list is the vector passed to EnumWindows below, which waits for this function.
         unsafe {
@@ -36,7 +95,7 @@ pub fn class_of(hwnd: HWND) -> String {
     String::from_utf16_lossy(&buffer[..length.max(0) as usize])
 }
 
-/// Only for windows of the applications under test.
+/// Only for windows known to be ours.
 pub fn title_of(hwnd: HWND) -> String {
     let mut buffer = [0u16; 512];
     // SAFETY: the buffer's length goes with it.

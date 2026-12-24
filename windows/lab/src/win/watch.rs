@@ -17,12 +17,14 @@ use windows::Win32::UI::WindowsAndMessaging::{
 use windows::core::w;
 
 use super::run_messages;
+use crate::care::Vigil;
 
 type Seen = Arc<Mutex<Option<String>>>;
 
 pub struct Watch {
     seen: Seen,
-    cursor: Option<(i32, i32)>,
+    /// None until the watch is armed.
+    vigil: Option<Vigil>,
 }
 
 impl Watch {
@@ -33,24 +35,22 @@ impl Watch {
         let shared = Arc::clone(&seen);
         std::thread::spawn(move || listen(shared, &ready));
         started.recv().map_err(|_| "the input watcher ended early".to_string())??;
-        Ok(Watch { seen, cursor: None })
+        Ok(Watch { seen, vigil: None })
     }
 
-    pub fn arm(&mut self) {
-        if let Ok(mut seen) = self.seen.lock() {
-            *seen = None;
-        }
-        self.cursor = cursor();
+    /// From now on whatever a person does counts, until the end.
+    pub fn arm(&mut self) -> Result<(), String> {
+        *self.seen.lock().map_err(|_| "the input watcher failed")? = None;
+        self.vigil = Some(Vigil::begin(cursor())?);
+        Ok(())
     }
 
-    /// Why the run should stop, once armed.
-    pub fn interruption(&self) -> Option<String> {
-        self.cursor?;
-        if self.cursor != cursor() {
-            // Precision touchpads do not name a device, so their events look injected.
-            return Some("the mouse moved".into());
-        }
-        self.seen.lock().map_or_else(|_| Some("the input watcher failed".into()), |seen| seen.clone())
+    /// Why the run has to stop. The position of the mouse is looked at as well: precision touchpads
+    /// do not name a device, so their events look injected.
+    pub fn interruption(&mut self) -> Option<String> {
+        let Some(vigil) = &mut self.vigil else { return Some("nobody watches for real input".into()) };
+        let input = self.seen.lock().map_or_else(|_| Some("the input watcher failed".into()), |seen| seen.clone());
+        vigil.look(cursor(), input)
     }
 }
 

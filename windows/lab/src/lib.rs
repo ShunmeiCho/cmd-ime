@@ -2,6 +2,7 @@
 
 pub mod batch;
 pub mod calibration;
+pub mod care;
 pub mod cli;
 pub mod clock;
 pub mod engine;

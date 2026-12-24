@@ -1,5 +1,8 @@
 #![allow(dead_code)]
 
+use std::collections::BTreeMap;
+
+use lab::batch::Blocked;
 use lab::clock::Stamp;
 use lab::engine::{Commit, Depth, Desk, Focus};
 use lab::model::{Call, PERMISSION_NOT_ABOVE, Path, Reading, reading};
@@ -7,8 +10,23 @@ use serde_json::{Value, json};
 
 use super::PINYIN;
 
+/// What has the focus instead of the test document.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub enum Thief {
+    #[default]
+    Window,
+    Control,
+    Document,
+    /// Another field of the same control, which only the full check can see.
+    Field,
+}
+
+impl Thief {
+    pub const ALL: [Thief; 4] = [Thief::Window, Thief::Control, Thief::Document, Thief::Field];
+}
+
 /// A desk with a US layout and a pinyin input method that only knows the probe.
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub struct Mock {
     pub now: Stamp,
     pub document: String,
@@ -20,7 +38,9 @@ pub struct Mock {
     /// Keys do nothing while this source is active.
     pub deaf_to: Option<String>,
     pub checks: usize,
+    /// The focus is gone after so many checks.
     pub lose_focus_at: Option<usize>,
+    pub thief: Thief,
     pub human_at: Option<usize>,
     pub asked_human: usize,
     pub log: Vec<Event>,
@@ -32,13 +52,21 @@ pub struct Mock {
     /// Every key takes effect so much later; or only the one that commits.
     pub late_us: u64,
     pub late_submit_us: u64,
+    /// The Enter key after the probe does.
+    pub late_enter_us: u64,
     /// Something else goes on writing into the document after the switch.
     pub restless: bool,
     pub waiting: Vec<(Stamp, u16)>,
+    /// Applications that do not come to the front, once so many have been asked for.
+    pub shut: BTreeMap<String, Blocked>,
+    pub shut_after: usize,
+    pub entered: usize,
 }
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum Event {
+    /// From here on something else has the focus.
+    Lost,
     Check(bool, Depth),
     Press(u16),
     Switch(Path),
@@ -110,19 +138,33 @@ impl Desk for Mock {
         PERMISSION_NOT_ABOVE.into()
     }
     fn focus(&mut self, depth: Depth) -> Focus {
+        assert_eq!(self.asked_human, self.checks + 1, "a person is looked for first");
         self.checks += 1;
-        let ok = self.lose_focus_at.is_none_or(|at| self.checks <= at);
-        self.log.push(Event::Check(ok, depth));
-        let window = if ok { "ours" } else { "another" };
-        let problem = (!ok).then(|| "another window".into());
-        Focus { window: window.into(), control: "field".into(), document: "document".into(), problem }
+        let lost = self.lose_focus_at.is_some_and(|at| self.checks > at);
+        if lost && !self.log.contains(&Event::Lost) {
+            self.log.push(Event::Lost);
+        }
+        let seen = lost && (self.thief != Thief::Field || depth == Depth::Full);
+        self.log.push(Event::Check(!seen, depth));
+        let held_by =
+            |thief: Thief, ours: &str| if seen && self.thief == thief { "another".into() } else { ours.into() };
+        Focus {
+            window: held_by(Thief::Window, "ours"),
+            control: held_by(Thief::Control, "field"),
+            document: held_by(Thief::Document, "document"),
+            problem: seen.then(|| format!("another {:?}", self.thief)),
+        }
     }
     fn press(&mut self, scan: u16) -> u32 {
         self.now = self.now.after(50);
         self.log.push(Event::Press(scan));
         // Only the probe is late; the baseline was typed before the switch.
         let probing = self.log.iter().any(|event| matches!(event, Event::Switch(_)));
-        let late = if scan == 0x39 { self.late_us.max(self.late_submit_us) } else { self.late_us };
+        let late = match scan {
+            0x39 => self.late_us.max(self.late_submit_us),
+            0x1c => self.late_us.max(self.late_enter_us),
+            _ => self.late_us,
+        };
         let due = if probing { self.now.after(late) } else { self.now };
         self.waiting.push((due, scan));
         self.catch_up();

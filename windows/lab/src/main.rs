@@ -11,14 +11,16 @@ lab report   [--json] [--out FILE] CASES
 
 On Windows:
 lab env      [--out FILE]          looks at the machine; types nothing and switches nothing
-lab selftest --machine NAME --protocol FILE --folder FOLDER [--host NAMES] [--pair NAMES] [--trial]
-lab run      --protocol FILE --selftests FOLDER --attempts FOLDER [--group NAMES] [--host NAMES]
-             [--cell NAMES] [--expand] [--minutes N] [--resume]
+lab selftest --machine NAME --protocol FILE --folder FOLDER [--host NAMES] [--pair NAMES]
+lab run      --machine NAME --protocol FILE --selftests FOLDER --attempts FOLDER [--group NAMES]
+             [--host NAMES] [--cell NAMES] [--expand] [--minutes N] [--resume]
 lab restore  --protocol FILE --snapshot FILE
 
 NAMES are separated by commas. A pair is written source>target. The groups are main (the default),
-delay, state, direction and extra. Exit codes: 0 done, 1 failed, 2 wrong arguments, 3 the focus was
-lost, 4 somebody used the machine, 5 the input source could not be put back.
+delay, state, direction and extra. Attempts count only with a self test of the same machine.
+
+Exit codes: 0 done, or the time was up; 1 failed, or some cells are still short; 2 wrong arguments;
+3 the focus was lost; 4 somebody used the machine; 5 the input source could not be put back.
 ";
 
 const REPORT_USAGE: &str = "\
@@ -103,7 +105,9 @@ fn overview(summary: &Summary) -> String {
     let mut lines = vec!["version cell | started | decidable | wide | strict | missing".to_string()];
     for cell in &summary.cells {
         let scope = |conclusion: &str, failures: u32, n: u32| format!("{conclusion} ({failures} of {n})");
-        let missing = cell.shortfall.map(|short| format!("{short}: {}", cell.reason.as_deref().unwrap_or_default()));
+        let short = [(cell.shortfall, "attempts"), (cell.boot_shortfall, "boots")];
+        let short = short.into_iter().filter_map(|(count, what)| Some(format!("{} {what}", count?)));
+        let short = short.chain(cell.reason.clone()).collect::<Vec<_>>();
         lines.push(format!(
             "{} {} | {} | {} | {} | {} | {}",
             cell.cell.version,
@@ -112,9 +116,13 @@ fn overview(summary: &Summary) -> String {
             cell.decidable,
             scope(&cell.wide_conclusion, cell.wide_fail, cell.wide_n),
             scope(&cell.strict_conclusion, cell.strict_fail, cell.strict_n),
-            missing.unwrap_or_default()
+            short.join(", ")
         ));
     }
+    lines.push(format!(
+        "tested for clustered failures: {} cells wide, {} strict, each at 5%",
+        summary.wide_clusters_tested, summary.strict_clusters_tested
+    ));
     if !summary.unattributed_bad_lines.is_empty() {
         lines.push(format!("charged to every cell of its file: {}", summary.unattributed_bad_lines.join(", ")));
     }
@@ -135,11 +143,10 @@ fn on_windows(command: &str, args: Vec<String>) -> Result<i32, Failure> {
 mod windows_commands {
     use std::path::PathBuf;
 
-    use lab::batch::{Choice, EXTRA, MAIN};
+    use lab::batch::{Choice, MAIN};
+    use lab::calibration::Ends;
     use lab::cli::Args;
     use lab::files;
-    use lab::protocol::FACTORS;
-    use lab::win::bench::Ends;
     use lab::win::run::{MAX_MINUTES, MeasureOptions, SelfTestOptions, measure, restore, self_test};
     use lab::win::selftest::{SentinelJob, interrupted};
     use lab::win::{env, own, sink, start_com};
@@ -162,7 +169,7 @@ mod windows_commands {
         "--dir",
         "--second",
     ];
-    const SWITCHES: [&str; 3] = ["--trial", "--expand", "--resume"];
+    const SWITCHES: [&str; 2] = ["--expand", "--resume"];
 
     pub fn dispatch(command: &str, args: Vec<String>) -> Result<i32, Failure> {
         // The two helpers take plain words, which may look like anything.
@@ -188,7 +195,6 @@ mod windows_commands {
                     folder: path(&args, "--folder")?,
                     hosts: args.list("--host"),
                     pairs: args.list("--pair").iter().map(|pair| ends(pair)).collect::<Result<_, _>>()?,
-                    trial: args.has("--trial"),
                 };
                 self_test(&options).map_err(Failure::Work)
             }
@@ -230,10 +236,6 @@ mod windows_commands {
 
     fn measure_options(args: &Args) -> Result<MeasureOptions, Failure> {
         let mut groups = args.list("--group");
-        if let Some(name) = groups.iter().find(|name| ![MAIN, EXTRA].iter().chain(&FACTORS).any(|group| group == name))
-        {
-            return Err(Failure::Usage(format!("unknown group {name}")));
-        }
         if groups.is_empty() {
             groups.push(MAIN.into());
         }
@@ -246,6 +248,7 @@ mod windows_commands {
                 .ok_or_else(|| Failure::Usage(format!("--minutes takes 1 to {MAX_MINUTES}")))?,
         };
         Ok(MeasureOptions {
+            machine: args.one("--machine").map_err(Failure::Usage)?,
             protocol: path(args, "--protocol")?,
             selftests: path(args, "--selftests")?,
             attempts: path(args, "--attempts")?,

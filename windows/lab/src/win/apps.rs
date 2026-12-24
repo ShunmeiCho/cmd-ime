@@ -1,5 +1,6 @@
 //! The applications under test. Every document is a new file in a folder of our own, in a window that
-//! was not there before. Windows and profiles of the user are never used.
+//! was not there before, of a program that was not running before. Windows and profiles of the user are
+//! never used.
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -10,15 +11,19 @@ use std::time::{Duration, Instant};
 use serde_json::json;
 use windows::Win32::Foundation::HWND;
 use windows::Win32::System::Registry::{HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE};
+use windows::Win32::UI::Accessibility::IUIAutomationElement;
 
 use super::own::{CLASS, Own};
 use super::session::tool_elevated;
 use super::uia::{Pattern, Uia, read as read_element, runtime_id};
+use super::watch::Watch;
 use super::windows_on_screen::{
-    bring_to_front, child_of, class_of, close, exists, focused_control, foreground, text_of_control, title_of,
-    visible_windows, wait, wait_for,
+    Before, bring_to_front, child_of, close, dialog_of, exists, focused_control, foreground, text_of_control, title_of,
+    wait, wait_for, window_titled,
 };
 use super::{handle, input, registry, sink};
+use crate::batch::Blocked;
+use crate::care::{Held, RUN, RunFolder};
 use crate::clock::Stamp;
 use crate::engine::{Depth, Focus};
 use crate::protocol::OWN;
@@ -27,6 +32,12 @@ use crate::protocol::OWN;
 pub const DECOY_TEXT: &str = "do not touch";
 /// What a document starts with, so that reading it back proves it is ours.
 const FIRST_TEXT: &str = "lab";
+
+/// The class of the windows of Notepad.
+const NOTEPAD: &str = "Notepad";
+/// The button of Notepad that gives up what was typed: in its dialog, and inside its window since
+/// Windows 11.
+const DO_NOT_SAVE: [&str; 2] = ["CommandButton_7", "SecondaryButton"];
 
 const LEFT_CONTROL: u16 = 0x1d;
 const KEY_S: u16 = 0x1f;
@@ -41,23 +52,32 @@ pub enum Role {
 
 /// A folder for the files and profiles of one run.
 pub struct Place {
-    pub dir: PathBuf,
+    folder: RunFolder,
 }
 
 impl Place {
     pub fn new() -> Result<Place, String> {
-        let dir = std::env::temp_dir().join(unique("run"));
-        fs::create_dir_all(&dir).map_err(|error| format!("no folder for the test documents: {error}"))?;
-        Ok(Place { dir })
+        let name = unique(RUN);
+        Ok(Place { folder: RunFolder::create(&std::env::temp_dir(), &name)? })
+    }
+
+    /// The folder of the run that started this process.
+    pub fn borrow(dir: PathBuf) -> Result<Place, String> {
+        Ok(Place { folder: RunFolder::borrow(&std::env::temp_dir(), dir)? })
+    }
+
+    pub fn dir(&self) -> &Path {
+        self.folder.path()
     }
 
     /// Browsers and editors go on writing for a moment after their window is gone.
-    pub fn remove(&self) {
-        let _ = wait_for(Duration::from_secs(10), || fs::remove_dir_all(&self.dir).ok());
+    pub fn remove(&self) -> Result<(), String> {
+        wait_for(Duration::from_secs(10), || self.folder.remove().ok())
+            .ok_or_else(|| format!("the folder {} could not be deleted", self.name()))
     }
 
     fn name(&self) -> String {
-        self.dir.file_name().unwrap_or_default().to_string_lossy().into_owned()
+        self.dir().file_name().unwrap_or_default().to_string_lossy().into_owned()
     }
 }
 
@@ -65,7 +85,34 @@ impl Place {
 pub fn unique(kind: &str) -> String {
     static COUNT: AtomicU32 = AtomicU32::new(0);
     let count = COUNT.fetch_add(1, Ordering::Relaxed);
-    format!("cmdime-{kind}-{}-{}-{count}-", Stamp::now().0, std::process::id())
+    format!("{kind}{}-{}-{count}-", Stamp::now().0, std::process::id())
+}
+
+/// What the titles of the test documents and of the decoys begin with.
+pub const MAIN: &str = "cmdime-a-";
+pub const DECOY: &str = "cmdime-b-";
+
+/// What has to be asked before a document is brought forward or gets a shortcut.
+pub struct Guard<'a> {
+    pub uia: &'a Uia,
+    pub watch: &'a mut Watch,
+}
+
+impl Guard<'_> {
+    /// Nobody is at the machine.
+    pub fn alone(&mut self) -> Result<(), Blocked> {
+        let why = self.watch.interruption().or_else(|| input::blocked().map(str::to_string));
+        why.map_or(Ok(()), |why| Err(Blocked::Human(why)))
+    }
+
+    /// Polls until the closure returns something or somebody is at the machine.
+    fn wait_for<T>(&mut self, limit: Duration, mut ready: impl FnMut(&Uia) -> Option<T>) -> Result<Option<T>, Blocked> {
+        let found = wait_for(limit, || match self.alone() {
+            Ok(()) => ready(self.uia).map(Ok),
+            Err(blocked) => Some(Err(blocked)),
+        });
+        found.transpose()
+    }
 }
 
 enum Reader {
@@ -91,11 +138,27 @@ pub struct Document {
     reader: Reader,
 }
 
-/// The program and its arguments, and the class of its windows.
+/// How a test document is opened, and how its window is told from all others.
 struct Launch {
     program: PathBuf,
     args: Vec<String>,
+    /// The class of its windows, and the program they belong to when that is not the one started.
     class: &'static str,
+    owner: Option<&'static str>,
+    /// The whole title, where the application lets it be chosen.
+    title: Option<String>,
+}
+
+impl Launch {
+    fn find(&self, mark: &str, before: &Before) -> Option<HWND> {
+        let titled = self.title.as_ref().and_then(|title| window_titled(self.class, title));
+        titled.or_else(|| before.new_window(self.class, &self.owner(), mark))
+    }
+
+    fn owner(&self) -> String {
+        let program = || self.program.file_name().unwrap_or_default().to_string_lossy().into_owned();
+        self.owner.map_or_else(program, str::to_string)
+    }
 }
 
 impl Document {
@@ -110,26 +173,44 @@ impl Document {
 
     /// The second window of a test window process, found by its title.
     pub fn second_own(title: &str) -> Result<Document, String> {
-        let shown = || visible_windows().into_iter().find(|top| class_of(*top) == CLASS && title_of(*top) == title);
-        let top = wait_for(Duration::from_secs(5), shown).ok_or("the second test window did not show up")?;
+        let top = wait_for(Duration::from_secs(5), || window_titled(CLASS, title))
+            .ok_or("the second test window did not show up")?;
         let control = child_of(top).ok_or("the second test window has no text field")?;
         Ok(Document::new(top, OWN, Role::Decoy, control, title, Reader::Edit(control)))
     }
 
-    /// Opens a document in another application. Only windows that were not there before are looked at.
-    pub fn open(host: &str, role: Role, place: &Place, before: &[HWND], uia: &Uia) -> Result<Document, String> {
+    /// Opens a document in another application. Only windows that came later are looked at.
+    pub fn open(
+        host: &str,
+        role: Role,
+        place: &Place,
+        before: &Before,
+        guard: &mut Guard,
+    ) -> Result<Document, Blocked> {
+        let mut document = Document::launch(host, role, place, before)?;
+        let text = if role == Role::Main { FIRST_TEXT } else { DECOY_TEXT };
+        if let Err(blocked) = document.settle(text, guard) {
+            if let Err(left) = document.close(guard, false) {
+                eprintln!("{left}");
+            }
+            return Err(blocked);
+        }
+        Ok(document)
+    }
+
+    fn launch(host: &str, role: Role, place: &Place, before: &Before) -> Result<Document, String> {
         // Where a program is found depends on entries and folders the user can write to. Nothing
         // from there is started with more rights than the user has.
         if tool_elevated() {
             return Err("the tool runs elevated and starts no other program".into());
         }
         let program = installed(host).ok_or("not installed")?;
-        if host == "notepad" && before.iter().any(|top| class_of(*top) == "Notepad") {
+        if host == "notepad" && before.had(NOTEPAD) {
             return Err("Notepad is already running, and its windows are not ours to use".into());
         }
-        let mark = unique(if role == Role::Main { "a" } else { "b" });
+        let mark = unique(if role == Role::Main { MAIN } else { DECOY });
         let text = if role == Role::Main { FIRST_TEXT } else { DECOY_TEXT };
-        let file = place.dir.join(format!("{mark}.txt"));
+        let file = place.dir().join(format!("{mark}.txt"));
         let launch = match host {
             "notepad" => notepad(program, &file, text),
             "chromium" => chromium(program, place, &mark, text),
@@ -146,53 +227,72 @@ impl Document {
             .spawn()
             .map_err(|error| format!("it did not start: {error}"))?;
 
-        let shown = || {
-            let new = visible_windows().into_iter().filter(|top| !before.contains(top));
-            new.filter(|top| class_of(*top) == launch.class).find(|top| title_of(*top).contains(&mark))
-        };
-        let top = wait_for(Duration::from_secs(40), shown).ok_or_else(|| {
-            let new = visible_windows().into_iter().filter(|top| !before.contains(top));
-            let classes = new.map(class_of).collect::<Vec<_>>().join(", ");
-            format!("no {} window showed the test document; new windows: [{classes}]", launch.class)
+        let top = wait_for(Duration::from_secs(40), || launch.find(&mark, before)).ok_or_else(|| {
+            let (new, ours) = before.count(launch.class, &launch.owner());
+            format!(
+                "no window showed the test document; new ones of the class {}: {new}, of {}: {ours}",
+                launch.class,
+                launch.owner()
+            )
         })?;
         let reader = match host {
             "vscode" => Reader::File(file),
             "terminal" => Reader::Sink(file),
             _ => Reader::Element(Pattern::Value, String::new()),
         };
-        let mut document = Document::new(top, host, role, HWND::default(), &mark, reader);
-        if let Err(why) = document.settle(text, uia) {
-            // Nothing was typed into it, so nothing asks whether to save.
-            document.close(uia, false).map_err(|left| format!("{why}; {left}"))?;
-            return Err(why);
-        }
-        Ok(document)
+        Ok(Document::new(top, host, role, HWND::default(), &mark, reader))
     }
 
     /// Waits for the text field to have the focus and remembers which one it is.
-    fn settle(&mut self, text: &str, uia: &Uia) -> Result<(), String> {
-        bring_to_front(self.top)?;
+    fn settle(&mut self, text: &str, guard: &mut Guard) -> Result<(), Blocked> {
+        guard.alone()?;
+        bring_to_front(self.top).map_err(Blocked::Focus)?;
         wait(Duration::from_millis(1500));
         if let Reader::Element(..) = self.reader {
-            self.reader = wait_for(Duration::from_secs(15), || self.find_text(text, uia))
-                .ok_or("its text field cannot be read back")?;
+            self.reader = guard
+                .wait_for(Duration::from_secs(15), |uia| self.find_text(text, uia))?
+                .ok_or_else(|| self.lacks("its text field cannot be read back"))?;
         }
-        self.control = focused_control(self.top).ok_or("no control in its window has the focus")?;
+        self.control = focused_control(self.top).ok_or_else(|| self.lacks("no control in its window has the focus"))?;
+        self.element =
+            Some(self.lasting_field(guard)?.ok_or_else(|| self.lacks("no field in its window keeps the focus"))?);
         if self.role == Role::Main && matches!(self.host.as_str(), "notepad" | "vscode") {
-            self.focused(uia, Depth::Quick)?;
-            input::chord(&[LEFT_CONTROL, KEY_END]);
+            self.shortcut(guard, KEY_END)?;
             wait(Duration::from_millis(300));
         }
-        self.element = Some(lasting_field(uia).ok_or("no field in its window keeps the focus")?);
-        self.focused(uia, Depth::Full)
+        self.focused(guard.uia)
     }
 
-    /// Which pattern reads the text the file was written with, and what it adds at the end.
+    /// An application that is in front and still not usable is at fault itself.
+    fn lacks(&self, what: &str) -> Blocked {
+        if foreground() == self.top { Blocked::Unavailable(what.into()) } else { Blocked::Focus(what.into()) }
+    }
+
+    /// The focused element, when it is in the window of this document.
+    fn focused_element(&self, uia: &Uia) -> Option<IUIAutomationElement> {
+        uia.focused().filter(|element| uia.window_of(element) == Some(self.top))
+    }
+
+    /// The focused field, once it has been the same one for a while. Programs that build their
+    /// accessibility tree only when they are asked for it replace the first answer.
+    fn lasting_field(&self, guard: &mut Guard) -> Result<Option<Vec<i32>>, Blocked> {
+        let (mut last, mut since) = (None, Instant::now());
+        guard.wait_for(Duration::from_secs(20), |uia| {
+            let now = self.focused_element(uia).and_then(|element| runtime_id(&element));
+            if now != last {
+                (last, since) = (now, Instant::now());
+            }
+            last.clone().filter(|_| since.elapsed() >= Duration::from_secs(2))
+        })
+    }
+
+    /// Which pattern reads the text the file was written with, and what it adds at the end. Nothing is
+    /// read before it is clear that the element belongs to this window.
     fn find_text(&self, text: &str, uia: &Uia) -> Option<Reader> {
         if foreground() != self.top || !self.shows_it() {
             return None;
         }
-        let element = uia.focused()?;
+        let element = self.focused_element(uia)?;
         [Pattern::Value, Pattern::Text].into_iter().find_map(|pattern| {
             let whole = read_element(&element, pattern).ok()?;
             let rest = whole.strip_prefix(text)?;
@@ -203,22 +303,22 @@ impl Document {
         })
     }
 
-    /// Where the next key would go. Of a window that is not ours only the handles are recorded.
+    /// Where the next key would go. Of a window that is not ours only the handles are recorded. The own
+    /// window has a single field, which its handle tells from everything else; in the other programs
+    /// one control may hold many fields.
     pub fn focus(&self, uia: &Uia, depth: Depth) -> Focus {
         let window = foreground();
         let control = focused_control(window);
-        let is_ours = window == self.top;
-        let shows_it = is_ours && self.shows_it();
-        let another_field = || depth == Depth::Full && self.element.is_some() && focused_field(uia) != self.element;
-        let problem = if !is_ours {
-            Some("another window is in front")
-        } else if control != Some(self.control) {
-            Some("another control has the focus")
-        } else if !shows_it {
-            Some("the window shows another document")
-        } else {
-            another_field().then_some("another field has the focus")
+        let shows_it = window == self.top && self.shows_it();
+        let held = Held {
+            window: window == self.top,
+            control: control == Some(self.control),
+            document: shows_it,
+            field: None,
         };
+        let look = depth == Depth::Full && self.element.is_some() && held.problem().is_none();
+        let field = || uia.focused().and_then(|element| runtime_id(&element)) == self.element;
+        let problem = Held { field: look.then(field), ..held }.problem();
         let number = |hwnd: HWND| format!("0x{:x}", handle(hwnd));
         Focus {
             window: number(window),
@@ -234,8 +334,16 @@ impl Document {
     }
 
     /// The keys would go into this document.
-    fn focused(&self, uia: &Uia, depth: Depth) -> Result<(), String> {
-        self.focus(uia, depth).problem.map_or(Ok(()), Err)
+    fn focused(&self, uia: &Uia) -> Result<(), Blocked> {
+        self.focus(uia, Depth::Full).problem.map_or(Ok(()), |why| Err(Blocked::Focus(why)))
+    }
+
+    /// Ctrl and another key. Like every key, only when nobody is there and this document has the focus.
+    fn shortcut(&self, guard: &mut Guard, key: u16) -> Result<(), Blocked> {
+        guard.alone()?;
+        self.focused(guard.uia)?;
+        input::chord(&[LEFT_CONTROL, key]);
+        Ok(())
     }
 
     pub fn thread_control(&self) -> HWND {
@@ -266,7 +374,7 @@ impl Document {
             Reader::File(path) | Reader::Sink(path) => fs::read_to_string(path).map_err(|error| error.to_string()),
             Reader::Element(pattern, excess) => {
                 let element = uia.focused().ok_or("nothing has the focus")?;
-                if runtime_id(&element) != self.element {
+                if self.element.is_none() || runtime_id(&element) != self.element {
                     return Err("another field has the focus".into());
                 }
                 let text = read_element(&element, *pattern)?;
@@ -299,65 +407,53 @@ impl Document {
         exists(self.top)
     }
 
-    /// Closes the document, and the window when it is ours. With typing, the shortcuts of the
-    /// application are used, so that nothing asks whether to save; without, somebody is at the
-    /// machine and only a request to close is sent.
-    pub fn close(self, uia: &Uia, typing: bool) -> Result<(), String> {
+    /// Asks the window to close, as long as it shows this document. Shortcuts are used in Notepad only,
+    /// where a tab would come back otherwise, and only after a run that nothing disturbed.
+    pub fn close(self, guard: &mut Guard, undisturbed: bool) -> Result<(), String> {
         if let Reader::Own(_) | Reader::Edit(_) = self.reader {
             return Ok(());
         }
         if let Reader::Sink(path) = &self.reader {
             fs::write(sink::stop_file(path), "").map_err(|error| error.to_string())?;
-            return self.wait_until_gone();
+            return self.wait_until_gone(guard.uia);
         }
-        let typed = if typing { self.close_by_keys(uia) } else { Ok(()) };
-        if self.is_open() && (self.role == Role::Main || self.shows_it()) {
+        let saved = if undisturbed && self.host == "notepad" && self.role == Role::Main {
+            self.save_and_close(guard)
+        } else {
+            Ok(())
+        };
+        if self.is_open() && self.shows_it() {
             close(self.top);
         }
-        match (self.wait_until_gone(), typed) {
-            (Err(left), Err(why)) => Err(format!("{left}: {why}")),
-            (gone, _) => gone,
-        }
+        self.wait_until_gone(guard.uia).map_err(|left| match saved {
+            Ok(()) => left,
+            Err(why) => format!("{left}: {why}"),
+        })
     }
 
-    fn close_by_keys(&self, uia: &Uia) -> Result<(), String> {
-        bring_to_front(self.top)?;
+    fn save_and_close(&self, guard: &mut Guard) -> Result<(), Blocked> {
+        guard.alone()?;
+        bring_to_front(self.top).map_err(Blocked::Focus)?;
         wait(Duration::from_millis(300));
-        let save = (self.host == "notepad").then_some(KEY_S);
-        for key in save.into_iter().chain(Some(KEY_W)) {
-            self.focused(uia, Depth::Full)?;
-            input::chord(&[LEFT_CONTROL, key]);
+        for key in [KEY_S, KEY_W] {
+            self.shortcut(guard, key)?;
             wait(Duration::from_millis(700));
         }
         Ok(())
     }
 
-    fn wait_until_gone(&self) -> Result<(), String> {
-        let gone = || (!self.is_open() || !self.shows_it()).then_some(());
-        wait_for(Duration::from_secs(8), gone).ok_or_else(|| format!("the test window of {} is still open", self.host))
+    fn wait_until_gone(&self, uia: &Uia) -> Result<(), String> {
+        let gone = || {
+            let gone = !self.is_open() || !self.shows_it();
+            if !gone && self.host == "notepad" {
+                // What was typed is in the record; the file goes with the folder.
+                let window = dialog_of(self.top).unwrap_or(self.top);
+                uia.press_button(window, &DO_NOT_SAVE);
+            }
+            gone.then_some(())
+        };
+        wait_for(Duration::from_secs(8), gone).ok_or_else(|| format!("a test window of {} is still open", self.host))
     }
-}
-
-fn focused_field(uia: &Uia) -> Option<Vec<i32>> {
-    runtime_id(&uia.focused()?)
-}
-
-/// The focused field, once it has been the same one for a while. Programs that build their
-/// accessibility tree only when they are asked for it replace the first answer.
-fn lasting_field(uia: &Uia) -> Option<Vec<i32>> {
-    let until = Instant::now() + Duration::from_secs(20);
-    let (mut last, mut since) = (focused_field(uia), Instant::now());
-    while Instant::now() < until {
-        if last.is_some() && since.elapsed() >= Duration::from_secs(2) {
-            return last;
-        }
-        wait(Duration::from_millis(200));
-        let now = focused_field(uia);
-        if now != last {
-            (last, since) = (now, Instant::now());
-        }
-    }
-    None
 }
 
 fn text_arg(path: &Path) -> String {
@@ -366,12 +462,12 @@ fn text_arg(path: &Path) -> String {
 
 fn notepad(program: PathBuf, file: &Path, text: &str) -> std::io::Result<Launch> {
     fs::write(file, text)?;
-    Ok(Launch { program, args: vec![text_arg(file)], class: "Notepad" })
+    Ok(Launch { program, args: vec![text_arg(file)], class: NOTEPAD, owner: None, title: None })
 }
 
 /// The page keeps the state of the composition in its title, right after the mark.
 fn chromium(program: PathBuf, place: &Place, mark: &str, text: &str) -> std::io::Result<Launch> {
-    let page = place.dir.join(format!("{mark}.html"));
+    let page = place.dir().join(format!("{mark}.html"));
     let html = format!(
         r#"<!doctype html><meta charset="utf-8"><title>{mark}c0</title>
 <textarea autofocus autocomplete="off" autocorrect="off" spellcheck="false" writingsuggestions="false"
@@ -387,7 +483,7 @@ field.setSelectionRange(field.value.length, field.value.length);
     );
     fs::write(&page, html)?;
     let args = vec![
-        format!("--user-data-dir={}", text_arg(&place.dir.join("browser"))),
+        format!("--user-data-dir={}", text_arg(&place.dir().join("browser"))),
         "--no-first-run".into(),
         "--no-default-browser-check".into(),
         "--disable-extensions".into(),
@@ -395,13 +491,13 @@ field.setSelectionRange(field.value.length, field.value.length);
         "--force-renderer-accessibility".into(),
         format!("file:///{}", text_arg(&page).replace('\\', "/")),
     ];
-    Ok(Launch { program, args, class: "Chrome_WidgetWin_1" })
+    Ok(Launch { program, args, class: "Chrome_WidgetWin_1", owner: None, title: None })
 }
 
 /// Read back from the file, which the editor saves a moment after every change.
 fn vscode(program: PathBuf, place: &Place, file: &Path, text: &str, role: Role) -> std::io::Result<Launch> {
     fs::write(file, text)?;
-    let profile = place.dir.join("editor");
+    let profile = place.dir().join("editor");
     let settings = json!({
         "window.title": "${activeEditorShort}",
         "files.autoSave": "afterDelay",
@@ -427,7 +523,7 @@ fn vscode(program: PathBuf, place: &Place, file: &Path, text: &str, role: Role) 
     fs::write(profile.join("User").join("settings.json"), settings.to_string())?;
     let args = vec![
         format!("--user-data-dir={}", text_arg(&profile)),
-        format!("--extensions-dir={}", text_arg(&place.dir.join("extensions"))),
+        format!("--extensions-dir={}", text_arg(&place.dir().join("extensions"))),
         "--disable-extensions".into(),
         "--skip-welcome".into(),
         "--skip-release-notes".into(),
@@ -435,7 +531,8 @@ fn vscode(program: PathBuf, place: &Place, file: &Path, text: &str, role: Role) 
         if role == Role::Main { "--new-window" } else { "--reuse-window" }.into(),
         text_arg(file),
     ];
-    Ok(Launch { program, args, class: "Chrome_WidgetWin_1" })
+    let title = file.file_name().map(|name| name.to_string_lossy().into_owned());
+    Ok(Launch { program, args, class: "Chrome_WidgetWin_1", owner: None, title })
 }
 
 /// Runs this tool inside the terminal; it stores what the terminal hands to it.
@@ -447,7 +544,8 @@ fn terminal(program: PathBuf, place: &Place, mark: &str, file: &Path, role: Role
         .into_iter()
         .chain([text_arg(&lab), "sink".into(), text_arg(file)])
         .collect();
-    Ok(Launch { program, args, class: "CASCADIA_HOSTING_WINDOW_CLASS" })
+    let (owner, title) = (Some("WindowsTerminal.exe"), Some(mark.to_string()));
+    Ok(Launch { program, args, class: "CASCADIA_HOSTING_WINDOW_CLASS", owner, title })
 }
 
 /// The program of a host, when it is on the machine.

@@ -122,7 +122,8 @@ fn file_version(path: &str) -> Option<String> {
     }
 }
 
-fn per_window() -> Option<bool> {
+/// Every window keeps an input source of its own, if Windows says so at all.
+pub fn per_window() -> Option<bool> {
     let mut each = BOOL(0);
     // SAFETY: this query writes one BOOL.
     unsafe {

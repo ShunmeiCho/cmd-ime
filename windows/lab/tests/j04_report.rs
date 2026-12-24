@@ -1,5 +1,7 @@
 mod common;
 
+use std::sync::atomic::{AtomicU32, Ordering};
+
 use common::*;
 use lab::calibration::{Calibration, SelfTest};
 use lab::ingest::{Counts, Intake, read_cases};
@@ -38,7 +40,7 @@ fn unsubmitted(host: &str) -> Value {
         row["scancodes"].as_array_mut().unwrap().pop();
         row["committed"] = json!(false);
         if host == "notepad" {
-            row["after_enter"] = read_at(3600, "nihao");
+            (row["enter_time"], row["after_enter"]) = (after_commit(500), read_at(3500, "nihao"));
         }
     }
     group
@@ -72,7 +74,7 @@ fn selftest_json() -> Value {
                "keys_pressed": 2, "keys_planned": 6, "before": "do not touch", "after": "do not touch"})
     };
     json!({
-        "machine": "test machine", "lab": EXE, "interactive": true,
+        "machine": MACHINE, "lab": EXE, "interactive": true,
         "sentinels": [
             sentinel("lab", "other-window"), sentinel("lab", "same-app"),
             sentinel("notepad", "other-window"), sentinel("notepad", "same-app")
@@ -87,10 +89,25 @@ fn intake(lines: &[String]) -> Intake {
     intake
 }
 
+/// What the report says, after making sure that the command says the same and ends accordingly.
 fn report_with(lines: &[String], selftest: Value) -> Result<Summary, Vec<String>> {
-    let protocol: Protocol = protocol();
+    static COUNT: AtomicU32 = AtomicU32::new(0);
+    let folder = Folder::new(&format!("command-{}", COUNT.fetch_add(1, Ordering::Relaxed)));
+    folder.write("PROTOCOL.md", format!("\n```json\n{}\n```\n", protocol_json()));
+    folder.write("attempts/b1.jsonl", lines.join("\n") + "\n");
+    folder.write("selftest/selftest-aa11bb22.json", selftest.to_string());
+    let command =
+        lab(&["report", "--json", &folder.path("attempts"), &folder.path("PROTOCOL.md"), &folder.path("selftest")]);
+    let said = |bytes: Vec<u8>| String::from_utf8(bytes).unwrap();
+    let (code, out, err) = (command.status.code(), said(command.stdout), said(command.stderr));
+
     let selftest: SelfTest = serde_json::from_value(selftest).expect("a self test");
-    build(&protocol, &intake(lines), &[selftest])
+    let result = build(&protocol(), &intake(lines), &[selftest]);
+    match &result {
+        Ok(summary) => assert_eq!((code, out), (Some(0), serde_json::to_string_pretty(summary).unwrap() + "\n")),
+        Err(errors) => assert_eq!((code, out.as_str(), err), (Some(1), "", errors.join("\n") + "\n")),
+    }
+    result
 }
 
 fn report(lines: &[String]) -> Result<Summary, Vec<String>> {
@@ -175,7 +192,7 @@ fn j04_report_refuses_attempts_measured_before_the_self_test_passed() {
     }
     assert!(change(&|test| test["sentinels"][1]["time"] = late.clone()).is_err());
     assert!(change(&|test| test["lab"] = json!("bb22aa11")).is_err(), "another exe");
-    assert!(change(&|test| test["trial"] = json!(true)).is_err(), "a trial run proves nothing");
+    assert!(change(&|test| test["machine"] = json!("a cloud machine")).is_err(), "another machine");
     assert!(change(&|test| test["interactive"] = json!(false)).is_err(), "nobody could type there");
     for (key, value) in [
         ("id", "c9"),
@@ -188,6 +205,20 @@ fn j04_report_refuses_attempts_measured_before_the_self_test_passed() {
     ] {
         assert!(change(&|test| test["calibrations"][0][key] = json!(value)).is_err(), "{key}");
     }
+}
+
+#[test]
+fn j04_attempts_of_two_machines_are_never_one_report() {
+    let mut lines = attempts(&[("nihao ", FAILED), ("你好", GOOD)]);
+    assert_eq!(report(&lines).unwrap().machine.as_deref(), Some(MACHINE));
+    lines[2] = with(serde_json::from_str(&lines[2]).unwrap(), "machine", json!("another")).to_string();
+    let errors = report(&lines).unwrap_err();
+    assert!(errors.iter().any(|error| error.ends_with("another, test machine")), "{errors:?}");
+    // Also when it was interrupted and there is nothing to judge.
+    lines.pop();
+    assert_eq!(report(&lines).unwrap_err(), ["the attempts are from more than one machine: another, test machine"]);
+    lines[2] = without(serde_json::from_str(&lines[2]).unwrap(), "machine").to_string();
+    assert_eq!(counts(&report(&lines).unwrap(), "A-lab").bad, 1, "a start line that names no machine");
 }
 
 #[test]
@@ -284,6 +315,20 @@ fn j04_no_attempt_without_a_self_test_that_noticed_an_open_composition() {
     ] {
         assert!(change(edit).is_err(), "{why}");
     }
+}
+
+#[test]
+fn j04_an_enter_key_nobody_saw_the_effect_of_calibrates_nothing() {
+    let evaluate = |edit: &dyn Fn(&mut Value)| {
+        let mut calibration = selftest_json()["calibrations"][1].take();
+        calibration["unsubmitted"]["trials"].as_array_mut().unwrap().iter_mut().for_each(edit);
+        serde_json::from_value::<Calibration>(calibration).unwrap().evaluate(&protocol())
+    };
+    assert!(evaluate(&|_| {}).is_ok(), "the letters took the key for themselves");
+    assert!(evaluate(&|row| row["after_enter"] = failed_read_at(3500)).is_err(), "the read failed");
+    assert!(evaluate(&|row| row["after_enter"] = json!(null)).is_err(), "it was never read");
+    assert!(evaluate(&|row| row["after_enter"] = read_at(3499, "nihao")).is_err(), "it could still have come");
+    assert!(evaluate(&|row| row["after_enter"] = read_at(3600, "nihao\n")).is_err(), "it came, only late");
 }
 
 #[test]
@@ -398,6 +443,20 @@ fn j05_report_refuses_when_the_counts_do_not_add_up() {
 
     let same_id = [attempts(&[("nihao ", FAILED)]), attempts(&[("nihao ", FAILED)])].concat();
     assert!(report(&same_id).is_err(), "one attempt id used twice");
+}
+
+#[test]
+fn j05_an_attempt_that_is_over_does_not_end_again() {
+    let once = attempts(&[("nihao ", FAILED)]);
+    let end = serde_json::from_str::<Value>(&once[1]).unwrap();
+    for again in [end.clone(), with(end, "call", json!("被拒"))] {
+        // A line nobody can read in between is not the start line of the second one.
+        let lines = [once.clone(), vec!["garbage".into(), again.to_string()]].concat();
+        let errors = report(&lines).unwrap_err();
+        assert_eq!(errors, ["b1.jsonl:4: attempt b1-0 ends without a start"]);
+    }
+    let torn = ["garbage".into(), once[1].clone(), once[0].clone()];
+    assert_eq!(report(&torn).unwrap_err(), ["b1.jsonl:3: attempt b1-0 is started twice"]);
 }
 
 #[test]
@@ -549,6 +608,52 @@ fn j04_the_report_has_the_names_the_acceptance_check_reads() {
     let first =
         json!({"id": "b1-0", "version": "7", "cell": "A-lab", "typing": "旧语言", "call": "成功", "state": "是目标"});
     assert_eq!(value["attempts"][0], first);
+}
+
+#[test]
+fn the_report_says_how_many_cells_were_tested_for_clusters() {
+    let mut texts = vec![("nihao ", FAILED); 3];
+    texts.extend(vec![("你好", GOOD); 30]);
+    let mut lines = attempts(&texts);
+    let count = |lines: &[String]| {
+        let summary = report(lines).unwrap();
+        (summary.wide_clusters_tested, summary.strict_clusters_tested)
+    };
+    assert_eq!(count(&lines), (1, 1));
+    // None of them was on the target before typing.
+    let off_target = lines.iter().map(|line| {
+        let row = serde_json::from_str::<Value>(line).unwrap();
+        let end = row["event"] == "结束";
+        let row = if end { with(with(row, "pre", on_latin()), "pre_state", json!("不是目标")) } else { row };
+        row.to_string()
+    });
+    assert_eq!(count(&off_target.collect::<Vec<_>>()), (1, 0));
+    // Too few failures of a cell to say anything.
+    lines.drain(..4);
+    assert_eq!(count(&lines), (0, 0));
+}
+
+#[test]
+fn the_short_table_names_every_gap() {
+    let table = |count: usize| {
+        let folder = Folder::new(&format!("table-{count}"));
+        let mut lines = vec![event("协议", protocol_json()), event("自检", selftest_json())];
+        lines.extend(attempts(&vec![("nihao ", FAILED); count]));
+        folder.write("cases.jsonl", lines.join("\n"));
+        String::from_utf8(lab(&["report", &folder.path("cases.jsonl")]).stdout).unwrap()
+    };
+    let one = table(1);
+    assert!(
+        one.contains("7 A-lab | 1 | 1 | 测到了 (1 of 1) | 测到了 (1 of 1) | 99 attempts, 2 boots, not col"),
+        "{one}"
+    );
+    assert!(
+        one.contains("7 B-lab | 0 | 0 | 测不了，no_data (0 of 0) | 测不了，no_data (0 of 0) | 30 attempts, not col")
+    );
+    // Enough attempts, but all of them in one boot.
+    let hundred = table(100);
+    assert!(hundred.contains("测到了 (100 of 100) | 1 boots, not collected yet\n"), "{hundred}");
+    assert!(hundred.ends_with("tested for clustered failures: 0 cells wide, 0 strict, each at 5%\n"), "{hundred}");
 }
 
 #[test]

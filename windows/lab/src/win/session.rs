@@ -1,7 +1,7 @@
 //! Whether somebody could type here at all: the desktop is ours and unlocked, and the target does
 //! not run above the tool.
 
-use windows::Win32::Foundation::{CloseHandle, HANDLE};
+use windows::Win32::Foundation::{CloseHandle, FILETIME, HANDLE};
 use windows::Win32::Security::{
     GetSidSubAuthority, GetSidSubAuthorityCount, GetTokenInformation, TOKEN_MANDATORY_LABEL, TOKEN_QUERY,
     TokenIntegrityLevel,
@@ -12,8 +12,15 @@ use windows::Win32::System::StationsAndDesktops::{
 };
 use windows::Win32::System::SystemServices::SECURITY_MANDATORY_HIGH_RID;
 use windows::Win32::System::Threading::{
-    GetCurrentProcess, GetCurrentProcessId, OpenProcess, OpenProcessToken, PROCESS_QUERY_LIMITED_INFORMATION,
+    GetCurrentProcess, GetCurrentProcessId, GetProcessTimes, OpenProcess, OpenProcessToken, PROCESS_NAME_WIN32,
+    PROCESS_QUERY_LIMITED_INFORMATION, QueryFullProcessImageNameW,
 };
+use windows::core::PWSTR;
+
+use crate::care::Started;
+use crate::clock::Stamp;
+
+const MICROSECONDS_1601_TO_1970: i64 = 11_644_473_600_000_000;
 
 /// Integrity level at which a process counts as elevated.
 const HIGH: u32 = SECURITY_MANDATORY_HIGH_RID as u32;
@@ -70,6 +77,29 @@ pub fn own_integrity() -> Option<u32> {
 
 pub fn tool_elevated() -> bool {
     own_integrity().is_none_or(|level| level >= HIGH)
+}
+
+/// The program file of a process and when it was started.
+pub fn started(process_id: u32) -> Option<Started> {
+    let mut path = [0u16; 1024];
+    let mut length = path.len() as u32;
+    let mut times = [FILETIME::default(); 4];
+    let [created, exited, kernel, user] = &mut times;
+    // SAFETY: the handle is closed after use; the length of the buffer goes with it and the times are
+    // valid for writes.
+    unsafe {
+        let process = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, process_id).ok()?;
+        let named = QueryFullProcessImageNameW(process, PROCESS_NAME_WIN32, PWSTR(path.as_mut_ptr()), &mut length);
+        let timed = GetProcessTimes(process, created, exited, kernel, user);
+        let _ = CloseHandle(process);
+        named.and(timed).ok()?;
+    }
+    let path = String::from_utf16_lossy(&path[..length as usize]);
+    let ticks = i64::from(created.dwHighDateTime) << 32 | i64::from(created.dwLowDateTime);
+    Some(Started {
+        program: path.rsplit('\\').next()?.to_string(),
+        time: Stamp(ticks / 10 - MICROSECONDS_1601_TO_1970),
+    })
 }
 
 /// A process that cannot be asked is taken to be above the tool.

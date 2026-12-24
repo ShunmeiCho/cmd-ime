@@ -1,17 +1,24 @@
 mod common;
 
+use common::mock::Event;
 use common::mock::Mock;
 use common::{calibrated, protocol};
-use lab::batch::{Bench, Calibrations, Choice, EXTRA, Ended, Identity, Job, Journal, MAIN, plan, run};
+use lab::batch::{self, Bench, Blocked, Calibrations, Choice, EXTRA, Ended, Identity, Job, Journal, MAIN, run};
 use lab::clock::Stamp;
+use lab::engine::Halt;
 use lab::ingest::{Intake, NoReboot};
+use lab::protocol::Protocol;
 use lab::report::{BootCount, Summary, build};
 use serde_json::Value;
 
 impl Bench for Mock {
-    fn enter(&mut self, host: &str, pair: Option<(&str, &str)>) -> Result<(), String> {
+    fn enter(&mut self, host: &str, pair: Option<(&str, &str)>) -> Result<(), Blocked> {
         assert!(pair.is_some(), "the pair is named");
-        if host == "notepad" { Err("already running".into()) } else { Ok(()) }
+        self.entered += 1;
+        match self.shut.get(host) {
+            Some(blocked) if self.entered > self.shut_after => Err(blocked.clone()),
+            _ => Ok(()),
+        }
     }
 }
 
@@ -60,7 +67,7 @@ fn calibrations(hosts: &[&str]) -> Calibrations {
 }
 
 fn identity() -> Identity {
-    Identity { batch: "b1".into(), boot: Stamp(1), lab: "aa11".into() }
+    Identity { batch: "b1".into(), machine: common::MACHINE.into(), boot: Stamp(1), lab: "aa11".into() }
 }
 
 const NEVER: Stamp = Stamp(i64::MAX);
@@ -76,6 +83,10 @@ fn empty_summary() -> Summary {
     build(&protocol(), &Intake::default(), &[]).unwrap()
 }
 
+fn plan(protocol: &Protocol, summary: &Summary, choice: &Choice) -> Vec<Job> {
+    batch::plan(protocol, summary, choice).jobs
+}
+
 fn choice() -> Choice {
     Choice { groups: vec![MAIN.into()], hosts: vec![], cells: vec![], expand: false, boot: Stamp(0) }
 }
@@ -88,6 +99,7 @@ fn a_batch_writes_a_start_and_an_end_line_for_every_attempt() {
     assert_eq!((lines.started().len(), lines.ended().len()), (12, 12));
     for pair in lines.rows.chunks(2) {
         assert_eq!(pair[0]["attempt"], pair[1]["attempt"]);
+        assert_eq!(pair[0]["machine"], common::MACHINE, "its self test is looked for by that name");
         assert_eq!(
             (&pair[1]["typing"], &pair[1]["call"], &pair[1]["pre_state"]),
             (&"正确".into(), &"成功".into(), &"是目标".into())
@@ -109,8 +121,36 @@ fn cells_take_turns_in_blocks_and_the_order_flips() {
 fn a_lost_focus_ends_the_batch_with_an_invalid_attempt() {
     let mut desk = Mock { source: "latin".into(), lose_focus_at: Some(40), ..Mock::default() };
     let (ended, lines) = go(&mut desk, &[job("C-lab", 30)], NEVER);
-    assert_eq!(ended, Ended::Focus("another window".into()));
+    assert_eq!(ended, Ended::Focus("another Window".into()));
     assert_eq!(lines.rows.last().unwrap()["typing"], "无效");
+}
+
+#[test]
+fn j03_nothing_is_typed_anywhere_once_an_application_did_not_get_the_focus() {
+    for (blocked, ended) in [
+        (Blocked::Focus("another window".into()), Ended::Focus("another window".into())),
+        (Blocked::Human("the mouse moved".into()), Ended::Human("the mouse moved".into())),
+    ] {
+        // Before the first cell, and between two of them.
+        for shut_after in [0, 1] {
+            let shut = [("lab".to_string(), blocked.clone())].into();
+            let mut desk = Mock { source: "latin".into(), shut, shut_after, ..Mock::default() };
+            let (why, lines) = go(&mut desk, &[job("A-lab", 10), job("C-lab", 10), job("A-notepad", 10)], NEVER);
+            assert_eq!((&why, desk.entered), (&ended, shut_after + 1), "nothing else was opened");
+            assert_eq!(lines.started().len(), 10 * shut_after);
+            assert!(lines.noted("skip").is_empty(), "the cell was not found wanting");
+            let last = desk.log.iter().rposition(|event| matches!(event, Event::Press(_)));
+            assert!(shut_after > 0 || last.is_none(), "{:?}", desk.log);
+        }
+    }
+}
+
+#[test]
+fn j03_what_stopped_an_attempt_of_the_self_test_stops_the_self_test() {
+    let why = || "why".to_string();
+    assert_eq!(Blocked::from(Halt::Focus(Box::default(), why())), Blocked::Focus(why()));
+    assert_eq!(Blocked::from(Halt::Human(why())), Blocked::Human(why()));
+    assert_eq!(Blocked::from(why()), Blocked::Unavailable(why()));
 }
 
 #[test]
@@ -127,7 +167,7 @@ fn a_cell_is_given_up_after_twenty_bad_attempts_in_a_row_and_the_others_go_on() 
     // On this desk the baseline of the other direction cannot be typed.
     let mut desk = Mock { source: "latin".into(), deaf_to: Some("zh".into()), ..Mock::default() };
     let (ended, lines) = go(&mut desk, &[job("back-lab", 30), job("A-lab", 1)], NEVER);
-    assert_eq!(ended, Ended::Done);
+    assert_eq!(ended, Ended::Incomplete(vec!["back-lab".into()]));
     assert_eq!(lines.started_in("back-lab"), 20);
     let stopped = lines.noted("stop_cell");
     assert_eq!((&stopped[0]["version"], &stopped[0]["id"]), (&"7".into(), &"back-lab".into()));
@@ -146,20 +186,23 @@ fn bad_attempts_of_the_batch_before_count_towards_the_twenty() {
     let first = plan(&protocol(), &summary, &choice()).remove(0);
     assert_eq!(first, Job { bad_in_a_row: 19, ..job("A-lab", 30) });
     summary.cells[0].bad_in_a_row = 20;
-    assert_eq!(plan(&protocol(), &summary, &choice())[0].cell, "B-lab", "A-lab was given up");
+    let plan = batch::plan(&protocol(), &summary, &choice());
+    assert_eq!(plan.jobs[0].cell, "B-lab");
+    assert_eq!(plan.given_up, [Job { bad_in_a_row: 20, ..job("A-lab", 30) }], "it is not complete either");
 }
 
 #[test]
 fn hosts_that_cannot_open_and_pairs_without_a_self_test_are_skipped_with_a_reason() {
-    let mut desk = Mock { source: "latin".into(), ..Mock::default() };
-    let jobs = [job("A-notepad", 5), job("ru-lab", 5), job("A-lab", 1)];
+    let shut = [("notepad".to_string(), Blocked::Unavailable("already running".into()))].into();
+    let mut desk = Mock { source: "latin".into(), shut, ..Mock::default() };
+    let jobs = [job("ru-lab", 5), job("A-notepad", 5), job("A-lab", 1)];
     // Nothing was calibrated from latin to ru.
     let (ended, lines) = go(&mut desk, &jobs, NEVER);
-    assert_eq!(ended, Ended::Done);
+    assert_eq!(ended, Ended::Incomplete(vec!["A-notepad".into(), "ru-lab".into()]));
     let skips = lines.noted("skip");
     assert_eq!(skips.len(), 2);
-    assert_eq!(skips[0]["reason"], "already running");
-    assert!(skips[1]["reason"].as_str().unwrap().starts_with("not calibrated"));
+    assert!(skips[0]["reason"].as_str().unwrap().starts_with("not calibrated"));
+    assert_eq!(skips[1]["reason"], "already running");
     assert_eq!(lines.started().len(), 1);
 }
 

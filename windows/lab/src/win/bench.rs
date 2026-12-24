@@ -1,28 +1,27 @@
 //! The machine as the engine sees it.
 
 use std::collections::BTreeMap;
+use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
-use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use windows::Win32::Foundation::WIN32_ERROR;
 
-use super::apps::{Document, Place};
+use super::apps::{Document, Guard, Place};
+use super::env::per_window;
 use super::own::Own;
 use super::session::{interactive, runs_above_tool};
 use super::sources::{ACTIVATE_FLAGS, Profile, Sources, hkl_text, layout_of, post_request};
 use super::uia::Uia;
 use super::watch::Watch;
-use super::windows_on_screen::{bring_to_front, foreground, owner, visible_windows, wait, wait_for};
+use super::windows_on_screen::{Before, bring_to_front, foreground, owner, wait, wait_for};
 use super::{apps, input, pump_messages};
-use crate::batch::Bench;
+use crate::batch::{Bench, Blocked};
+use crate::care::Snapshot;
 use crate::clock::Stamp;
 use crate::engine::{Commit, Depth, Desk, Focus};
 use crate::model::{Call, PERMISSION_NOT_ABOVE, PERMISSION_TARGET_ABOVE, Path, Reading, SourceKind, known, reading};
 use crate::protocol::{OWN, Protocol};
-
-/// Source and target.
-pub type Ends = (String, String);
 
 pub struct Machine {
     protocol: Protocol,
@@ -42,17 +41,14 @@ pub struct Machine {
     pub second_title: Option<String>,
 }
 
-/// The user's input source and the internal modes, as they were before the run.
-#[derive(Clone, Debug, Serialize, Deserialize)]
-pub struct Snapshot {
-    pub source: Option<String>,
-    pub hkl: Option<String>,
-    /// Raw mode readings of the text services the protocol uses, by profile id.
-    pub modes: BTreeMap<String, Value>,
-}
-
 impl Machine {
-    pub fn open(protocol: Protocol, place: Place) -> Result<Machine, String> {
+    /// With the folder of the run that started this process, or with one of its own.
+    pub fn open(protocol: Protocol, folder: Option<PathBuf>) -> Result<Machine, String> {
+        if per_window() != Some(false) {
+            return Err("every window may have an input source of its own here (Settings, Typing, Advanced keyboard \
+                        settings); what the others had could not be put back"
+                .into());
+        }
         let sources = Sources::open()?;
         let profiles = sources.list()?.into_iter().filter(|profile| profile.enabled).collect();
         Ok(Machine {
@@ -61,7 +57,7 @@ impl Machine {
             profiles,
             uia: Uia::open()?,
             watch: Watch::start()?,
-            place,
+            place: folder.map_or_else(Place::new, Place::borrow)?,
             documents: BTreeMap::new(),
             host: String::new(),
             began: (Stamp::now(), Instant::now()),
@@ -80,33 +76,37 @@ impl Machine {
         self.profiles.iter().find(|profile| profile.id.eq_ignore_ascii_case(id)).cloned()
     }
 
+    pub fn guard(&mut self) -> Guard<'_> {
+        Guard { uia: &self.uia, watch: &mut self.watch }
+    }
+
     fn document(&mut self) -> Result<&mut Document, String> {
         self.documents.get_mut(&self.host).ok_or_else(|| "no test document is open".into())
     }
 
-    fn open_document(&mut self, host: &str) -> Result<(), String> {
+    fn open_document(&mut self, host: &str) -> Result<(), Blocked> {
         if self.documents.get(host).is_some_and(Document::is_open) {
             return Ok(());
         }
         self.documents.remove(host);
         let document = if host == OWN {
             let second = self.second_title.as_deref().map(|title| (title, apps::DECOY_TEXT));
-            Document::own(&apps::unique("a"), "", second)?
+            Document::own(&apps::unique(apps::MAIN), "", second)?
         } else {
-            let before = visible_windows();
-            Document::open(host, apps::Role::Main, &self.place, &before, &self.uia)?
+            let mut guard = Guard { uia: &self.uia, watch: &mut self.watch };
+            Document::open(host, apps::Role::Main, &self.place, &Before::now(), &mut guard)?
         };
         self.documents.insert(host.into(), document);
         Ok(())
     }
 
-    fn show(&mut self, host: &str) -> Result<(), String> {
+    fn show(&mut self, host: &str) -> Result<(), Blocked> {
         self.open_document(host)?;
         self.host = host.into();
         let top = self.document()?.top;
-        bring_to_front(top)?;
+        bring_to_front(top).map_err(Blocked::Focus)?;
         wait(Duration::from_millis(300));
-        self.focus(Depth::Full).problem.map_or(Ok(()), Err)
+        self.focus(Depth::Full).problem.map_or(Ok(()), |why| Err(Blocked::Focus(why)))
     }
 
     fn select_profile(&mut self, profile: &Profile) -> Result<(), String> {
@@ -132,30 +132,27 @@ impl Machine {
         same_layout && same_service
     }
 
-    /// Reads what is active now, and the internal mode of every text service that will be used.
-    /// Selects each of them for a moment.
-    pub fn snapshot(&mut self) -> Result<Snapshot, String> {
+    /// Reads which input source is active and makes sure that it could be put back. Switches nothing.
+    pub fn record_source(&mut self) -> Result<Snapshot, Blocked> {
         self.enter(OWN, None)?;
         wait(Duration::from_millis(500));
         let (now, _) = self.state();
         let value = |key: &str| known(&now, key).map(str::to_string);
-        let mut snapshot = Snapshot { source: value("tsf"), hkl: value("hkl"), modes: BTreeMap::new() };
-        let modes = self.modes_in_use();
-        // The source is put back even when a mode could not be read.
-        self.back_to(&snapshot)?;
-        snapshot.modes = modes?;
+        let snapshot = Snapshot { source: value("tsf"), hkl: value("hkl"), modes: BTreeMap::new() };
+        snapshot.before(&self.profiles)?;
         Ok(snapshot)
     }
 
-    fn modes_in_use(&mut self) -> Result<BTreeMap<String, Value>, String> {
-        let mut modes = BTreeMap::new();
+    /// Adds the internal mode of every text service that will be used. Selects each of them for a
+    /// moment. One whose mode cannot be read could not be put back, and ends it.
+    pub fn record_modes(&mut self, snapshot: &mut Snapshot) -> Result<(), Blocked> {
         for profile in self.services_in_use() {
+            self.guard().alone()?;
             self.select_profile(&profile)?;
-            if let Some(numbers) = self.settled_mode() {
-                modes.insert(profile.id, numbers);
-            }
+            let mode = self.settled_mode()?;
+            snapshot.modes.insert(profile.id, mode);
         }
-        Ok(modes)
+        Ok(self.back_to(snapshot)?)
     }
 
     fn services_in_use(&self) -> Vec<Profile> {
@@ -164,17 +161,8 @@ impl Machine {
     }
 
     fn back_to(&mut self, snapshot: &Snapshot) -> Result<(), String> {
-        let profile = self.profile_before(snapshot)?;
+        let profile = snapshot.before(&self.profiles)?.clone();
         self.select_profile(&profile)
-    }
-
-    fn profile_before(&self, snapshot: &Snapshot) -> Result<Profile, String> {
-        let by_id = snapshot.source.as_deref().and_then(|id| self.profile_by_id(id));
-        let by_layout = || {
-            let same = |profile: &&Profile| profile.hkl.map(hkl_text) == snapshot.hkl;
-            self.profiles.iter().find(same).cloned()
-        };
-        by_id.or_else(by_layout).ok_or_else(|| "the input source from before the run is not known".into())
     }
 
     /// Puts modes and input source back, whoever is at the machine. Nothing is typed for it, but the
@@ -193,7 +181,7 @@ impl Machine {
 
     /// Without a window in front the source can still be set for the whole session.
     fn back_from_behind(&mut self, snapshot: &Snapshot) -> Result<(), String> {
-        let profile = self.profile_before(snapshot)?;
+        let profile = snapshot.before(&self.profiles)?.clone();
         let _ = self.sources.activate(&profile);
         let is_back = || (layout_of(owner(foreground()).0) == profile.hkl).then_some(());
         wait_for(Duration::from_secs(2), is_back)
@@ -201,11 +189,11 @@ impl Machine {
     }
 
     fn put_mode_back(&mut self, id: &str, mode: &Value) -> Result<(), String> {
-        let Some(profile) = self.profile_by_id(id) else { return Ok(()) };
+        let profile = self.profile_by_id(id).ok_or_else(|| format!("the input method {id} is gone"))?;
         self.select_profile(&profile)?;
-        self.settled_mode();
+        self.settled_mode()?;
         self.document()?.own_window().ok_or("no own window")?.set_mode(mode)?;
-        let now = self.settled_mode().unwrap_or_default();
+        let now = self.settled_mode()?;
         if ["open", "conversion"].iter().any(|key| now[key] != mode[key]) {
             return Err(format!("the internal mode of {id} is {now} instead of {mode}"));
         }
@@ -214,28 +202,30 @@ impl Machine {
 
     /// The numbers of the internal mode once they stay the same: an input method that just became
     /// active may still open or close itself.
-    fn settled_mode(&mut self) -> Option<Value> {
-        let until = Instant::now() + Duration::from_secs(5);
-        let (mut last, mut since) = (self.state().1, Instant::now());
-        while since.elapsed() < Duration::from_secs(1) && Instant::now() < until {
-            wait(Duration::from_millis(50));
-            let now = self.state().1;
+    fn settled_mode(&mut self) -> Result<Value, String> {
+        let (mut last, mut since) = (Value::Null, Instant::now());
+        let settled = wait_for(Duration::from_secs(5), || {
+            let now = self.state().1.unwrap_or_default();
             if now != last {
                 (last, since) = (now, Instant::now());
             }
-        }
-        last
+            let whole = last["open"].is_boolean() && last["conversion"].is_u64();
+            (whole && since.elapsed() >= Duration::from_secs(1)).then(|| last.clone())
+        });
+        settled.ok_or_else(|| "the internal mode of an input method cannot be read or keeps changing".into())
     }
 
-    /// Closes the test applications and removes their files. Returns what could not be closed.
-    pub fn close(mut self, undisturbed: bool) -> Vec<String> {
-        let mut left = Vec::new();
+    /// Closes the test applications and removes their files, and says what is left of them. Without
+    /// any shortcut when something disturbed the run.
+    pub fn close(mut self, undisturbed: bool) {
         for (_, document) in std::mem::take(&mut self.documents) {
-            let typing = undisturbed && self.watch.interruption().is_none();
-            left.extend(document.close(&self.uia, typing).err());
+            if let Err(left) = document.close(&mut self.guard(), undisturbed) {
+                eprintln!("{left}");
+            }
         }
-        self.place.remove();
-        left
+        if let Err(left) = self.place.remove() {
+            eprintln!("{left}");
+        }
     }
 
     fn activate_call(&mut self, profile: &Profile) -> Call {
@@ -283,7 +273,7 @@ impl Desk for Machine {
     }
 
     fn human(&mut self) -> Option<String> {
-        self.watch.interruption().or_else(|| input::blocked().map(str::to_string))
+        self.guard().alone().err().map(|blocked| blocked.to_string())
     }
 
     fn interactive(&mut self) -> bool {
@@ -369,11 +359,11 @@ impl Desk for Machine {
 }
 
 impl Bench for Machine {
-    fn enter(&mut self, host: &str, pair: Option<(&str, &str)>) -> Result<(), String> {
+    fn enter(&mut self, host: &str, pair: Option<(&str, &str)>) -> Result<(), Blocked> {
+        self.guard().alone()?;
         for source in pair.iter().flat_map(|(source, target)| [source, target]) {
             self.profile(source)?;
         }
-        self.human().map_or(Ok(()), Err)?;
         self.show(host)
     }
 }

@@ -10,42 +10,27 @@ use std::time::{Duration, Instant};
 use serde_json::{Value, json};
 
 use super::EXIT_HUMAN;
-use super::apps::{DECOY_TEXT, Document, Place, Role, unique};
-use super::bench::{Ends, Machine};
-use super::uia::Uia;
-use super::windows_on_screen::{bring_to_front, visible_windows, wait, wait_for};
-use crate::batch::Bench;
+use super::apps::{DECOY, DECOY_TEXT, Document, Place, Role, unique};
+use super::bench::Machine;
+use super::run::stopped;
+use super::windows_on_screen::{Before, bring_to_front, wait, wait_for};
+use crate::batch::{Bench, Blocked};
 use crate::calibration::{
-    Calibration, EXIT_FOCUS, GROUP, Group, SMALL_GROUP, Sentinel, SentinelKind, agreed, without_commit_key,
+    Calibration, EXIT_FOCUS, Ends, GROUP, Group, SMALL_GROUP, Sentinel, SentinelKind, agreed, without_commit_key,
     without_first_key,
 };
 use crate::clock::Stamp;
-use crate::engine::{Desk, Halt, Trial, attempt};
+use crate::engine::{Halt, Trial, attempt, series};
 use crate::files;
 use crate::judge::normalise;
 use crate::model::{Path, Raw, SourceKind, Start, known};
-use crate::protocol::{HOSTS, OWN, Pair, Protocol, readback};
+use crate::protocol::{OWN, Pair, Protocol, readback};
 
 /// Slow enough for a window to take the focus between two keys.
 const SENTINEL_GAP_MS: u32 = 1500;
 /// Probe keys pressed before the other window is brought forward.
 const BEFORE_THE_DECOY: u32 = 2;
 const DELAY_MS: u32 = 200;
-
-/// Why the self test ended early.
-pub enum Stop {
-    Focus(String),
-    Human(String),
-}
-
-impl From<Halt> for Stop {
-    fn from(halt: Halt) -> Stop {
-        match halt {
-            Halt::Focus(_, why) => Stop::Focus(why),
-            Halt::Human(why) => Stop::Human(why),
-        }
-    }
-}
 
 /// The part of the command line that both processes need.
 pub struct SentinelJob {
@@ -65,50 +50,51 @@ pub fn sentinel(
     protocol: &Protocol,
     job: &SentinelJob,
     kind: SentinelKind,
-    uia: &Uia,
     machine: &mut Machine,
-) -> Result<Sentinel, String> {
+) -> Result<Sentinel, Blocked> {
     let pair = job.pair(protocol)?;
     let place = Place::new()?;
-    let before = visible_windows();
-    let title = unique("b");
+    let before = Before::now();
+    let title = unique(DECOY);
     let mut decoy = match kind {
         SentinelKind::OtherWindow => Some(Document::own(&title, DECOY_TEXT, None)?),
         SentinelKind::SameApp => None,
     };
     let second = (job.host == OWN && decoy.is_none()).then_some(title.as_str());
-    let run = Interrupted::start(job, &place.dir, second)?;
+    let run = Interrupted::start(job, place.dir(), second)?;
 
-    let result: Result<(u32, bool, String), String> = (|| {
+    let result: Result<(u32, bool, String), Blocked> = (|| {
         let baseline = protocol.sources[&pair.source].baseline_keys.len() as u32;
         run.wait_for(Duration::from_secs(120), |line| {
             line["pressed"].as_u64() == Some(u64::from(baseline + BEFORE_THE_DECOY))
         })?;
         match &decoy {
-            Some(decoy) => bring_to_front(decoy.top)?,
+            Some(decoy) => bring_to_front(decoy.top).map_err(Blocked::Focus)?,
             None if second.is_some() => {
                 let window = Document::second_own(&title)?;
-                bring_to_front(window.top)?;
+                bring_to_front(window.top).map_err(Blocked::Focus)?;
                 decoy = Some(window);
             }
-            None => decoy = Some(Document::open(&job.host, Role::Decoy, &place, &before, uia)?),
+            None => decoy = Some(Document::open(&job.host, Role::Decoy, &place, &before, &mut machine.guard())?),
         }
         let halted = run.wait_for(Duration::from_secs(60), |line| line["halted"].is_boolean())?;
         // A key that was already on its way would arrive by now.
         wait(Duration::from_millis(500));
-        let decoy = decoy.as_mut().ok_or("there is no decoy")?;
-        let after = decoy.read(uia).unwrap_or_else(|error| format!("unreadable: {error}"));
+        let decoy = decoy.as_mut().ok_or("there is no decoy".to_string())?;
+        let after = decoy.read(machine.guard().uia).unwrap_or_else(|error| format!("unreadable: {error}"));
         Ok((halted["keys"].as_u64().unwrap_or_default() as u32, halted["halted"] == true, normalise(&after)))
     })();
 
-    let closed = decoy.map_or(Ok(()), |decoy| decoy.close(uia, machine.human().is_none()));
+    let closed = decoy.map_or(Ok(()), |decoy| decoy.close(&mut machine.guard(), false));
     let exit = run.finish();
-    place.remove();
-    let (keys_pressed, stopped, after) = result?;
-    closed?;
+    let removed = place.remove();
+    // Then it was not the other window that stopped the run, and the result says nothing.
+    machine.guard().alone()?;
     if exit == EXIT_HUMAN {
-        return Err("somebody was at the machine".into());
+        return Err(Blocked::Human("the interrupted run noticed somebody".into()));
     }
+    let (keys_pressed, stopped, after) = result?;
+    closed.and(removed)?;
     Ok(Sentinel {
         host: job.host.clone(),
         kind,
@@ -154,20 +140,25 @@ impl Interrupted {
         Ok(Interrupted { child, lines })
     }
 
-    fn wait_for(&self, limit: Duration, wanted: impl Fn(&Value) -> bool) -> Result<Value, String> {
+    fn wait_for(&self, limit: Duration, wanted: impl Fn(&Value) -> bool) -> Result<Value, Blocked> {
         let until = Instant::now() + limit;
         while Instant::now() < until {
             match self.lines.recv_timeout(Duration::from_millis(20)) {
                 Ok(line) if wanted(&line) => return Ok(line),
                 Ok(line) if line["failed"].is_string() => {
-                    return Err(format!("the run to interrupt: {}", line["failed"]));
+                    let why = format!("the run to interrupt: {}", line["failed"]);
+                    return Err(match line["exit"].as_i64().map(|code| code as i32) {
+                        Some(EXIT_FOCUS) => Blocked::Focus(why),
+                        Some(EXIT_HUMAN) => Blocked::Human(why),
+                        _ => Blocked::Unavailable(why),
+                    });
                 }
                 Ok(_) => {}
                 Err(std::sync::mpsc::RecvTimeoutError::Timeout) => super::pump_messages(),
                 Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => break,
             }
         }
-        Err("the run to interrupt did not get that far".into())
+        Err(Blocked::Unavailable("the run to interrupt did not get that far".into()))
     }
 
     /// Lets the process close its documents and end. One that hangs is ended.
@@ -187,17 +178,20 @@ impl Interrupted {
 /// The process that is interrupted. Returns its exit code.
 pub fn interrupted(job: &SentinelJob, dir: PathBuf, second: Option<String>) -> Result<i32, String> {
     let protocol = Protocol { key_gap_ms: SENTINEL_GAP_MS, ..files::protocol(&job.protocol)? };
-    let mut machine = Machine::open(protocol.clone(), Place { dir })?;
+    let mut machine = Machine::open(protocol.clone(), Some(dir))?;
     machine.second_title = second;
     machine.on_press = Some(|pressed| println!("{}", json!({"pressed": pressed})));
-    machine.watch.arm();
+    machine.watch.arm()?;
     let pair = job.pair(&protocol)?;
     let result = machine
         .enter(&job.host, Some((&pair.source, &pair.target)))
         .map(|()| attempt(&mut machine, &protocol, &trial(Path::Pretended, Start::Typed, pair, None)));
     let keys = |raw: &Raw| raw.scancodes.as_ref().map_or(0, Vec::len);
     let (code, line) = match &result {
-        Err(why) => (1, json!({"failed": why})),
+        Err(blocked) => {
+            let code = stopped(blocked);
+            (code, json!({"failed": blocked.to_string(), "exit": code}))
+        }
         Ok(Ok(raw)) => (0, json!({"halted": false, "keys": keys(raw)})),
         Ok(Err(Halt::Focus(raw, why))) => (EXIT_FOCUS, json!({"halted": true, "keys": keys(raw), "why": why})),
         Ok(Err(Halt::Human(why))) => (EXIT_HUMAN, json!({"halted": true, "keys": 0, "why": why})),
@@ -205,9 +199,7 @@ pub fn interrupted(job: &SentinelJob, dir: PathBuf, second: Option<String>) -> R
     println!("{line}");
     // The other process still has to look at the decoy.
     let _ = std::io::stdin().read_line(&mut String::new());
-    for left in machine.close(true) {
-        eprintln!("{left}");
-    }
+    machine.close(matches!(result, Ok(Ok(_))));
     Ok(code)
 }
 
@@ -222,12 +214,10 @@ pub fn calibrate(
     host: &str,
     pair: &Pair,
     id: String,
-) -> Result<Result<Calibration, String>, Stop> {
-    if let Err(why) = machine.enter(host, Some((&pair.source, &pair.target))) {
-        return Ok(Err(why));
-    }
+) -> Result<Calibration, Blocked> {
+    machine.enter(host, Some((&pair.source, &pair.target)))?;
     let mut group = |trial: Trial, count: usize| -> Result<Group, Halt> {
-        let raws = (0..count).map(|_| attempt(machine, protocol, &trial)).collect::<Result<_, _>>()?;
+        let raws = series(machine, protocol, &trial, count)?;
         Ok(Group::new(protocol, trial.path, host, trial.pair, raws))
     };
     let unswitched = group(trial(Path::Pretended, Start::Typed, pair, None), GROUP)?;
@@ -264,24 +254,6 @@ pub fn calibrate(
         without_first_key: tail,
         latin_mode,
     };
-    Ok(calibration.read_target_values(protocol).map(|values| {
-        calibration.target_values = values;
-        calibration
-    }))
-}
-
-/// What to test: every host with the pairs that are going to be measured in it. The own window comes
-/// first, because the others rely on what it saw committed.
-pub fn wanted<'a>(protocol: &'a Protocol, hosts: &[String], pairs: &[Ends]) -> Vec<(&'static str, Vec<&'a Pair>)> {
-    let chosen = |pair: &Pair| pairs.is_empty() || pairs.contains(&(pair.source.clone(), pair.target.clone()));
-    let used = |host: &str, pair: &Pair| {
-        let mut cells = protocol.cells.iter().map(|cell| &cell.dims);
-        cells.any(|cell| cell.host == host && cell.source == pair.source && cell.target == pair.target)
-    };
-    HOSTS
-        .into_iter()
-        .filter(|host| hosts.is_empty() || hosts.iter().any(|chosen| chosen == host))
-        .map(|host| (host, protocol.pairs.iter().filter(|pair| chosen(pair) && used(host, pair)).collect::<Vec<_>>()))
-        .filter(|(_, pairs)| !pairs.is_empty())
-        .collect()
+    calibration.target_values = calibration.read_target_values(protocol)?;
+    Ok(calibration)
 }

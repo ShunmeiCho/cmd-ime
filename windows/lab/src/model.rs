@@ -22,6 +22,20 @@ where
     Ok(serde_json::from_value(Value::deserialize(deserializer)?).ok())
 }
 
+/// Like lenient, one check at a time: what is missing in one of them does not hide what another says.
+fn checks<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Option<Vec<FocusCheck>>, D::Error> {
+    let value = Value::deserialize(deserializer)?;
+    let read = |check: &Value| FocusCheck::deserialize(check).unwrap_or_default();
+    Ok(value.as_array().map(|checks| checks.iter().map(read).collect()))
+}
+
+/// Like lenient, one reading at a time. A value that is no text was not read.
+fn readings<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Option<Reading>, D::Error> {
+    let value = Value::deserialize(deserializer)?;
+    let text = |(key, value): (&String, &Value)| Some((key.clone(), value.as_str()?.to_string()));
+    Ok(value.as_object().map(|values| values.iter().filter_map(text).collect()))
+}
+
 /// How the switch was made.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 pub enum Path {
@@ -188,17 +202,29 @@ pub const PERMISSION_NOT_ABOVE: &str = "target not above tool";
 pub const PERMISSION_TARGET_ABOVE: &str = "target above tool";
 
 /// What had the focus at one step.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct FocusCheck {
-    pub step: String,
-    pub ok: bool,
-    pub window: String,
-    pub control: String,
-    pub document: String,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(default, deserialize_with = "lenient")]
+    pub step: Option<String>,
+    #[serde(default, deserialize_with = "lenient")]
+    pub ok: Option<bool>,
+    #[serde(default, deserialize_with = "lenient")]
+    pub window: Option<String>,
+    #[serde(default, deserialize_with = "lenient")]
+    pub control: Option<String>,
+    #[serde(default, deserialize_with = "lenient")]
+    pub document: Option<String>,
+    #[serde(default, deserialize_with = "lenient", skip_serializing_if = "Option::is_none")]
     pub why: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(default, deserialize_with = "lenient", skip_serializing_if = "Option::is_none")]
     pub time: Option<Stamp>,
+}
+
+impl FocusCheck {
+    pub fn is_complete(&self) -> bool {
+        let named = [&self.step, &self.window, &self.control, &self.document];
+        self.ok.is_some() && named.into_iter().all(Option::is_some)
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -227,19 +253,19 @@ pub struct ReadBack {
 pub struct Raw {
     #[serde(default, deserialize_with = "lenient")]
     pub permission: Option<String>,
-    #[serde(default, deserialize_with = "lenient")]
+    #[serde(default, deserialize_with = "checks")]
     pub focus: Option<Vec<FocusCheck>>,
     /// What the baseline keys produced on the source; empty when nothing could be read.
     #[serde(default, deserialize_with = "lenient")]
     pub baseline_text: Option<String>,
-    #[serde(default, deserialize_with = "lenient")]
+    #[serde(default, deserialize_with = "readings")]
     pub baseline_state: Option<Reading>,
     /// What each call returned, in the order of the calls.
     #[serde(default, deserialize_with = "lenient")]
     pub returns: Option<Vec<String>>,
-    #[serde(default, deserialize_with = "lenient")]
+    #[serde(default, deserialize_with = "readings")]
     pub pre: Option<Reading>,
-    #[serde(default, deserialize_with = "lenient")]
+    #[serde(default, deserialize_with = "readings")]
     pub post: Option<Reading>,
     /// One per key of the probe.
     #[serde(default, deserialize_with = "lenient")]
@@ -259,7 +285,10 @@ pub struct Raw {
     pub committed: Option<bool>,
     #[serde(default, deserialize_with = "lenient")]
     pub commit_evidence: Option<String>,
-    /// What the document held after one more Enter key, in hosts that do not say what is committed.
+    /// When one more Enter key was pressed, in hosts that do not say what is committed.
+    #[serde(default, deserialize_with = "lenient", skip_serializing_if = "Option::is_none")]
+    pub enter_time: Option<Stamp>,
+    /// What the document held after that key.
     #[serde(default, deserialize_with = "lenient", skip_serializing_if = "Option::is_none")]
     pub after_enter: Option<ReadBack>,
 
@@ -284,6 +313,8 @@ pub struct StartRow {
     pub batch: String,
     pub boot: Stamp,
     pub time: Stamp,
+    /// The name the owner gave to the machine. Self tests of another one do not count.
+    pub machine: String,
     /// SHA-256 of the exe.
     pub lab: String,
     #[serde(flatten)]

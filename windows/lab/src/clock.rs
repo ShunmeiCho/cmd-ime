@@ -4,7 +4,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use serde::{Deserialize, Deserializer, Serialize, Serializer, de::Error};
 
-/// Two boot times closer than this are the same boot: the value is computed from the uptime and
+/// Two boot times less than this apart are the same boot: the value is computed from the uptime and
 /// moves a little when the clock is corrected.
 pub const SAME_BOOT_US: i64 = 120_000_000;
 
@@ -30,7 +30,7 @@ impl Stamp {
     }
 
     pub fn same_boot(self, other: Stamp) -> bool {
-        (self.0 - other.0).abs() <= SAME_BOOT_US
+        (self.0 - other.0).abs() < SAME_BOOT_US
     }
 
     /// Accepts "Z" and numeric offsets, and up to six digits of a second.
@@ -126,6 +126,13 @@ impl<'de> Deserialize<'de> for Stamp {
 #[cfg(test)]
 mod tests {
     use super::Stamp;
+
+    #[test]
+    fn boots_two_minutes_apart_are_two() {
+        let boot = Stamp(1_000_000_000);
+        assert!(boot.same_boot(boot.after(119_999_999)) && boot.after(119_999_999).same_boot(boot));
+        assert!(!boot.same_boot(boot.after(120_000_000)) && !boot.after(120_000_000).same_boot(boot));
+    }
 
     #[test]
     fn times_survive_the_way_out_and_back() {

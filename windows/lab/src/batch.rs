@@ -11,10 +11,44 @@ use crate::model::{END, EndRow, Path, Raw, START, StartRow, TextResult, known};
 use crate::protocol::{Cell, Protocol, readback};
 use crate::report::{CellSummary, Summary};
 
+/// Why a test application is not in front.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Blocked {
+    /// It is not there, or cannot be used. The others may still be measured.
+    Unavailable(String),
+    /// Something else has the focus.
+    Focus(String),
+    /// Somebody is at the machine.
+    Human(String),
+}
+
+impl std::fmt::Display for Blocked {
+    fn fmt(&self, out: &mut std::fmt::Formatter) -> std::fmt::Result {
+        let (Blocked::Unavailable(why) | Blocked::Focus(why) | Blocked::Human(why)) = self;
+        out.write_str(why)
+    }
+}
+
+/// An error that says nothing about a person or the focus.
+impl From<String> for Blocked {
+    fn from(why: String) -> Blocked {
+        Blocked::Unavailable(why)
+    }
+}
+
+impl From<Halt> for Blocked {
+    fn from(halt: Halt) -> Blocked {
+        match halt {
+            Halt::Focus(_, why) => Blocked::Focus(why),
+            Halt::Human(why) => Blocked::Human(why),
+        }
+    }
+}
+
 pub trait Bench: Desk {
     /// Brings a test application to the front, opening it first if needed. The pair is the one that
     /// is going to be typed there.
-    fn enter(&mut self, host: &str, pair: Option<(&str, &str)>) -> Result<(), String>;
+    fn enter(&mut self, host: &str, pair: Option<(&str, &str)>) -> Result<(), Blocked>;
 }
 
 pub trait Journal {
@@ -49,26 +83,54 @@ pub struct Choice {
 }
 
 impl Choice {
+    /// Refuses a choice that the protocol has no cell for, even in part. Otherwise a slip of the pen
+    /// would look like work that is done.
+    pub fn check(&self, protocol: &Protocol) -> Result<(), String> {
+        let taken = protocol.cells.iter().filter(|cell| self.takes(cell)).collect::<Vec<_>>();
+        let unused = |names: &[String], has: fn(&Cell, &str) -> bool| {
+            names.iter().filter(|name| !taken.iter().any(|cell| has(cell, name))).cloned().collect::<Vec<_>>()
+        };
+        let unused = [
+            unused(&self.groups, in_group),
+            unused(&self.hosts, |cell, host| cell.dims.host == host),
+            unused(&self.cells, |cell, id| cell.dims.id == id),
+        ]
+        .concat();
+        if unused.is_empty() { Ok(()) } else { Err(format!("no cell to be measured belongs to {}", unused.join(", "))) }
+    }
+
     fn takes(&self, cell: &Cell) -> bool {
         let chosen = |list: &[String], name: &str| list.is_empty() || list.iter().any(|item| item == name);
-        let in_group = |group: &String| match group.as_str() {
-            MAIN => cell.main,
-            EXTRA => !cell.main && cell.factors.is_empty(),
-            factor => cell.factors.iter().any(|varied| varied == factor),
-        };
-        self.groups.iter().any(in_group) && chosen(&self.hosts, &cell.dims.host) && chosen(&self.cells, &cell.dims.id)
+        self.groups.iter().any(|group| in_group(cell, group))
+            && chosen(&self.hosts, &cell.dims.host)
+            && chosen(&self.cells, &cell.dims.id)
+    }
+}
+
+fn in_group(cell: &Cell, group: &str) -> bool {
+    match group {
+        MAIN => cell.main,
+        EXTRA => !cell.main && cell.factors.is_empty(),
+        factor => cell.factors.iter().any(|varied| varied == factor),
     }
 }
 
 /// What is left to do, given what the raw files already hold.
-pub fn plan(protocol: &Protocol, summary: &Summary, choice: &Choice) -> Vec<Job> {
+#[derive(Clone, Debug, PartialEq)]
+pub struct Plan {
+    pub jobs: Vec<Job>,
+    /// Cells that lack attempts and get no more: too many in a row were invalid or undecided.
+    pub given_up: Vec<Job>,
+}
+
+pub fn plan(protocol: &Protocol, summary: &Summary, choice: &Choice) -> Plan {
     let jobs = protocol.cells.iter().filter(|cell| choice.takes(cell)).filter_map(|cell| {
         let row = summary.cells.iter().find(|row| row.cell == cell.dims)?;
         let missing = missing(protocol, row, cell, choice);
-        let given_up = row.bad_in_a_row >= protocol.stop_after_bad;
-        (missing > 0 && !given_up).then(|| Job { cell: cell.dims.id.clone(), missing, bad_in_a_row: row.bad_in_a_row })
+        (missing > 0).then(|| Job { cell: cell.dims.id.clone(), missing, bad_in_a_row: row.bad_in_a_row })
     });
-    jobs.collect()
+    let (given_up, jobs) = jobs.partition(|job| job.bad_in_a_row >= protocol.stop_after_bad);
+    Plan { jobs, given_up }
 }
 
 fn missing(protocol: &Protocol, row: &CellSummary, cell: &Cell, choice: &Choice) -> u32 {
@@ -94,6 +156,7 @@ fn missing(protocol: &Protocol, row: &CellSummary, cell: &Cell, choice: &Choice)
 #[derive(Clone, Debug)]
 pub struct Identity {
     pub batch: String,
+    pub machine: String,
     pub boot: Stamp,
     /// SHA-256 of the exe.
     pub lab: String,
@@ -104,7 +167,10 @@ pub type Calibrations = BTreeMap<String, (String, Calibrated)>;
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum Ended {
+    /// Nothing is missing any more.
     Done,
+    /// These cells were skipped or given up.
+    Incomplete(Vec<String>),
     OutOfTime,
     Focus(String),
     Human(String),
@@ -115,6 +181,12 @@ struct Progress {
     missing: u32,
     starts_left: u32,
     bad_in_a_row: u32,
+}
+
+impl Progress {
+    fn goes_on(&self) -> bool {
+        self.missing > 0 && self.starts_left > 0
+    }
 }
 
 /// Runs the jobs in blocks, so that a slow drift of the machine does not fall on one cell alone.
@@ -156,16 +228,18 @@ impl Batch<'_> {
                 self.protocol.cell(&job.cell).map(|cell| (cell, left))
             })
             .collect::<Vec<_>>();
-        while !todo.is_empty() {
-            for (cell, progress) in &mut todo {
+        while todo.iter().any(|(_, progress)| progress.goes_on()) {
+            for (cell, progress) in todo.iter_mut().filter(|(_, progress)| progress.goes_on()) {
                 if let Some(ended) = self.block(cell, progress)? {
                     return Ok(ended);
                 }
             }
-            todo.retain(|(_, progress)| progress.missing > 0 && progress.starts_left > 0);
             todo.reverse();
         }
-        Ok(Ended::Done)
+        todo.retain(|(_, progress)| progress.missing > 0);
+        let mut short = todo.into_iter().map(|(cell, _)| cell.dims.id.clone()).collect::<Vec<_>>();
+        short.sort_unstable();
+        Ok(if short.is_empty() { Ended::Done } else { Ended::Incomplete(short) })
     }
 
     fn block(&mut self, cell: &Cell, progress: &mut Progress) -> Result<Option<Ended>, String> {
@@ -176,11 +250,14 @@ impl Batch<'_> {
         if matches!(cell.dims.path, Path::Control | Path::Product) {
             return self.give_up(cell, progress, "skip", "the tool does not make this switch itself");
         }
-        if let Err(why) = self.bench.enter(host, Some((source, target))) {
-            return self.give_up(cell, progress, "skip", &why);
+        match self.bench.enter(host, Some((source, target))) {
+            Ok(()) => {}
+            Err(Blocked::Unavailable(why)) => return self.give_up(cell, progress, "skip", &why),
+            Err(Blocked::Focus(why)) => return Ok(Some(Ended::Focus(why))),
+            Err(Blocked::Human(why)) => return Ok(Some(Ended::Human(why))),
         }
         for _ in 0..self.protocol.block {
-            if progress.missing == 0 || progress.starts_left == 0 {
+            if !progress.goes_on() {
                 break;
             }
             if self.bench.now() >= self.deadline {
@@ -239,6 +316,7 @@ impl Batch<'_> {
             batch: self.identity.batch.clone(),
             boot: self.identity.boot,
             time: self.bench.now(),
+            machine: self.identity.machine.clone(),
             lab: self.identity.lab.clone(),
             cell: dims.clone(),
             target_kind: self.protocol.sources[&dims.target].kind,

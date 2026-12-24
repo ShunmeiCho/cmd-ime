@@ -9,7 +9,7 @@ use lab::engine::{Trial, attempt};
 use lab::judge::{Expect, judge};
 use lab::model::{Path, Raw, Start, TextResult};
 use lab::protocol::{HOSTS, Pair, Protocol, says_committed};
-use serde_json::json;
+use serde_json::{Value, json};
 
 const ENTER: u16 = 0x1c;
 
@@ -75,10 +75,8 @@ fn j01_letters_that_are_held_back_do_not_run_into_the_next_attempt() {
 #[test]
 fn j01_a_stored_confirmation_has_to_show_the_new_line() {
     let protocol = protocol();
-    let judged = |after: serde_json::Value| {
-        let raw = raw(with(raw_json("你好"), "after_enter", after));
-        judge(&raw, &Expect { host: "notepad", ..expect(&protocol, Path::Message) }).text
-    };
+    let judge = |value| judge(&raw(value), &Expect { host: "notepad", ..expect(&protocol, Path::Message) }).text;
+    let judged = |after: Value| judge(with(confirmed(raw_json("你好")), "after_enter", after));
     assert_eq!(judged(read_at(700, "你好\r\n")), TextResult::Correct);
     assert_eq!(judged(json!(null)), TextResult::Undecided, "it was never asked for");
     let failed = with(read_at(700, "你好\n"), "ok", json!(false));
@@ -86,6 +84,27 @@ fn j01_a_stored_confirmation_has_to_show_the_new_line() {
         assert_eq!(judged(wrong.clone()), TextResult::Undecided, "{wrong}");
     }
     assert_eq!(judged(json!("你好\n")), TextResult::Undecided, "a field of the wrong type");
+
+    // The text was last read 500 ms after the commit key; the new line may take three seconds.
+    let timed = |enter: Value, read: i64| {
+        judge(with(with(confirmed(raw_json("你好")), "enter_time", enter), "after_enter", read_at(read, "你好\n")))
+    };
+    assert_eq!(timed(after_commit(500), 500), TextResult::Correct);
+    assert_eq!(timed(after_commit(500), 3500), TextResult::Correct);
+    assert_eq!(timed(after_commit(500), 3501), TextResult::Undecided, "the time was up");
+    assert_eq!(timed(after_commit(600), 599), TextResult::Undecided, "read before the key");
+    assert_eq!(timed(after_commit(499), 700), TextResult::Undecided, "pressed before the text had settled");
+    assert_eq!(timed(json!(null), 700), TextResult::Undecided, "nobody knows when it was pressed");
+}
+
+#[test]
+fn j01_a_new_line_that_comes_too_late_proves_nothing() {
+    let protocol = protocol();
+    for (late_enter_us, wanted) in [(2_900_000, TextResult::Correct), (3_050_000, TextResult::Undecided)] {
+        let mut desk = Mock { silent: true, late_enter_us, ..Mock::default() };
+        let (raw, text) = run(&mut desk, &protocol, pinyin_pair(&protocol));
+        assert_eq!((raw.committed, text), (Some(wanted == TextResult::Correct), wanted));
+    }
 }
 
 #[test]

@@ -83,6 +83,8 @@ pub struct Intake {
     /// Lines nobody can read and that cannot be tied to one attempt, as file:line. Each is charged
     /// to every cell of its file.
     pub unattributed: Vec<String>,
+    /// Every machine an attempt was started on.
+    pub machines: BTreeSet<String>,
     /// What cannot be true of a file this tool wrote.
     pub errors: Vec<String>,
     /// The end lines may leave out the verdict. True for hand-written cases only.
@@ -148,6 +150,7 @@ impl Intake {
                         continue;
                     }
                     cells.insert(key_of(&start.cell));
+                    self.machines.insert(start.machine.clone());
                     self.count(key_of(&start.cell)).started += 1;
                     open.latest.clone_from(&start.attempt);
                     open.starts.push(*start);
@@ -158,7 +161,7 @@ impl Intake {
                     if let Some(start) = open.take(&end.attempt) {
                         self.count(key_of(&start.cell)).ended += 1;
                         self.attempts.push(Attempt { start, end: *end });
-                    } else if open.unreadable.pop().is_some() {
+                    } else if self.seen.insert(end.attempt.clone()) && open.unreadable.pop().is_some() {
                         // Its start line is the unreadable one just before it.
                         self.count(cell.clone()).started += 1;
                         self.lose(cell, end.time);

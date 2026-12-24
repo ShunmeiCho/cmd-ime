@@ -3,9 +3,9 @@
 use serde::{Deserialize, Serialize};
 
 use crate::clock::Stamp;
-use crate::judge::{Calibrated, Expect, judge, settled_text};
+use crate::judge::{Calibrated, Expect, judge, keeps_enter, settled_text};
 use crate::model::{CallResult, Judged, Path, Raw, Reading, SourceKind, Start, TextResult, UNREAD, known, reading};
-use crate::protocol::{Pair, Protocol, readback};
+use crate::protocol::{HOSTS, Pair, Protocol, readback, says_committed};
 
 /// Attempts in each of the two required groups.
 pub const GROUP: usize = 10;
@@ -22,9 +22,6 @@ pub struct SelfTest {
     /// SHA-256 of the exe.
     pub lab: String,
     pub interactive: bool,
-    /// Made where nothing may be measured, for example elevated on a build machine.
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    pub trial: bool,
     pub sentinels: Vec<Sentinel>,
     pub calibrations: Vec<Calibration>,
 }
@@ -184,7 +181,9 @@ impl Calibration {
         let noticed = group.trials.iter().zip(&judged).filter(|(trial, judged)| match judged.text {
             TextResult::Empty => true,
             TextResult::Undecided => {
-                trial.raw.committed == Some(false) && settled_text(&trial.raw, &protocol.settle).is_some()
+                trial.raw.committed == Some(false)
+                    && settled_text(&trial.raw, &protocol.settle).is_some()
+                    && (says_committed(&self.host) || keeps_enter(&trial.raw, &protocol.settle))
             }
             _ => false,
         });
@@ -251,17 +250,49 @@ pub fn agreed(group: &Group) -> Reading {
     reading(same("hkl"), same("tsf"), same("mode"))
 }
 
-/// The self test an attempt names, when it passed for this exe, host and pair before the attempt.
+/// What to test: every chosen host with the chosen pairs that are going to be measured in it.
+/// Everything that was asked for by name has to be among them.
+pub fn wanted<'a>(protocol: &'a Protocol, hosts: &[String], pairs: &[Ends]) -> Result<Vec<Wanted<'a>>, String> {
+    let ends = |pair: &Pair| (pair.source.clone(), pair.target.clone());
+    let chosen = |pair: &Pair| pairs.is_empty() || pairs.contains(&ends(pair));
+    let measured = |host: &str, pair: &Pair| {
+        let mut cells = protocol.cells.iter().map(|cell| &cell.dims);
+        cells.any(|cell| cell.host == host && (&cell.source, &cell.target) == (&pair.source, &pair.target))
+    };
+    let tests = HOSTS.into_iter().filter(|host| hosts.is_empty() || hosts.iter().any(|chosen| chosen == host));
+    let tests = tests.map(|host| {
+        let pairs = protocol.pairs.iter().filter(|pair| chosen(pair) && measured(host, pair));
+        (host, pairs.collect::<Vec<_>>())
+    });
+    let tests = tests.filter(|(_, pairs)| !pairs.is_empty()).collect::<Vec<_>>();
+    if let Some(host) = hosts.iter().find(|host| !tests.iter().any(|(tested, _)| tested == host)) {
+        return Err(format!("none of the chosen pairs is measured in {host}"));
+    }
+    let tested = |wanted: &Ends| tests.iter().flat_map(|(_, pairs)| pairs).any(|pair| ends(pair) == *wanted);
+    if let Some((source, target)) = pairs.iter().find(|pair| !tested(pair)) {
+        return Err(format!("{source}>{target} is not measured in any of the chosen hosts"));
+    }
+    Ok(tests)
+}
+
+/// Source and target.
+pub type Ends = (String, String);
+
+/// A host and the pairs to test in it.
+pub type Wanted<'a> = (&'static str, Vec<&'a Pair>);
+
+/// The self test an attempt names, when it passed on this machine for this exe, host and pair before
+/// the attempt.
 pub fn calibrated<'a>(
     protocol: &Protocol,
     selftests: &'a [SelfTest],
-    lab: &str,
+    (machine, lab): (&str, &str),
     (host, source, target): (&str, &str, &str),
     id: Option<&str>,
     before: Stamp,
 ) -> Result<(&'a Calibration, Calibrated), String> {
-    let tests =
-        || selftests.iter().filter(|test| test.lab.eq_ignore_ascii_case(lab) && !test.trial && test.interactive);
+    let of_this = |test: &&SelfTest| test.machine == machine && test.lab.eq_ignore_ascii_case(lab) && test.interactive;
+    let tests = || selftests.iter().filter(of_this);
     let sentinels = || tests().flat_map(|test| &test.sentinels).filter(|sentinel| sentinel.time < before);
     if let Some(failed) = sentinels().find(|sentinel| !sentinel.passed()) {
         let (kind, host) = (failed.kind, &failed.host);
@@ -269,10 +300,10 @@ pub fn calibrated<'a>(
     }
     for kind in [SentinelKind::OtherWindow, SentinelKind::SameApp] {
         if !sentinels().any(|sentinel| sentinel.kind == kind && sentinel.host == host) {
-            return Err(format!("no {kind:?} focus test passed in {host} beforehand"));
+            return Err(format!("no {kind:?} focus test of this exe passed in {host} on {machine} beforehand"));
         }
     }
-    let mut why = "no self test of this exe, host and pair finished beforehand".to_string();
+    let mut why = "no self test of this exe, host and pair finished on this machine beforehand".to_string();
     let mut found: Option<(&Calibration, Calibrated)> = None;
     for calibration in tests().flat_map(|test| &test.calibrations) {
         let groups = [Some(&calibration.unswitched), Some(&calibration.preset), calibration.unsubmitted.as_ref()];

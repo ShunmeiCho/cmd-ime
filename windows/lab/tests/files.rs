@@ -3,30 +3,10 @@
 mod common;
 
 use std::fs;
-use std::path::PathBuf;
-use std::process::{Command, Output};
 
 use common::*;
 use lab::files::{attempts, line_of, quarantine, sha256};
 use serde_json::{Value, json};
-
-/// A folder of its own for each test, laid out like the one of a measurement.
-struct Folder(PathBuf);
-
-impl Folder {
-    fn new(name: &str) -> Folder {
-        let path = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join(name);
-        let _ = fs::remove_dir_all(&path);
-        fs::create_dir_all(path.join("attempts")).unwrap();
-        Folder(path)
-    }
-    fn write(&self, name: &str, content: impl AsRef<[u8]>) {
-        fs::write(self.0.join(name), content).unwrap();
-    }
-    fn read(&self, name: &str) -> String {
-        fs::read_to_string(self.0.join(name)).unwrap()
-    }
-}
 
 fn start(id: &str) -> String {
     line_of(&start_row(id, "A-lab", "甲", "lab", 0))
@@ -95,10 +75,6 @@ fn a_line_stays_one_line_for_every_reader() {
     assert_eq!(serde_json::from_str::<Value>(&line).unwrap(), row);
 }
 
-fn lab(args: &[&str]) -> Output {
-    Command::new(env!("CARGO_BIN_EXE_lab")).args(args).output().unwrap()
-}
-
 #[test]
 fn both_helps_name_the_arguments() {
     for (args, wanted) in [(vec!["--help"], "lab run"), (vec!["report", "--help"], "ATTEMPTS PROTOCOL SELFTESTS")] {
@@ -113,15 +89,13 @@ fn both_helps_name_the_arguments() {
 #[test]
 fn the_report_reads_the_folders_and_gives_the_same_bytes_every_time() {
     let folder = Folder::new("report");
-    fs::create_dir_all(folder.0.join("selftest")).unwrap();
     folder.write("PROTOCOL.md", format!("# Protocol\n\n```json\n{:#}\n```\n", protocol_json()));
     folder.write("attempts/b1.jsonl", start("b1-1"));
     folder.write(
         "attempts/b1.log",
         "{\"kind\":\"skip\",\"version\":\"7\",\"id\":\"A-notepad\",\"reason\":\"not here\"}\n",
     );
-    let path = |name: &str| folder.0.join(name).to_string_lossy().into_owned();
-    let args = ["report", "--json", &path("attempts"), &path("PROTOCOL.md"), &path("selftest")];
+    let args = ["report", "--json", &folder.path("attempts"), &folder.path("PROTOCOL.md"), &folder.path("selftest")];
     let first = lab(&args);
     assert!(first.status.success(), "{}", String::from_utf8_lossy(&first.stderr));
     assert_eq!(first.stdout, lab(&args).stdout);

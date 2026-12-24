@@ -11,7 +11,7 @@ last section says what the rehearsal showed and what is still open.
 
 | Part | Files | Runs on |
 |---|---|---|
-| Rules: judge, report, protocol, self-test record, files | `src/*.rs` | any system |
+| Rules: judge, report, protocol, self-test record, files; what may be deleted, put back and looked at (`care.rs`) | `src/*.rs` | any system |
 | Order of checks, keys and reads; order of cells | `src/engine.rs`, `src/batch.rs` | any system |
 | Everything that touches Windows | `src/win/*.rs` | Windows |
 
@@ -84,18 +84,35 @@ Before every key the controller compares what has the focus with the one documen
 2. the [focused control][gui] of its thread is the one it remembers, by handle;
 3. the window's title still shows the name of the test document. Every document has a name that nothing
    else on the machine has, so another tab of the same window does not pass;
-4. at the full depth, the [focused element][uiafocus] has the [runtime id][uiaid] it had at the start.
-   A program that builds its accessibility tree only when asked replaces its first answers, so the id is
-   taken once it has stayed the same for two seconds (`apps.rs` `lasting_field`).
+4. the [focused element][uiafocus] has the [runtime id][uiaid] it had at the start. This tells two fields
+   inside one control apart, which steps 1 to 3 cannot do in a browser or an editor. A program that
+   builds its accessibility tree only when asked replaces its first answers, so the id is taken once it has
+   stayed the same for two seconds (`apps.rs` `lasting_field`). The test window has a single field with a
+   handle of its own, so step 2 already answers this there and step 4 is left out.
 
-Steps 1 to 3 need no answer from another program. They alone are used while waiting and before the first
-key; step 4 can take milliseconds. One difference ends the batch before another key is sent. The down
-and up of a key are one injection, so no key stays down. Of a window that is not ours the record holds
-the handles and nothing else; its title and content are not read.
+Every key goes through all of them, the first one of the probe included. Step 4 asks another program and
+can take milliseconds, so while waiting only steps 1 to 3 are repeated. One difference ends the batch
+before another key is sent, and so does an application that does not come to the front between two
+attempts (`batch.rs` `Blocked`). The down and up of a key are one injection, so no key stays down.
 
-A person is noticed by [raw input][rawinput] that names a device, by the pointer having moved, or by a
-modifier key that is held or Caps Lock (`watch.rs`, `input.rs` `blocked`). A run starts with a countdown of
-five seconds, and a banner at the top of the screen says how to stop it.
+**Whose window it is** is settled before anything in it is read (`windows_on_screen.rs`). A window whose
+whole title is known, that of the test window, the editor and the terminal, is [found by Windows
+itself][findwindow], which compares the titles and gives back one handle. Otherwise only windows count
+that were not there before, of the expected class, and of a process that runs the expected program and
+[was started][started] after the tool looked around (`care.rs` `may_be_ours`); their titles are then
+compared with the name of the document. An element of UI Automation is read only when the [window it is
+in][uiahandle] is the one that was found (`uia.rs` `window_of`). Of any other window the record holds
+handles and nothing else.
+
+**A person** is noticed by [raw input][rawinput] that names a device, by the pointer having moved, or by a
+modifier key that is held or Caps Lock (`watch.rs`, `input.rs` `blocked`). Whoever was noticed once stays
+noticed until the process ends (`care.rs` `Vigil`), and where the pointer cannot be read nothing begins. A run
+starts with a countdown of five seconds, and a banner at the top of the screen says how to stop it.
+
+**Shortcuts** are two. Ctrl and End puts the cursor behind the first text of a document in Notepad and the
+editor. Ctrl and S, then W, ends a test document in Notepad after a run that nothing disturbed, because a
+tab that is not closed comes back the next time. They go the same way as every key: nobody at the
+machine, then all four steps (`apps.rs` `shortcut`).
 
 ## Reading the text
 
@@ -107,8 +124,7 @@ five seconds, and a banner at the top of the screen says how to stop it.
 | `vscode` | a new file, with a new profile, no extensions and no suggestions | the file itself; [saved 50 ms after every change][autosave] |
 | `terminal` | a new window of its own, with a fixed title | the file the sink writes: every [character of a key event][keyevent] it is given |
 
-Only a window that was not there before and whose title holds the document's name is taken
-(`apps.rs` `open`). Notepad brings back old tabs, so it is not used while it is already running. An
+Notepad brings back old tabs, so it is not used while it is already running. An
 attempt never empties the document; it reads what was added. Every program is one of the five hosts,
 at its installed place; the entry only an administrator can change is asked first. The tool starts
 none of them while it runs elevated, because they would then be elevated too.
@@ -117,22 +133,44 @@ An editor may show letters that are still being composed as part of its text, an
 for a moment before they are committed. Reading alone cannot tell the difference, and neither `notepad`
 nor `vscode` says it. So after the text has settled the tool presses Enter once more (`engine.rs`
 `press_enter`). An input method that is still composing takes that key for itself, and no line end
-appears. No document says that every input method does so. The self test proves it for the pair at hand
-by leaving the commit key out (the group `unsubmitted`), and a host where it fails is not calibrated.
+appears. The key and the read after it have times, and the judge wants them in order and within the time
+for reading (`judge.rs` `starts_new_line`).
+
+No document says that every input method keeps that key. The self test leaves the commit key out (the
+group `unsubmitted`) and accepts either of two outcomes, which prove different things
+(`calibration.rs` `check_unsubmitted`):
+
+- the host shows the letters, the key is pressed, and no line end comes: the input method keeps the key;
+- the host shows no text at all before it is committed: then text that can be read is committed already,
+  and the key was never pressed. This proves nothing about the key and needs no proof either.
+
+In the rehearsal Visual Studio Code was the first kind and the older Notepad the second. The Notepad of
+Windows 11 may be either.
 
 ## What a run leaves behind
 
-Before the first key the active input source and the internal modes are recorded in
-`before-run.json` (`bench.rs` `snapshot`). An input method reports its mode late after it is selected, so
-a mode is read, and put back, only once it has not moved for a second (`settled_mode`). When a run ends,
-for whatever reason, it puts them back, reads them again and says so when that failed (exit code 5).
-That types nothing, but it keeps a window of its own in front for some seconds, also after a person
-took over. If that window cannot come to the front, only the source is put back, and the exit code is 5.
-`lab restore` does the same for a run that was killed.
+Before anything is switched, the active input source is read and looked up among the installed ones. When
+it cannot be found again, nothing begins (`care.rs` `before`); another service of the same layout is no
+replacement. It is written to `before-run.json` first. Then each input method of the protocol is selected
+for a moment and its internal mode added to the file (`bench.rs` `record_source`, `record_modes`). An input
+method reports its mode late after it is selected, so a mode is read, and put back, only once it has not
+moved for a second. One that cannot be read, or still moves after five seconds, ends the run before the
+first key (`settled_mode`).
 
-Test documents and profiles lie in one temporary folder, which is removed. The user's windows, files and
-profiles are not touched. Nothing is injected into another process, no registry value is written, and no
-right is asked for. `registry.rs` can only read.
+Windows can keep [an input source for every window][perwindow]. Nobody could then put back what the other
+windows had, so with that setting nothing begins either (`bench.rs` `open`).
+
+When a run ends, for whatever reason, it puts source and modes back, reads them again and says so when
+that failed (exit code 5). That types nothing, but it keeps a window of its own in front for some
+seconds, also after a person took over. If that window cannot come to the front, only the source is put
+back, and the exit code is 5. `lab restore` does the same for a run that was killed.
+
+Test documents and profiles lie in one new temporary folder. Only the process that made it deletes it; the
+one that is interrupted in the self test is a guest there (`care.rs` `RunFolder`). A window is asked to
+close only while it shows its test document (`apps.rs` `close`); otherwise it stays, and the tool says so.
+When Notepad asks whether to save such a document, the tool presses "Don't save" through UI Automation.
+The user's windows, files and profiles are not touched. Nothing is injected into another process, no
+registry value is written, and no right is asked for. `registry.rs` can only read.
 
 What stays is what the input methods learn by themselves: they may rank the words of the probes higher
 afterwards.
@@ -142,7 +180,11 @@ afterwards.
 The start line is on disk before anything is done for the attempt, so an attempt that ends in a crash is
 still counted. An end line torn by one is moved to `bad` and replaced by a line that says so
 (`files.rs` `quarantine`). A torn start line names no attempt; the run refuses to go on, and a person
-decides. A self test made with `--trial` is marked and never lets anything be measured.
+decides. Every attempt and every self test names its machine, as given on the command line. A self test of
+another machine does not count, so the one of a rehearsal cannot let anything be measured elsewhere.
+
+A command that was asked for something it cannot find, a host, a pair or a cell, refuses to begin. One that
+ends with cells still short says so with exit code 1, unless only the time was up.
 
 Two boot times less than two minutes apart are one boot, because the value moves when the clock is
 corrected. With Fast Startup, "Shut down" does not start the count again; "Restart" does.
@@ -166,7 +208,9 @@ used. It answered these questions for that machine, and the self test asks them 
 
 Still open:
 
-- the Notepad of Windows 11, which has tabs and another text control;
+- the Notepad of Windows 11, which has tabs and another text control. Without the two shortcuts, after a
+  run that was disturbed, it may keep the test document as a tab for the next time; and its button to
+  give up a text is only known from its name for programs;
 - whether injected scan codes are treated like those of a real keyboard by every input method. Only a
   person who types the same probe can show that.
 
@@ -187,6 +231,10 @@ Still open:
 [tick]: https://learn.microsoft.com/en-us/windows/win32/api/sysinfoapi/nf-sysinfoapi-gettickcount64
 [front]: https://learn.microsoft.com/en-us/windows/win32/api/winuser/nf-winuser-getforegroundwindow
 [gui]: https://learn.microsoft.com/en-us/windows/win32/api/winuser/nf-winuser-getguithreadinfo
+[findwindow]: https://learn.microsoft.com/en-us/windows/win32/api/winuser/nf-winuser-findwindowexw
+[started]: https://learn.microsoft.com/en-us/windows/win32/api/processthreadsapi/nf-processthreadsapi-getprocesstimes
+[uiahandle]: https://learn.microsoft.com/en-us/windows/win32/api/uiautomationclient/nf-uiautomationclient-iuiautomationelement-get_currentnativewindowhandle
+[perwindow]: https://learn.microsoft.com/en-us/windows/win32/api/winuser/nf-winuser-systemparametersinfow
 [setfront]: https://learn.microsoft.com/en-us/windows/win32/api/winuser/nf-winuser-setforegroundwindow
 [uiafocus]: https://learn.microsoft.com/en-us/windows/win32/api/uiautomationclient/nf-uiautomationclient-iuiautomation-getfocusedelement
 [uiaid]: https://learn.microsoft.com/en-us/windows/win32/api/uiautomationclient/nf-uiautomationclient-iuiautomationelement-getruntimeid

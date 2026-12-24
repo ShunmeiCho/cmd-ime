@@ -31,7 +31,14 @@ pub struct Outcome {
 #[derive(Clone, Debug, Serialize)]
 pub struct Summary {
     pub version: String,
+    /// Where the attempts were made; none were when it is absent.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub machine: Option<String>,
     pub unattributed_bad_lines: Vec<String>,
+    /// How many cells were tested for clustered failures. One in twenty of those without any pattern
+    /// would still be called clustered.
+    pub wide_clusters_tested: u32,
+    pub strict_clusters_tested: u32,
     pub cells: Vec<CellSummary>,
     pub attempts: Vec<AttemptSummary>,
 }
@@ -316,7 +323,12 @@ pub fn build(protocol: &Protocol, intake: &Intake, selftests: &[SelfTest]) -> Re
         }
     }
 
-    let mut cells = Vec::new();
+    if intake.machines.len() > 1 {
+        let machines = intake.machines.iter().map(String::as_str).collect::<Vec<_>>();
+        errors.push(format!("the attempts are from more than one machine: {}", machines.join(", ")));
+    }
+
+    let mut cells: Vec<CellSummary> = Vec::new();
     // Rows that were refused above would only show up again as numbers that do not add up.
     if errors.is_empty() {
         let has_data = |version: &str| intake.counts.keys().any(|(used, _)| used == version);
@@ -342,9 +354,15 @@ pub fn build(protocol: &Protocol, intake: &Intake, selftests: &[SelfTest]) -> Re
         return Err(errors);
     }
     attempts.sort_by(|a, b| a.id.cmp(&b.id));
+    let tested = |clusters: fn(&CellSummary) -> &Clustering| {
+        cells.iter().filter(|cell| clusters(cell).chance.is_some()).count() as u32
+    };
     Ok(Summary {
         version: protocol.version.clone(),
+        machine: intake.machines.first().cloned(),
         unattributed_bad_lines: intake.unattributed.clone(),
+        wide_clusters_tested: tested(|cell| &cell.wide_clusters),
+        strict_clusters_tested: tested(|cell| &cell.strict_clusters),
         cells,
         attempts,
     })
@@ -374,7 +392,8 @@ fn judge_attempt(
         return Err("it ended before it started".into());
     }
     let ends = (dims.host.as_str(), dims.source.as_str(), dims.target.as_str());
-    let (_, calibrated) = calibrated(protocol, selftests, &start.lab, ends, Some(&start.calibration), start.time)?;
+    let (_, calibrated) =
+        calibrated(protocol, selftests, (&start.machine, &start.lab), ends, Some(&start.calibration), start.time)?;
     let expect = Expect {
         interactive: start.interactive,
         ..Expect::new(protocol, dims.path, dims.state, &dims.host, pair, calibrated)

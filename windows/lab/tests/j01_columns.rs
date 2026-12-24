@@ -76,6 +76,32 @@ fn j01_text_invalid_comes_before_missing_fields() {
 }
 
 #[test]
+fn j01_text_invalid_is_seen_beside_a_check_that_cannot_be_read() {
+    let lost = focus("key 2", false);
+    let good = focus("key 1", true);
+    let halves = ["step", "ok", "window", "control", "document"].map(|key| without(good.clone(), key));
+    let others = [with(good.clone(), "ok", json!("yes")), json!("key 1"), json!(null)];
+    for broken in halves.into_iter().chain(others) {
+        for checks in [json!([lost, broken]), json!([broken, lost])] {
+            assert_eq!(text_of(with(raw_json("nihao "), "focus", checks)), TextResult::Invalid, "{broken}");
+        }
+        let checks = json!([good, broken]);
+        assert_eq!(text_of(with(raw_json("nihao "), "focus", checks)), TextResult::Undecided, "{broken}");
+    }
+    let half = json!([without(lost, "control")]);
+    assert_eq!(text_of(with(raw_json("nihao "), "focus", half)), TextResult::Invalid);
+}
+
+#[test]
+fn j01_one_value_of_the_wrong_type_does_not_hide_the_others() {
+    let protocol = protocol();
+    let started = |state: Value| judge(&raw(with(raw_json("你好"), "baseline_state", state)), &fresh(&protocol)).text;
+    assert_eq!(started(with(on_pinyin(), "tsf", json!(5))), TextResult::Invalid, "it was not on the source");
+    assert_eq!(state_of(with(on_latin(), "mode", json!([]))), (StateResult::NotTarget, Some(OffTarget::Old)));
+    assert_eq!(state_of(with(on_pinyin(), "mode", json!(5))), (StateResult::Partial, None));
+}
+
+#[test]
 fn j01_text_undecided_when_a_last_read_failed() {
     let mut value = raw_json("nihao ");
     value["reads"][2] = failed_read_at(500);
@@ -269,16 +295,21 @@ fn j01_state_target_needs_all_three_readings_of_a_text_service() {
 fn j01_state_not_target_says_what_it_was_instead() {
     let not = StateResult::NotTarget;
     assert_eq!(state_of(on_latin()), (not, Some(OffTarget::Old)));
-    let third = with(on_pinyin(), "hkl", json!("0x04110411"));
-    assert_eq!(state_of(third), (not, Some(OffTarget::Third)));
-    let latin_mode = with(on_pinyin(), "mode", json!("open,latin"));
-    assert_eq!(state_of(latin_mode), (not, Some(OffTarget::Mode)));
-}
-
-#[test]
-fn j01_state_not_target_comes_before_partial() {
-    let known = with(unread(), "hkl", json!("0x04090409"));
-    assert_eq!(state_of(known), (StateResult::NotTarget, Some(OffTarget::Old)));
+    // One reading that differs is enough, whichever it is, and an unread one beside it changes nothing.
+    for (key, value, instead) in [
+        ("hkl", "0x04110411", OffTarget::Third),
+        ("hkl", "0x04090409", OffTarget::Old),
+        ("tsf", "0804:{another}{service}", OffTarget::Third),
+        ("tsf", "0409:00000409", OffTarget::Old),
+        ("mode", "open,latin", OffTarget::Mode),
+    ] {
+        let differs = with(on_pinyin(), key, json!(value));
+        assert_eq!(state_of(differs.clone()), (not, Some(instead)), "{key}");
+        for missing in ["hkl", "tsf", "mode"].into_iter().filter(|missing| *missing != key) {
+            let half = with(differs.clone(), missing, json!(UNREAD));
+            assert_eq!(state_of(half), (not, Some(instead)), "{key} differs, {missing} is unread");
+        }
+    }
 }
 
 #[test]

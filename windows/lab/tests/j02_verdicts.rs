@@ -86,9 +86,23 @@ fn j02_wide_n_counts_accepted_calls_whose_text_names_a_language() {
 
 #[test]
 fn j02_strict_n_also_needs_the_target_state() {
-    for (state, n) in [(Target, 3), (Partial, 0), (NotTarget, 0)] {
-        let cell = cell(&[rows(3, Correct, CallOk, state)], 0, 0);
-        assert_eq!((cell.wide_n, cell.strict_n), (3, n), "{state:?}");
+    for text in [Old, Correct, FirstKeyLeak] {
+        for (state, n) in [(Target, 3), (Partial, 0), (NotTarget, 0)] {
+            let cell = cell(&[rows(3, text, CallOk, state)], 0, 0);
+            assert_eq!((cell.wide_n, cell.strict_n), (3, n), "{text:?} {state:?}");
+            assert_eq!(cell.strict_fail, if text == Old { n } else { 0 }, "{text:?} {state:?}");
+        }
+    }
+}
+
+#[test]
+fn j02_strict_n_leaves_out_what_the_wide_one_does() {
+    let strict_n = |text, call| cell(&[rows(3, text, call, Target)], 0, 0).strict_n;
+    for text in [Old, Correct, FirstKeyLeak] {
+        assert_eq!((strict_n(text, Rejected), strict_n(text, NoCall)), (0, 0), "{text:?}");
+    }
+    for text in [Invalid, Undecided, Empty, Other] {
+        assert_eq!(strict_n(text, CallOk), 0, "{text:?}");
     }
 }
 
@@ -174,11 +188,16 @@ fn j02_not_detected_allows_a_fifth_lost_and_no_more() {
 #[test]
 fn j02_interrupted_and_bad_lines_are_losses_too() {
     let good = [rows(32, Correct, CallOk, Target)];
-    assert_eq!(cell(&good, 8, 0).wide_conclusion, "没测到，32 次");
-    assert_eq!(cell(&good, 4, 4).wide_conclusion, "没测到，32 次");
-    let over = cell(&good, 8, 1);
-    assert_eq!(over.wide_conclusion, "测不了，too_many_lost");
-    assert_eq!(over.strict_conclusion, "测不了，too_many_lost");
+    for (interrupted, bad) in [(8, 0), (0, 8), (4, 4)] {
+        let fifth = cell(&good, interrupted, bad);
+        assert_eq!(fifth.wide_conclusion, "没测到，32 次", "{interrupted} and {bad}");
+        assert_eq!(fifth.strict_conclusion, "没测到，32 次", "{interrupted} and {bad}");
+    }
+    for (interrupted, bad) in [(9, 0), (0, 9), (8, 1)] {
+        let over = cell(&good, interrupted, bad);
+        assert_eq!(over.wide_conclusion, "测不了，too_many_lost", "{interrupted} and {bad}");
+        assert_eq!(over.strict_conclusion, "测不了，too_many_lost", "{interrupted} and {bad}");
+    }
 }
 
 #[test]
@@ -228,6 +247,20 @@ fn j06_longest_run_follows_time_and_goes_on_in_the_next_batch() {
     assert_eq!(cell.wide_longest, 3);
 }
 
+#[test]
+fn j06_the_longest_run_may_be_the_one_that_crosses_two_batches() {
+    // By time: one failure, a pass, one failure | two failures, a pass.
+    let order =
+        [(4, "b2", Old), (1, "b1", Old), (6, "b2", Correct), (3, "b1", Old), (2, "b1", Correct), (5, "b2", Old)];
+    let outcomes = order.map(|(time, batch, text)| Outcome {
+        attempt: format!("{batch}-{time}"),
+        time: Stamp(time),
+        ..rows(1, text, CallOk, Target).remove(0)
+    });
+    let cell = summary_of(Counts { started: 6, ended: 6, ..Counts::default() }, &outcomes, &[]);
+    assert_eq!((cell.wide_longest, cell.strict_longest), (3, 3));
+}
+
 fn over_boots(per_boot: &[usize], text: TextResult) -> CellSummary {
     let mut outcomes = Vec::new();
     for (boot, count) in per_boot.iter().enumerate() {
@@ -256,6 +289,48 @@ fn j07_upper_bound_only_when_the_protocols_conditions_hold() {
     assert!(over_boots(&[69, 30], Correct).wide_upper_bound.is_none(), "99 attempts");
     assert!(over_boots(&[100], Correct).wide_upper_bound.is_none(), "one boot");
     assert!(over_boots(&[71, 29], Correct).wide_upper_bound.is_none(), "29 in the second boot");
+}
+
+/// Accepted attempts as (boot, how many, text, state), and how many were interrupted.
+fn bounds(groups: &[(i64, usize, TextResult, StateResult)], interrupted: u32) -> (Option<String>, Option<String>) {
+    let row = |&(boot, count, text, state): &(i64, usize, TextResult, StateResult)| {
+        rows(count, text, CallOk, state)
+            .into_iter()
+            .map(move |row| Outcome { boot: Stamp(boot * 86_400_000_000), ..row })
+    };
+    let outcomes = groups.iter().flat_map(row).collect::<Vec<_>>();
+    let ended = outcomes.len() as u32;
+    let counts = Counts { started: ended + interrupted, interrupted, ended, ..Counts::default() };
+    let cell = summary_of(counts, &outcomes, &[]);
+    let percent = |bound: Option<lab::report::UpperBound>| {
+        bound.map(|bound| {
+            assert_eq!(bound.note, "assumes that attempts are independent of each other");
+            bound.percent
+        })
+    };
+    (percent(cell.wide_upper_bound), percent(cell.strict_upper_bound))
+}
+
+#[test]
+fn j07_no_upper_bound_for_a_cell_that_lost_too_many() {
+    let good = [(0, 70, Correct, Target), (1, 30, Correct, Target)];
+    let given = Some("2.96".to_string());
+    assert_eq!(bounds(&good, 25), (given.clone(), given));
+    assert_eq!(bounds(&good, 26), (None, None));
+}
+
+#[test]
+fn j07_the_strict_bound_stands_on_its_own_attempts() {
+    let given = |percent: &str| Some(percent.to_string());
+    let failure = |state| [(0, 70, Correct, Target), (1, 30, Correct, Target), (1, 1, Old, state)];
+    assert_eq!(bounds(&failure(NotTarget), 0), (None, given("2.96")), "the failure is a wide one only");
+    assert_eq!(bounds(&failure(Partial), 0), (None, None), "it may have been a strict one");
+    let more = [(0, 70, Correct, Target), (1, 30, Correct, Target), (1, 30, Correct, NotTarget)];
+    assert_eq!(bounds(&more, 0), (given("2.28"), given("2.96")), "130 attempts, and 100 of them");
+    let one_short = [(0, 69, Correct, Target), (1, 30, Correct, Target), (0, 1, Correct, NotTarget)];
+    assert_eq!(bounds(&one_short, 0), (given("2.96"), None), "99 strict attempts");
+    let one_boot = [(0, 100, Correct, Target), (1, 29, Correct, Target), (1, 1, Correct, NotTarget)];
+    assert_eq!(bounds(&one_boot, 0), (given("2.28"), None), "29 of them in the second boot");
 }
 
 #[test]

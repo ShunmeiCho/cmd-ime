@@ -2,6 +2,10 @@
 
 pub mod mock;
 
+use std::fs;
+use std::path::PathBuf;
+use std::process::{Command, Output};
+
 use lab::judge::{Calibrated, Expect};
 use lab::model::{Path, Raw, Reading, SourceKind, Start, UNREAD};
 use lab::protocol::{Pair, Protocol, readback};
@@ -94,12 +98,40 @@ pub fn failed_read_at(ms: i64) -> Value {
 
 /// SHA-256 of the exe, as far as the tests are concerned.
 pub const EXE: &str = "aa11bb22";
+pub const MACHINE: &str = "test machine";
+
+/// A folder of its own for each test, laid out like the one of a measurement.
+pub struct Folder(pub PathBuf);
+
+impl Folder {
+    pub fn new(name: &str) -> Folder {
+        let path = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join(name);
+        let _ = fs::remove_dir_all(&path);
+        fs::create_dir_all(path.join("attempts")).unwrap();
+        fs::create_dir_all(path.join("selftest")).unwrap();
+        Folder(path)
+    }
+    pub fn write(&self, name: &str, content: impl AsRef<[u8]>) {
+        fs::write(self.0.join(name), content).unwrap();
+    }
+    pub fn read(&self, name: &str) -> String {
+        fs::read_to_string(self.0.join(name)).unwrap()
+    }
+    pub fn path(&self, name: &str) -> String {
+        self.0.join(name).to_string_lossy().into_owned()
+    }
+}
+
+/// Runs the command itself.
+pub fn lab(args: &[&str]) -> Output {
+    Command::new(env!("CARGO_BIN_EXE_lab")).args(args).output().unwrap()
+}
 
 pub fn start_row(id: &str, cell: &str, path: &str, host: &str, second: u32) -> Value {
     json!({
         "event": "开始", "attempt": id, "batch": "b1", "boot": "2026-12-31T20:00:00Z",
         "time": format!("2027-01-01T10:{:02}:{:02}+09:00", second / 60, second % 60),
-        "lab": EXE, "id": cell, "version": "7", "path": path, "source": "latin", "target": "zh",
+        "machine": MACHINE, "lab": EXE, "id": cell, "version": "7", "path": path, "source": "latin", "target": "zh",
         "host": host, "state": "刚打过拉丁字母", "delay": 200, "target_kind": "ime", "interactive": true,
         "calibration": format!("c-{host}"), "probe": "n i h a o space", "readback": readback(host)
     })
@@ -152,8 +184,9 @@ pub fn raw_json(text: &str) -> Value {
 
 /// The same in a host that does not say what is committed: an Enter key afterwards started a new line.
 pub fn confirmed(mut raw: Value) -> Value {
-    let text = raw["reads"].as_array().and_then(|reads| reads.last()?["text"].as_str()).unwrap_or_default();
-    raw["after_enter"] = read_at(700, &format!("{text}\n"));
+    let last = raw["reads"].as_array().and_then(|reads| reads.last()).cloned().unwrap_or_default();
+    raw["enter_time"] = last["time"].clone();
+    raw["after_enter"] = read_at(700, &format!("{}\n", last["text"].as_str().unwrap_or_default()));
     raw
 }
 

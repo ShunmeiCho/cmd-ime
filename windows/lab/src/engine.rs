@@ -10,9 +10,9 @@ use crate::protocol::{Pair, Protocol, scan_code};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Depth {
-    /// Window, focused control and document name; cheap enough between the switch and the first key.
+    /// Window, focused control and document name: cheap enough to look all the time while waiting.
     Quick,
-    /// Also the focused element inside the window.
+    /// Also the focused element inside the window. No key is pressed on less.
     Full,
 }
 
@@ -81,9 +81,19 @@ pub enum Halt {
     Human(String),
 }
 
+/// Makes a series of attempts. When the target is active from the start, it is selected once,
+/// before the first of them, and then left alone.
+pub fn series(desk: &mut dyn Desk, protocol: &Protocol, trial: &Trial, count: usize) -> Result<Vec<Raw>, Halt> {
+    (0..count).map(|index| run(desk, protocol, trial, index > 0)).collect()
+}
+
+pub fn attempt(desk: &mut dyn Desk, protocol: &Protocol, trial: &Trial) -> Result<Raw, Halt> {
+    run(desk, protocol, trial, false)
+}
+
 /// Makes one attempt. A preparation that failed is not an error: the baseline says so, nothing was
 /// switched, and what was not reached is recorded as not reached.
-pub fn attempt(desk: &mut dyn Desk, protocol: &Protocol, trial: &Trial) -> Result<Raw, Halt> {
+fn run(desk: &mut dyn Desk, protocol: &Protocol, trial: &Trial, continues: bool) -> Result<Raw, Halt> {
     let nothing = || Some(reading(None, None, None));
     let raw = Raw {
         focus: Some(Vec::new()),
@@ -101,7 +111,7 @@ pub fn attempt(desk: &mut dyn Desk, protocol: &Protocol, trial: &Trial) -> Resul
         commit_evidence: Some("not reached".into()),
         ..Raw::default()
     };
-    let mut run = Run { desk, protocol, trial, raw };
+    let mut run = Run { desk, protocol, trial, continues, raw };
     run.raw.permission = Some(run.desk.permission());
     run.raw.composition = run.desk.composition().map(|_| Vec::new());
     run.whole()?;
@@ -112,6 +122,8 @@ struct Run<'a> {
     desk: &'a mut dyn Desk,
     protocol: &'a Protocol,
     trial: &'a Trial<'a>,
+    /// The attempt before this one left everything as it was.
+    continues: bool,
     raw: Raw,
 }
 
@@ -153,8 +165,15 @@ impl Run<'_> {
         }
         let Focus { window, control, document, problem } = self.desk.focus(depth);
         let time = Some(self.desk.now());
-        let ok = problem.is_none();
-        let check = FocusCheck { step: step.into(), ok, window, control, document, why: problem.clone(), time };
+        let check = FocusCheck {
+            step: Some(step.into()),
+            ok: Some(problem.is_none()),
+            window: Some(window),
+            control: Some(control),
+            document: Some(document),
+            why: problem.clone(),
+            time,
+        };
         self.raw.focus.get_or_insert_default().push(check);
         match problem {
             None => Ok(()),
@@ -178,9 +197,9 @@ impl Run<'_> {
         self.wait_until(step, until)
     }
 
-    fn press(&mut self, key: &str, step: &str, depth: Depth) -> Result<(u16, Stamp, u32), Halt> {
+    fn press(&mut self, key: &str, step: &str) -> Result<(u16, Stamp, u32), Halt> {
         let scan = scan_code(key).unwrap_or_else(|| unreachable!("the protocol was checked: {key}"));
-        self.check(step, depth)?;
+        self.check(step, Depth::Full)?;
         let time = self.desk.now();
         Ok((scan, time, self.desk.press(scan)))
     }
@@ -197,7 +216,7 @@ impl Run<'_> {
             return Ok(None);
         }
         let source = if preset { &pair.target } else { &pair.source };
-        let already_there = preset && self.trial.start == Start::LatinMode;
+        let already_there = preset && (self.continues || self.trial.start == Start::LatinMode);
         if !already_there && self.desk.select(source).is_err() {
             return Ok(None);
         }
@@ -208,7 +227,7 @@ impl Run<'_> {
         if !preset && self.trial.start != Start::Fresh {
             let source = &self.protocol.sources[source];
             for key in &source.baseline_keys {
-                self.press(key, "baseline", Depth::Full)?;
+                self.press(key, "baseline")?;
                 self.wait("baseline", self.gap())?;
             }
             let typed = self.watch_baseline(&document, &source.baseline_text)?.unwrap_or_default();
@@ -219,7 +238,7 @@ impl Run<'_> {
         self.raw.baseline_state = Some(self.desk.state().0);
         if !good {
             // Whatever is still being composed must not run into the next attempt.
-            self.press("esc", "clean up", Depth::Full)?;
+            self.press("esc", "clean up")?;
             return Ok(None);
         }
         Ok(Some(document))
@@ -266,9 +285,7 @@ impl Run<'_> {
     fn type_probe(&mut self) -> Result<(), Halt> {
         let keys = &self.trial.pair.keys;
         for (index, key) in keys.iter().enumerate() {
-            // The full check takes milliseconds, which would stretch a short delay.
-            let depth = if index == 0 { Depth::Quick } else { Depth::Full };
-            let (scan, time, injected) = self.press(key, &format!("key {}", index + 1), depth)?;
+            let (scan, time, injected) = self.press(key, &format!("key {}", index + 1))?;
             self.raw.scancodes.get_or_insert_default().push(scan);
             self.raw.key_times.get_or_insert_default().push(time);
             *self.raw.injected_events.get_or_insert(0) += injected;
@@ -321,13 +338,14 @@ impl Run<'_> {
     /// Asks an application that does not say whether it still composes: only committed text lets the
     /// Enter key through to it.
     fn press_enter(&mut self, before: &str, text: &str) -> Result<Commit, Halt> {
-        self.press("enter", "confirm", Depth::Full)?;
-        let until = self.desk.now().after(u64::from(self.protocol.settle.timeout_ms) * 1000);
+        let (_, pressed, _) = self.press("enter", "confirm")?;
+        self.raw.enter_time = Some(pressed);
+        let until = pressed.after(u64::from(self.protocol.settle.timeout_ms) * 1000);
         loop {
             let read = self.next_read("confirm", before)?;
             let late = read.time >= until;
             self.raw.after_enter = Some(read);
-            let confirmed = starts_new_line(&self.raw, text);
+            let confirmed = starts_new_line(&self.raw, text, &self.protocol.settle);
             if confirmed || late {
                 let evidence = if confirmed { "started a new line" } else { "did not start a new line" };
                 return Ok(Commit { confirmed, evidence: format!("an Enter key after the text {evidence}") });
@@ -337,7 +355,7 @@ impl Run<'_> {
 
     fn clean_up(&mut self) -> Result<(), Halt> {
         if self.raw.committed != Some(true) {
-            self.press("esc", "clean up", Depth::Full)?;
+            self.press("esc", "clean up")?;
             self.wait("clean up", self.gap())?;
         }
         if self.trial.start == Start::LatinMode {
@@ -382,7 +400,7 @@ impl Run<'_> {
             Some(false) => return Ok(true),
             Some(true) => {}
         }
-        self.press(&key, "mode key", Depth::Full)?;
+        self.press(&key, "mode key")?;
         self.wait("mode key", PREPARE_US)?;
         Ok(is_wrong(&self.desk.state().0) == Some(false))
     }

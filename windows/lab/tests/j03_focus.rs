@@ -1,8 +1,8 @@
 mod common;
 
-use common::mock::{Event, Mock};
+use common::mock::{Event, Mock, Thief};
 use common::{pinyin_pair, protocol};
-use lab::engine::{Depth, Halt, Trial, attempt};
+use lab::engine::{Depth, Halt, Trial, attempt, series};
 use lab::judge::{Expect, judge};
 use lab::model::{Path, Raw, Start, TextResult};
 use lab::protocol::Protocol;
@@ -27,47 +27,99 @@ fn starts() -> [(Path, Start); 5] {
     ]
 }
 
-/// Every start, in an application that says what is committed and in one that has to be asked.
-fn both_ways() -> impl Iterator<Item = (bool, Path, Start)> {
-    [false, true].into_iter().flat_map(|silent| starts().map(|(path, start)| (silent, path, start)))
+/// Every start in every kind of application, and with everything that goes wrong on the way.
+fn situations(protocol: &Protocol) -> Vec<(Mock, Trial<'_>)> {
+    let desk = || Mock { source: "latin".into(), document: "earlier".into(), ..Mock::default() };
+    let desks = [
+        desk(),
+        Mock { silent: true, ..desk() },
+        Mock { holds_back: true, ..desk() },
+        // The baseline cannot be typed.
+        Mock { deaf_to: Some("latin".into()), ..desk() },
+        // The probe produces nothing.
+        Mock { deaf_to: Some("zh".into()), ..desk() },
+        // The text never settles.
+        Mock { restless: true, ..desk() },
+        // The text is not committed in time.
+        Mock { late_submit_us: 5_000_000, ..desk() },
+        Mock { late_submit_us: 5_000_000, silent: true, ..desk() },
+    ];
+    let trials = starts().map(|(path, start)| trial(protocol, path, start));
+    desks.iter().flat_map(|desk| trials.iter().map(|trial| (desk.clone(), trial.clone()))).collect()
+}
+
+/// The checks of a run that come next to anything but another cheap one. In between nothing happens.
+fn turning_points(log: &[Event]) -> Vec<usize> {
+    let waiting = |event: Option<&Event>| matches!(event, Some(Event::Check(_, Depth::Quick)));
+    let checks = log.iter().enumerate().filter(|(_, event)| matches!(event, Event::Check(..)));
+    let turning = checks.enumerate().filter(|(_, (place, event))| {
+        !(waiting(Some(event)) && waiting(log.get(place.wrapping_sub(1))) && waiting(log.get(place + 1)))
+    });
+    turning.map(|(check, _)| check).collect()
 }
 
 #[test]
 fn j03_no_key_is_pressed_after_the_focus_changed_at_any_step() {
     let protocol = protocol();
-    for (silent, path, start) in both_ways() {
-        let trial = trial(&protocol, path, start);
-        let mut whole = Mock { silent, document: "earlier".into(), source: "latin".into(), ..Mock::default() };
+    for (desk, trial) in situations(&protocol) {
+        let mut whole = desk.clone();
         attempt(&mut whole, &protocol, &trial).expect("nothing interferes");
-        assert!(whole.checks > trial.pair.keys.len(), "{path:?} {start:?}: only {} checks", whole.checks);
-        for at in 0..whole.checks {
-            let mut desk = Mock { silent, source: "latin".into(), lose_focus_at: Some(at), ..Mock::default() };
-            let halted = attempt(&mut desk, &protocol, &trial);
-            let Err(Halt::Focus(raw, why)) = halted else { panic!("{path:?} {start:?} check {at}: {halted:?}") };
-            assert_eq!(why, "another window");
-            assert_eq!(verdict(&protocol, &trial, &raw), TextResult::Invalid);
-            let lost = desk.log.iter().position(|event| matches!(event, Event::Check(false, _))).unwrap();
-            assert_eq!(desk.presses_after(lost), 0, "{path:?} {start:?} check {at}: {:?}", desk.log);
-            assert_eq!(desk.checks, at + 1, "it stopped at the first failed check");
+        let depths = whole.log.iter().filter_map(|event| match event {
+            Event::Check(_, depth) => Some(*depth),
+            _ => None,
+        });
+        let last_full = depths.collect::<Vec<_>>().iter().rposition(|depth| *depth == Depth::Full).unwrap();
+        for thief in Thief::ALL {
+            for at in turning_points(&whole.log) {
+                let mut desk = Mock { lose_focus_at: Some(at), thief, ..desk.clone() };
+                let halted = attempt(&mut desk, &protocol, &trial);
+                let what = format!("{:?} {:?} {thief:?} check {at}: {:?}", trial.path, trial.start, desk.log);
+                let lost = desk.log.iter().position(|event| *event == Event::Lost).unwrap();
+                assert_eq!(desk.presses_after(lost), 0, "{what}");
+                let Err(Halt::Focus(raw, why)) = halted else {
+                    assert!(thief == Thief::Field && at > last_full, "it went on: {what}");
+                    continue;
+                };
+                assert_eq!(why, format!("another {thief:?}"));
+                assert_eq!(verdict(&protocol, &trial, &raw), TextResult::Invalid);
+                assert!(thief == Thief::Field || desk.checks == at + 1, "it stopped at the first failed check: {what}");
+            }
         }
     }
 }
 
 #[test]
-fn j03_every_key_has_its_own_focus_check() {
+fn j03_every_key_has_a_full_focus_check_of_its_own() {
     let protocol = protocol();
-    for (silent, path, start) in both_ways() {
-        let mut desk = Mock { silent, source: "latin".into(), ..Mock::default() };
-        let raw = attempt(&mut desk, &protocol, &trial(&protocol, path, start)).unwrap();
-        let checks = desk.log.windows(2).filter(|pair| matches!(pair[1], Event::Press(_))).map(|pair| &pair[0]);
-        let checks = checks.collect::<Vec<_>>();
-        // Only the first key of the probe gets the cheap check, because the delay is being measured.
-        let cheap = checks.iter().filter(|check| ***check == Event::Check(true, Depth::Quick)).count();
-        let whole = checks.iter().filter(|check| ***check == Event::Check(true, Depth::Full)).count();
-        assert_eq!((cheap, whole), (1, checks.len() - 1), "{path:?} {start:?}: {:?}", desk.log);
-        let steps = raw.focus.unwrap().into_iter().map(|check| check.step).collect::<Vec<_>>();
-        for key in 1..=6 {
+    for (mut desk, trial) in situations(&protocol) {
+        let raw = attempt(&mut desk, &protocol, &trial).unwrap();
+        let before = desk.log.windows(2).filter(|pair| matches!(pair[1], Event::Press(_))).map(|pair| &pair[0]);
+        let before = before.collect::<Vec<_>>();
+        assert_eq!(before.len(), desk.presses_after(0));
+        assert!(before.iter().all(|event| **event == Event::Check(true, Depth::Full)), "{:?}", desk.log);
+        let steps = raw.focus.unwrap().into_iter().filter_map(|check| check.step).collect::<Vec<_>>();
+        for key in 1..=raw.scancodes.unwrap().len() {
             assert!(steps.contains(&format!("key {key}")), "{steps:?}");
+        }
+        let has = |step: &str| steps.iter().any(|found| found == step);
+        let typed = has("key 1");
+        assert_eq!((has("switch"), has("end")), (typed, typed), "before the switch and after the last read: {steps:?}");
+    }
+}
+
+#[test]
+fn j03_a_target_that_is_active_from_the_start_is_selected_once() {
+    let protocol = protocol();
+    for (path, selections) in [(Path::Preset, 1), (Path::Pretended, 10)] {
+        let mut desk = Mock { source: "latin".into(), ..Mock::default() };
+        let raws = series(&mut desk, &protocol, &trial(&protocol, path, Start::Typed), 10).unwrap();
+        assert_eq!(raws.len(), 10);
+        let selected = desk.log.iter().filter(|event| matches!(event, Event::Select(_))).count();
+        let switched = desk.log.iter().filter(|event| matches!(event, Event::Switch(_))).count();
+        assert_eq!((selected, switched), (selections, 0), "{path:?}");
+        let wanted = if path == Path::Preset { TextResult::Correct } else { TextResult::Old };
+        for raw in &raws {
+            assert_eq!(verdict(&protocol, &trial(&protocol, path, Start::Typed), raw), wanted);
         }
     }
 }
@@ -87,15 +139,14 @@ fn what_is_still_being_composed_does_not_run_into_the_next_attempt() {
 #[test]
 fn j03_no_key_is_pressed_after_somebody_intervened() {
     let protocol = protocol();
-    for (silent, path, start) in both_ways() {
-        let trial = trial(&protocol, path, start);
-        let mut whole = Mock { silent, source: "latin".into(), ..Mock::default() };
+    for (desk, trial) in situations(&protocol) {
+        let mut whole = desk.clone();
         attempt(&mut whole, &protocol, &trial).unwrap();
-        for at in 0..whole.asked_human {
-            let mut desk = Mock { silent, source: "latin".into(), human_at: Some(at), ..Mock::default() };
+        for at in turning_points(&whole.log) {
+            let mut desk = Mock { human_at: Some(at), ..desk.clone() };
             let halted = attempt(&mut desk, &protocol, &trial);
             assert!(matches!(&halted, Err(Halt::Human(why)) if why == "the mouse moved"), "{halted:?}");
-            assert_eq!(desk.asked_human, at + 1, "it stopped at once");
+            assert_eq!((desk.asked_human, desk.checks), (at + 1, at), "it stopped at once");
         }
     }
 }
@@ -196,6 +247,20 @@ fn what_an_attempt_did_not_reach_is_recorded_as_not_reached() {
     let last = row["focus"].as_array().unwrap().last().unwrap();
     assert_eq!(
         (&last["ok"], &last["window"], &last["why"]),
-        (&json!(false), &json!("another"), &json!("another window"))
+        (&json!(false), &json!("another"), &json!("another Window"))
     );
+}
+
+#[test]
+fn j03_the_record_says_what_had_the_focus_instead() {
+    let protocol = protocol();
+    for (thief, column) in [(Thief::Window, "window"), (Thief::Control, "control"), (Thief::Document, "document")] {
+        let mut desk = Mock { source: "zh".into(), lose_focus_at: Some(3), thief, ..Mock::default() };
+        let trial = trial(&protocol, Path::Both, Start::Typed);
+        let Err(Halt::Focus(raw, _)) = attempt(&mut desk, &protocol, &trial) else { panic!("it went on") };
+        let last = serde_json::to_value(raw.focus.unwrap().last().unwrap()).unwrap();
+        for name in ["window", "control", "document"] {
+            assert_eq!(last[name] == "another", name == column, "{thief:?}: {last}");
+        }
+    }
 }

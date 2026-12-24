@@ -3,8 +3,8 @@
 //! The text alone decides whether the switch worked. What the system reported is kept beside it.
 
 use crate::model::{
-    CallResult, Judged, OffTarget, PERMISSION_TARGET_ABOVE, Path, Raw, ReadBack, Reading, SourceKind, Start,
-    StateResult, TextResult, known,
+    CallResult, FocusCheck, Judged, OffTarget, PERMISSION_TARGET_ABOVE, Path, Raw, ReadBack, Reading, SourceKind,
+    Start, StateResult, TextResult, known,
 };
 use crate::protocol::{Pair, Protocol, Settle, says_committed};
 
@@ -81,7 +81,7 @@ fn text_result(raw: &Raw, expect: &Expect) -> TextResult {
     if text.is_empty() {
         return TextResult::Empty;
     }
-    if raw.committed != Some(true) || !(says_committed(expect.host) || starts_new_line(raw, &text)) {
+    if raw.committed != Some(true) || !(says_committed(expect.host) || starts_new_line(raw, &text, expect.settle)) {
         return TextResult::Undecided;
     }
     if text == expect.pair.expected_source {
@@ -96,7 +96,7 @@ fn text_result(raw: &Raw, expect: &Expect) -> TextResult {
 /// The attempt says nothing about switching. Checked on whatever fields are there, before asking
 /// whether any is missing.
 fn is_invalid(raw: &Raw, expect: &Expect) -> bool {
-    let focus_lost = raw.focus.iter().flatten().any(|check| !check.ok);
+    let focus_lost = raw.focus.iter().flatten().any(|check| check.ok == Some(false));
     let target_above = raw.permission.as_deref() == Some(PERMISSION_TARGET_ABOVE);
     let not_injected = match (raw.expected_events, raw.injected_events) {
         (Some(expected), Some(injected)) => injected < expected,
@@ -139,7 +139,7 @@ fn is_complete(raw: &Raw, expect: &Expect) -> bool {
         && raw.expected_events == Some(2 * keys.len() as u32)
         && raw.injected_events.is_some()
         && raw.submit_time.is_some()
-        && raw.focus.as_ref().is_some_and(|checks| !checks.is_empty())
+        && raw.focus.as_ref().is_some_and(|checks| !checks.is_empty() && checks.iter().all(FocusCheck::is_complete))
         && raw.reads.is_some()
         && raw.stable == Some(true)
         && raw.committed.is_some()
@@ -154,10 +154,20 @@ fn is_first_key_leak(text: &str, expect: &Expect) -> bool {
     }
 }
 
-/// The Enter key pressed after the text added a line break and nothing else. An open composition
-/// takes that key for itself.
-pub fn starts_new_line(raw: &Raw, text: &str) -> bool {
-    raw.after_enter.as_ref().is_some_and(|read| read.ok && normalise(&read.text) == format!("{text}\n"))
+/// The Enter key pressed once the text had settled added a line break and nothing else, while there
+/// was time. An open composition takes that key for itself.
+pub fn starts_new_line(raw: &Raw, text: &str, settle: &Settle) -> bool {
+    let (Some(pressed), Some(read)) = (raw.enter_time, &raw.after_enter) else { return false };
+    let settled = raw.reads.iter().flatten().last().is_some_and(|last| last.time <= pressed);
+    let in_time = pressed <= read.time && read.time.since(pressed) <= u64::from(settle.timeout_ms) * 1000;
+    settled && in_time && read.ok && normalise(&read.text) == format!("{text}\n")
+}
+
+/// The Enter key had all its time, and no line began: the input method kept it.
+pub fn keeps_enter(raw: &Raw, settle: &Settle) -> bool {
+    let (Some(pressed), Some(read)) = (raw.enter_time, &raw.after_enter) else { return false };
+    let waited = read.time.since(pressed) >= u64::from(settle.timeout_ms) * 1000;
+    waited && read.ok && !normalise(&read.text).ends_with('\n')
 }
 
 /// The text once it stopped changing: the same in enough reads at the end, over enough time. None

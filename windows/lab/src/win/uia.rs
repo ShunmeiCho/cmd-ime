@@ -1,12 +1,20 @@
 //! Reading a text field of another process through UI Automation.
 
+use windows::Win32::Foundation::HWND;
 use windows::Win32::System::Com::{CLSCTX_INPROC_SERVER, CoCreateInstance, SAFEARRAY};
 use windows::Win32::System::Ole::{SafeArrayDestroy, SafeArrayGetElement, SafeArrayGetUBound};
+use windows::Win32::System::Variant::VARIANT;
 use windows::Win32::UI::Accessibility::{
-    CUIAutomation8, IUIAutomation, IUIAutomation2, IUIAutomationElement, IUIAutomationTextPattern,
-    IUIAutomationValuePattern, UIA_TextPatternId, UIA_ValuePatternId,
+    CUIAutomation8, IUIAutomation, IUIAutomation2, IUIAutomationElement, IUIAutomationInvokePattern,
+    IUIAutomationTextPattern, IUIAutomationValuePattern, TreeScope_Descendants, UIA_AutomationIdPropertyId,
+    UIA_InvokePatternId, UIA_TextPatternId, UIA_ValuePatternId,
 };
-use windows::core::Interface;
+use windows::core::{BSTR, Interface};
+
+use super::windows_on_screen::top_of;
+
+/// No text field lies deeper inside its window than this.
+const DEEPEST: usize = 100;
 
 /// A hung application must not hang the tool.
 const TIMEOUT_MS: u32 = 2000;
@@ -37,9 +45,42 @@ impl Uia {
         Ok(Uia { automation })
     }
 
+    /// The focused element of the whole desktop. Whose it is has to be found out before it is read.
     pub fn focused(&self) -> Option<IUIAutomationElement> {
         // SAFETY: no arguments.
         unsafe { self.automation.GetFocusedElement() }.ok()
+    }
+
+    /// The top-level window an element is in: that of its nearest ancestor with a window handle.
+    pub fn window_of(&self, element: &IUIAutomationElement) -> Option<HWND> {
+        // SAFETY: the elements are alive for as long as they are used.
+        unsafe {
+            let walker = self.automation.RawViewWalker().ok()?;
+            let mut element = element.clone();
+            for _ in 0..DEEPEST {
+                match element.CurrentNativeWindowHandle() {
+                    Ok(hwnd) if !hwnd.is_invalid() => return Some(top_of(hwnd)),
+                    _ => element = walker.GetParentElement(&element).ok()?,
+                }
+            }
+        }
+        None
+    }
+
+    /// Presses the first button with one of these ids inside a window of ours.
+    pub fn press_button(&self, window: HWND, ids: &[&str]) -> Option<()> {
+        // SAFETY: the handle may be stale, which only makes this fail; the interface matches the id of
+        // the pattern.
+        unsafe {
+            let window = self.automation.ElementFromHandle(window).ok()?;
+            let button = ids.iter().find_map(|id| {
+                let id = VARIANT::from(BSTR::from(*id));
+                let wanted = self.automation.CreatePropertyCondition(UIA_AutomationIdPropertyId, &id).ok()?;
+                window.FindFirst(TreeScope_Descendants, &wanted).ok()
+            })?;
+            let pattern = button.GetCurrentPatternAs::<IUIAutomationInvokePattern>(UIA_InvokePatternId).ok()?;
+            pattern.Invoke().ok()
+        }
     }
 }
 
