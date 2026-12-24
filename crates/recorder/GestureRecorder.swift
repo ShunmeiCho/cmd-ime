@@ -16,6 +16,7 @@ final class RecordGesture: XCTestCase {
                                   recorder: "crates/recorder/GestureRecorder.swift", seed: Self.seed)
         let names = GestureCases.record(recording)
         precondition(Set(GestureCases.required).isSubset(of: Set(names)), "a required hand-written case is missing")
+        AutoSpaceCases.record(recording)
         var random = Random(seed: Self.seed)
         let wanted = Place.env("CMD_IME_GESTURE_CASES").flatMap(Int.init) ?? Self.randomCases
         var tally: [String: Int] = [:]

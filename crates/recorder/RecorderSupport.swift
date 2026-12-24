@@ -270,7 +270,7 @@ final class Recording {
 
     func count(of kind: String) -> Int { counters[kind] ?? 0 }
 
-    /// Adds a case; the answer drops the keys that hold nothing. Returns the case's id.
+    /// Adds a case; the call and the answer drop the keys that hold nothing. Returns the case's id.
     @discardableResult
     func add(_ kind: String, _ function: String, _ input: J, _ expected: J, file text: String? = nil,
              extra: [String: J] = [:]) -> String {
@@ -280,7 +280,7 @@ final class Recording {
         let id = "\(prefix)-\(letter)-\(String(format: "%04d", number))"
         var call: [String: J] = ["fn": .string(function), "in": input]
         if let text { call["file"] = .string(text) }
-        var line: [String: J] = ["id": .string(id), "kind": .string(kind), "input": .object(call),
+        var line: [String: J] = ["id": .string(id), "kind": .string(kind), "input": J.object(call).compacted,
                                  "expected": expected.compacted]
         for (key, value) in extra { line[key] = value }
         lines.append(J.object(line).text)
