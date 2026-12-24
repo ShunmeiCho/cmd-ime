@@ -492,9 +492,15 @@ impl Arbiter {
             return verdict;
         };
         self.auto_space.cancel();
-        verdict.fire(Some(Fired { binding, epoch: Some(self.epoch) }));
+        // Holding the chord asks for one switch or one look at the indicator. A remapped key repeats
+        // like the key it stands for.
+        if !event.is_repeat || self.bindings[binding].action.kind == ActionType::SendKey {
+            verdict.fire(Some(Fired { binding, epoch: Some(self.epoch) }));
+        }
         verdict.fate = Fate::Swallow;
-        if !self.swallowed.contains(&key_code) {
+        // A repeat that is the first to match (the modifier came while the key was held) follows a
+        // press the app received, so the app gets the release too.
+        if !event.is_repeat && !self.swallowed.contains(&key_code) {
             self.swallowed.push(key_code);
         }
         verdict
