@@ -53,8 +53,9 @@ pub fn canonical_ipv6(host: &str) -> Option<String> {
     let address: Ipv6Addr = host.parse().ok()?;
     let words = address.segments();
     let [.., a, b] = words;
-    // The C library writes an address in the old IPv4-compatible range with dots, except ::1 and ::.
-    if words[..6] == [0; 6] && (a != 0 || b > 1) {
+    // The C library writes an address in the old IPv4-compatible range with dots only when its zero
+    // run is exactly the first six words: ::1.2.3.4 and ::0.1.0.0, but ::2 and ::ffff.
+    if words[..6] == [0; 6] && a != 0 {
         return Some(format!("::{}.{}.{}.{}", a >> 8, a & 0xFF, b >> 8, b & 0xFF));
     }
     Some(address.to_string())
