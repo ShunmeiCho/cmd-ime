@@ -15,7 +15,8 @@ use super::uia::Uia;
 use super::windows_on_screen::{bring_to_front, visible_windows, wait, wait_for};
 use crate::batch::Bench;
 use crate::calibration::{
-    Calibration, EXIT_FOCUS, GROUP, Group, SMALL_GROUP, Sentinel, SentinelKind, agreed, without_first_key,
+    Calibration, EXIT_FOCUS, GROUP, Group, SMALL_GROUP, Sentinel, SentinelKind, agreed, without_commit_key,
+    without_first_key,
 };
 use crate::clock::Stamp;
 use crate::engine::{Halt, Trial, attempt};
@@ -217,18 +218,23 @@ pub fn calibrate(
     }
     let mut group = |trial: Trial, count: usize| -> Result<Group, Halt> {
         let raws = (0..count).map(|_| attempt(machine, protocol, &trial)).collect::<Result<_, _>>()?;
-        Ok(Group::new(protocol, trial.path, trial.pair, raws))
+        Ok(Group::new(protocol, trial.path, host, trial.pair, raws))
     };
     let unswitched = group(trial(Path::Pretended, Start::Typed, pair, None), GROUP)?;
     let preset = group(trial(Path::Preset, Start::Typed, pair, None), GROUP)?;
+
+    let target = &protocol.sources[&pair.target];
+    let composes = target.kind == SourceKind::Tip;
+    let open = without_commit_key(pair);
+    let unsubmitted =
+        composes.then(|| group(trial(Path::Preset, Start::Typed, &open, None), SMALL_GROUP)).transpose()?;
 
     let rest = without_first_key(pair);
     let unknown_tail = pair.leak.as_ref().is_some_and(|leak| leak.tail.is_none()) && !rest.keys.is_empty();
     let tail = unknown_tail.then(|| group(trial(Path::Preset, Start::Typed, &rest, None), SMALL_GROUP)).transpose()?;
 
     let native_mode = known(&agreed(&preset), "mode").map(str::to_string);
-    let target = &protocol.sources[&pair.target];
-    let has_modes = target.kind == SourceKind::Tip && target.mode_key.is_some() && native_mode.is_some();
+    let has_modes = composes && target.mode_key.is_some() && native_mode.is_some();
     let latin_mode = trial(Path::Preset, Start::LatinMode, pair, native_mode);
     let latin_mode = has_modes.then(|| group(latin_mode, SMALL_GROUP)).transpose()?;
 
@@ -244,6 +250,7 @@ pub fn calibrate(
         target_values: Default::default(),
         unswitched,
         preset,
+        unsubmitted,
         without_first_key: tail,
         latin_mode,
     };

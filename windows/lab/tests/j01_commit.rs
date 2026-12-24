@@ -1,60 +1,110 @@
-//! In a host that does not say whether its text is committed, the tool's own window has to have
-//! seen the same text committed.
+//! Text that is still being composed is not taken for committed: the application says so, or the
+//! Enter key pressed after the text does not start a new line.
 
 mod common;
 
+use common::mock::{Event, Mock};
 use common::*;
-use lab::calibration::{Calibration, Committed};
-use lab::protocol::readback;
-use serde_json::{Value, json};
+use lab::engine::{Trial, attempt};
+use lab::judge::{Expect, judge};
+use lab::model::{Path, Raw, Start, TextResult};
+use lab::protocol::{Pair, Protocol};
+use serde_json::json;
 
-fn composed(preedits: &[&str]) -> Value {
-    preedits.iter().map(|text| json!({"kind": "composition", "preedit": text, "result": null})).collect()
+const ENTER: u16 = 0x1c;
+
+fn run(desk: &mut Mock, protocol: &Protocol, pair: &Pair) -> (Raw, TextResult) {
+    let trial = Trial { path: Path::Both, pair, start: Start::Typed, delay_ms: 200, native_mode: None };
+    let raw = attempt(desk, protocol, &trial).expect("nothing interferes");
+    let host = if desk.silent { "notepad" } else { "lab" };
+    let expect = Expect::new(protocol, trial.path, trial.start, host, pair, calibrated());
+    let text = judge(&raw, &expect).text;
+    (raw, text)
 }
 
-fn calibration(host: &str, preedits: &[&str]) -> Calibration {
-    let old = raw_json("nihao ");
-    let correct = with(raw_json("你好"), "composition", composed(preedits));
-    let tail = with(raw_json("爱好"), "composition", composed(&["i", "i'hao"]));
-    let group = |typing: &str, raw: Value| json!({"completed": after_commit(0), "trials": [with(with(raw, "typing", json!(typing)), "wide", json!(true))]});
-    serde_json::from_value(json!({
-        "id": "c1", "host": host, "source": "latin", "target": "zh", "probe": "n i h a o space",
-        "readback": readback(host), "expected_source": "nihao ", "expected_target": "你好",
-        "target_values": on_pinyin(), "unswitched": group("旧语言", old), "preset": group("正确", correct),
-        "without_first_key": group("别的文字", tail)
-    }))
-    .expect("a calibration")
-}
-
-fn learned(host: &str, preedits: &[&str]) -> Committed {
-    let mut committed = Committed::default();
-    committed.learn(&calibration(host, preedits), &protocol());
-    committed
+fn unsubmitted(pair: &Pair) -> Pair {
+    let mut pair = pair.clone();
+    pair.keys.pop();
+    pair
 }
 
 #[test]
-fn j01_a_text_the_own_window_saw_committed_is_accepted() {
-    let committed = learned("lab", &["n", "ni'hao"]);
-    for text in ["nihao ", "你好", "爱好", "n爱好"] {
-        assert!(committed.covers(text), "{text}");
+fn j01_a_new_line_after_the_text_proves_that_it_was_committed() {
+    let protocol = protocol();
+    let mut desk = Mock { silent: true, ..Mock::default() };
+    let (raw, text) = run(&mut desk, &protocol, pinyin_pair(&protocol));
+    assert_eq!(text, TextResult::Correct);
+    assert_eq!(raw.after_enter.unwrap().text, "你好\n");
+    assert_eq!((raw.committed, raw.expected_events), (Some(true), Some(12)), "the Enter key is not part of the probe");
+    let old = run(&mut Mock { silent: true, broken: true, ..Mock::default() }, &protocol, pinyin_pair(&protocol));
+    assert_eq!(old.1, TextResult::Old);
+}
+
+#[test]
+fn j01_an_enter_key_that_only_ends_the_composition_proves_nothing() {
+    let protocol = protocol();
+    let mut desk = Mock { silent: true, ..Mock::default() };
+    let (raw, text) = run(&mut desk, &protocol, &unsubmitted(pinyin_pair(&protocol)));
+    assert_eq!(text, TextResult::Undecided);
+    assert_eq!(raw.after_enter.unwrap().text, "nihao");
+    assert_eq!((raw.stable, raw.committed), (Some(true), Some(false)));
+}
+
+#[test]
+fn j01_an_application_that_says_so_is_not_sent_another_key() {
+    let protocol = protocol();
+    let mut desk = Mock::default();
+    let (raw, text) = run(&mut desk, &protocol, pinyin_pair(&protocol));
+    assert_eq!((raw.after_enter, text), (None, TextResult::Correct));
+    // The baseline starts with one.
+    assert_eq!(desk.log.iter().filter(|event| **event == Event::Press(ENTER)).count(), 1);
+    let (raw, text) = run(&mut Mock::default(), &protocol, &unsubmitted(pinyin_pair(&protocol)));
+    assert_eq!((raw.committed, text), (Some(false), TextResult::Undecided));
+}
+
+#[test]
+fn j01_a_stored_confirmation_has_to_show_the_new_line() {
+    let protocol = protocol();
+    let judged = |after: serde_json::Value| {
+        let raw = raw(with(raw_json("你好"), "after_enter", after));
+        judge(&raw, &Expect { host: "notepad", ..expect(&protocol, Path::Message) }).text
+    };
+    assert_eq!(judged(read_at(700, "你好\r\n")), TextResult::Correct);
+    assert_eq!(judged(json!(null)), TextResult::Undecided, "it was never asked for");
+    for wrong in [read_at(700, "你好"), read_at(700, "你好\n\n"), read_at(700, "\n"), failed_read_at(700)] {
+        assert_eq!(judged(wrong.clone()), TextResult::Undecided, "{wrong}");
+    }
+    assert_eq!(judged(json!("你好\n")), TextResult::Undecided, "a field of the wrong type");
+}
+
+#[test]
+fn j01_text_that_comes_late_is_waited_for() {
+    let protocol = protocol();
+    for silent in [false, true] {
+        let mut desk = Mock { silent, late_us: 1_500_000, ..Mock::default() };
+        let (raw, text) = run(&mut desk, &protocol, pinyin_pair(&protocol));
+        assert_eq!(raw.reads.unwrap()[5].text, "", "more reads than settle a text");
+        assert_eq!(text, TextResult::Correct, "silent: {silent}");
     }
 }
 
 #[test]
-fn j01_an_unknown_text_or_one_seen_during_composition_is_not_accepted() {
-    let committed = learned("lab", &["n", "ni'hao", "你好"]);
-    for text in ["", "你好", "n你好", "拟好", "nihao", "nihao你好"] {
-        assert!(!committed.covers(text), "{text}");
-    }
+fn j01_a_composition_that_stands_still_is_waited_for() {
+    let protocol = protocol();
+    let mut desk = Mock { late_submit_us: 1_500_000, ..Mock::default() };
+    let (raw, text) = run(&mut desk, &protocol, pinyin_pair(&protocol));
+    assert_eq!(raw.reads.unwrap()[5].text, "nihao", "it would count as settled");
+    assert_eq!(text, TextResult::Correct);
 }
 
 #[test]
-fn j01_other_hosts_and_unconfirmed_texts_teach_nothing() {
-    assert!(!learned("notepad", &[]).covers("你好"));
-    let mut calibration = calibration("lab", &[]);
-    calibration.preset.trials[0].raw.committed = Some(false);
-    let mut committed = Committed::default();
-    committed.learn(&calibration, &protocol());
-    assert!(!committed.covers("你好"));
-    assert!(committed.covers("nihao "));
+fn j01_nothing_at_all_is_only_found_when_the_time_is_up() {
+    let protocol = protocol();
+    let mut desk = Mock { deaf_to: Some("zh".into()), ..Mock::default() };
+    let (raw, text) = run(&mut desk, &protocol, pinyin_pair(&protocol));
+    assert_eq!(text, TextResult::Empty);
+    let waited = raw.reads.as_ref().unwrap().last().unwrap().time.since(raw.submit_time.unwrap());
+    assert!((3_000_000..3_200_000).contains(&waited), "{waited}");
+    let too_early = with(raw_json(""), "reads", json!([read_at(100, ""), read_at(300, ""), read_at(500, "")]));
+    assert_eq!(judge(&common::raw(too_early), &expect(&protocol, Path::Message)).text, TextResult::Undecided);
 }

@@ -71,18 +71,8 @@ fn exit_code(stop: &Stop) -> i32 {
 
 /// Everything up to the first key: opens the machine, gives a person time to stop it, and records
 /// the input state. The inner error is the exit code of a run that was stopped.
-fn begin(
-    protocol: &Protocol,
-    tests: &[SelfTest],
-    exe: &str,
-    folder: &Path,
-) -> Result<Result<(Machine, Snapshot), i32>, String> {
+fn begin(protocol: &Protocol, folder: &Path) -> Result<Result<(Machine, Snapshot), i32>, String> {
     let mut machine = Machine::open(protocol.clone(), Place::new()?)?;
-    for calibration in tests.iter().filter(|test| test.lab == exe).flat_map(|test| &test.calibrations) {
-        if calibration.evaluate(protocol).is_ok() {
-            machine.learn(calibration);
-        }
-    }
     if let Err(stop) = count_down(&mut machine) {
         machine.close(false);
         return Ok(Err(exit_code(&stop)));
@@ -153,7 +143,7 @@ pub fn self_test(options: &SelfTestOptions) -> Result<i32, String> {
         return Err(format!("this exe failed the {:?} focus test in {}; it needs a fix", failed.kind, failed.host));
     }
 
-    let (mut machine, snapshot) = match begin(&protocol, std::slice::from_ref(&test), &exe, &options.folder)? {
+    let (mut machine, snapshot) = match begin(&protocol, &options.folder)? {
         Ok(begun) => begun,
         Err(code) => return Ok(code),
     };
@@ -230,11 +220,7 @@ fn test_all(
                 Ok(Ok(calibration)) => {
                     let result = calibration.evaluate(protocol);
                     println!("{name}: {}", result.as_ref().map_or_else(String::clone, |_| "passed".into()));
-                    if result.is_ok() {
-                        machine.learn(&calibration);
-                    } else {
-                        all_passed = false;
-                    }
+                    all_passed &= result.is_ok();
                     test.calibrations.push(calibration);
                     store(test, path)?;
                 }
@@ -336,7 +322,7 @@ pub fn measure(options: &MeasureOptions) -> Result<i32, String> {
     let file = |ending: &str| options.attempts.join(format!("{}.{ending}", identity.batch));
     let mut journal = RawFiles { attempts: file("jsonl"), log: file("log") };
 
-    let (mut machine, snapshot) = match begin(&protocol, &tests, &exe, &options.attempts)? {
+    let (mut machine, snapshot) = match begin(&protocol, &options.attempts)? {
         Ok(begun) => begun,
         Err(code) => return Ok(code),
     };

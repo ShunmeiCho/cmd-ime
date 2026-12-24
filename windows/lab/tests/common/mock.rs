@@ -25,6 +25,12 @@ pub struct Mock {
     pub asked_human: usize,
     pub log: Vec<Event>,
     pub messages: Vec<Value>,
+    /// The application does not say whether something is being composed.
+    pub silent: bool,
+    /// Every key takes effect so much later; or only the one that commits.
+    pub late_us: u64,
+    pub late_submit_us: u64,
+    pub waiting: Vec<(Stamp, u16)>,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -46,6 +52,35 @@ impl Mock {
             "" => "",
             other => panic!("the mock does not know {other}"),
         };
+    }
+
+    /// Lets the keys take effect that are due.
+    fn catch_up(&mut self) {
+        while self.waiting.first().is_some_and(|(due, _)| *due <= self.now) {
+            let (_, scan) = self.waiting.remove(0);
+            self.take(scan);
+        }
+    }
+
+    fn take(&mut self, scan: u16) {
+        if self.deaf_to.as_ref() == Some(&self.source) {
+            return;
+        }
+        let letters = [(0x31, 'n'), (0x17, 'i'), (0x23, 'h'), (0x1e, 'a'), (0x18, 'o'), (0x30, 'b'), (0x2e, 'c')];
+        let letter = letters.iter().find(|(code, _)| *code == scan).map(|(_, letter)| *letter);
+        let chinese = self.source == "zh" && !self.latin_mode;
+        match (scan, letter) {
+            (_, Some(letter)) if chinese => self.composing.push(letter),
+            (_, Some(letter)) => self.document.push(letter),
+            (0x39, _) if chinese => self.commit_composition(),
+            (0x39, _) => self.document.push(' '),
+            // The input method takes the key and commits the letters as they are.
+            (0x1c, _) if !self.composing.is_empty() => self.document += &std::mem::take(&mut self.composing),
+            (0x1c, _) => self.document.push('\n'),
+            (0x2a, _) => self.latin_mode = !self.latin_mode,
+            (0x01, _) => self.composing.clear(),
+            other => panic!("unexpected key {other:?}"),
+        }
     }
 
     pub fn presses_after(&self, index: usize) -> usize {
@@ -81,22 +116,12 @@ impl Desk for Mock {
     fn press(&mut self, scan: u16) -> u32 {
         self.now = self.now.after(50);
         self.log.push(Event::Press(scan));
-        if self.deaf_to.as_ref() == Some(&self.source) {
-            return 2;
-        }
-        let letters = [(0x31, 'n'), (0x17, 'i'), (0x23, 'h'), (0x1e, 'a'), (0x18, 'o'), (0x30, 'b'), (0x2e, 'c')];
-        let letter = letters.iter().find(|(code, _)| *code == scan).map(|(_, letter)| *letter);
-        let chinese = self.source == "zh" && !self.latin_mode;
-        match (scan, letter) {
-            (_, Some(letter)) if chinese => self.composing.push(letter),
-            (_, Some(letter)) => self.document.push(letter),
-            (0x39, _) if chinese => self.commit_composition(),
-            (0x39, _) => self.document.push(' '),
-            (0x1c, _) => self.document.push('\n'),
-            (0x2a, _) => self.latin_mode = !self.latin_mode,
-            (0x01, _) => self.composing.clear(),
-            other => panic!("unexpected key {other:?}"),
-        }
+        // Only the probe is late; the baseline was typed before the switch.
+        let probing = self.log.iter().any(|event| matches!(event, Event::Switch(_)));
+        let late = if scan == 0x39 { self.late_us.max(self.late_submit_us) } else { self.late_us };
+        let due = if probing { self.now.after(late) } else { self.now };
+        self.waiting.push((due, scan));
+        self.catch_up();
         2
     }
     fn switch(&mut self, path: Path, target: &str) -> Vec<Call> {
@@ -133,10 +158,12 @@ impl Desk for Mock {
         (state, Some(json!(1)))
     }
     fn read(&mut self) -> Result<String, String> {
+        self.catch_up();
         Ok(format!("{}{}", self.document, self.composing))
     }
-    fn commit(&mut self, _: &str) -> Commit {
-        Commit { confirmed: self.composing.is_empty(), evidence: "mock".into() }
+    fn commit(&mut self) -> Option<Commit> {
+        self.catch_up();
+        (!self.silent).then(|| Commit { confirmed: self.composing.is_empty(), evidence: "mock".into() })
     }
     fn composition(&mut self) -> Option<Vec<Value>> {
         Some(std::mem::take(&mut self.messages))

@@ -118,9 +118,10 @@ pub fn end_row(id: &str, cell: &str, raw: Value, judged: (&str, &str, &str)) -> 
     row
 }
 
-/// The same text read until it is settled.
+/// The same text read until it is settled. That nothing comes is known only at the end.
 pub fn reads(text: &str) -> Value {
-    json!([read_at(100, text), read_at(300, text), read_at(500, text)])
+    let last = if text.is_empty() { 3000 } else { 500 };
+    json!([read_at(100, text), read_at(300, text), read_at(last, text)])
 }
 
 pub fn focus(step: &str, ok: bool) -> Value {
@@ -149,6 +150,13 @@ pub fn raw_json(text: &str) -> Value {
     })
 }
 
+/// The same in a host that does not say what is committed: an Enter key afterwards started a new line.
+pub fn confirmed(mut raw: Value) -> Value {
+    let text = raw["reads"].as_array().and_then(|reads| reads.last()?["text"].as_str()).unwrap_or_default();
+    raw["after_enter"] = read_at(700, &format!("{text}\n"));
+    raw
+}
+
 pub fn raw(value: Value) -> Raw {
     serde_json::from_value(value).expect("raw fields never fail to parse")
 }
@@ -164,7 +172,7 @@ pub fn without(mut value: Value, key: &str) -> Value {
 }
 
 pub fn expect(protocol: &Protocol, path: Path) -> Expect<'_> {
-    let expect = Expect::new(protocol, path, Start::Typed, pinyin_pair(protocol), calibrated());
+    let expect = Expect::new(protocol, path, Start::Typed, "lab", pinyin_pair(protocol), calibrated());
     assert_eq!((expect.source_kind, expect.target_kind), (SourceKind::Layout, SourceKind::Tip));
     expect
 }

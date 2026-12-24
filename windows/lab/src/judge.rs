@@ -6,7 +6,7 @@ use crate::model::{
     CallResult, Judged, OffTarget, PERMISSION_TARGET_ABOVE, Path, Raw, ReadBack, Reading, SourceKind, Start,
     StateResult, TextResult, known,
 };
-use crate::protocol::{Pair, Protocol, Settle};
+use crate::protocol::{Pair, Protocol, Settle, says_committed};
 
 /// Everything the judgement compares an attempt with.
 #[derive(Clone, Debug)]
@@ -15,6 +15,7 @@ pub struct Expect<'a> {
     pub start: Start,
     /// Somebody could have typed on that desktop.
     pub interactive: bool,
+    pub host: &'a str,
     pub pair: &'a Pair,
     pub settle: &'a Settle,
     pub source_kind: SourceKind,
@@ -25,12 +26,20 @@ pub struct Expect<'a> {
 }
 
 impl<'a> Expect<'a> {
-    pub fn new(protocol: &'a Protocol, path: Path, start: Start, pair: &'a Pair, calibrated: Calibrated) -> Expect<'a> {
+    pub fn new(
+        protocol: &'a Protocol,
+        path: Path,
+        start: Start,
+        host: &'a str,
+        pair: &'a Pair,
+        calibrated: Calibrated,
+    ) -> Expect<'a> {
         let source = &protocol.sources[&pair.source];
         Expect {
             path,
             start,
             interactive: true,
+            host,
             pair,
             settle: &protocol.settle,
             source_kind: source.kind,
@@ -72,7 +81,7 @@ fn text_result(raw: &Raw, expect: &Expect) -> TextResult {
     if text.is_empty() {
         return TextResult::Empty;
     }
-    if raw.committed != Some(true) {
+    if raw.committed != Some(true) || !(says_committed(expect.host) || starts_new_line(raw, &text)) {
         return TextResult::Undecided;
     }
     if text == expect.pair.expected_source {
@@ -145,8 +154,15 @@ fn is_first_key_leak(text: &str, expect: &Expect) -> bool {
     }
 }
 
+/// The Enter key pressed after the text added a line break and nothing else. An open composition
+/// takes that key for itself.
+pub fn starts_new_line(raw: &Raw, text: &str) -> bool {
+    raw.after_enter.as_ref().is_some_and(|read| read.ok && normalise(&read.text) == format!("{text}\n"))
+}
+
 /// The text once it stopped changing: the same in enough reads at the end, over enough time. None
-/// while it still changed, or when the last read failed.
+/// while it still changed, or when the last read failed. No text at all may still be on its way until
+/// the time for reading is over.
 pub fn settled_text(raw: &Raw, settle: &Settle) -> Option<String> {
     let submitted = raw.submit_time?;
     let reads = raw.reads.as_ref()?;
@@ -155,8 +171,9 @@ pub fn settled_text(raw: &Raw, settle: &Settle) -> Option<String> {
     let text = read_text(last)?;
     let agreeing = reads.iter().rev().take_while(|read| read_text(read).as_ref() == Some(&text));
     let (count, first) = agreeing.fold((0, last), |(count, _), read| (count + 1, read));
-    let span = last.time.0 - first.time.0;
-    (count >= settle.same_reads && span >= i64::from(settle.span_ms) * 1000).then_some(text)
+    let span = last.time.since(first.time);
+    let waited = !text.is_empty() || last.time.since(submitted) >= u64::from(settle.timeout_ms) * 1000;
+    (waited && count >= settle.same_reads && span >= u64::from(settle.span_ms) * 1000).then_some(text)
 }
 
 fn call_result(raw: &Raw, path: Path) -> CallResult {

@@ -132,6 +132,11 @@ pub fn readback(host: &str) -> &'static str {
     }
 }
 
+/// Whether the host can be asked if its text is committed. The others are sent an Enter key.
+pub fn says_committed(host: &str) -> bool {
+    matches!(host, OWN | "chromium" | "terminal")
+}
+
 /// Set 1 scan code of a key; 0xe0xx for the extended ones.
 pub fn scan_code(key: &str) -> Option<u16> {
     const LETTERS: [u16; 26] = [

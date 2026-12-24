@@ -30,6 +30,30 @@ fn group((text, typing, wide): (&str, &str, bool), returns: Value, count: usize,
     json!({"completed": PASSED_AT, "trials": vec![row; count]})
 }
 
+/// The probe without its commit key: the letters stand there and are not committed.
+fn unsubmitted(host: &str) -> Value {
+    let mut group = group(("nihao", "判不了", false), json!([]), 3, on_pinyin());
+    for row in group["trials"].as_array_mut().unwrap() {
+        (row["expected_events"], row["injected_events"]) = (json!(10), json!(10));
+        row["scancodes"].as_array_mut().unwrap().pop();
+        row["committed"] = json!(false);
+        if host == "notepad" {
+            row["after_enter"] = read_at(3600, "nihao");
+        }
+    }
+    group
+}
+
+/// The rows of a group as the host gives them.
+fn typed_in(host: &str, mut group: Value) -> Value {
+    if host == "notepad" {
+        for row in group["trials"].as_array_mut().unwrap() {
+            *row = confirmed(row.take());
+        }
+    }
+    group
+}
+
 fn selftest_json() -> Value {
     let latin_mode = with(on_pinyin(), "mode", json!("open,latin"));
     let calibration = |host: &str| {
@@ -37,9 +61,10 @@ fn selftest_json() -> Value {
             "id": format!("c-{host}"), "host": host, "source": "latin", "target": "zh",
             "probe": "n i h a o space", "readback": readback(host),
             "expected_source": "nihao ", "expected_target": "你好", "target_values": on_pinyin(),
-            "unswitched": group(("nihao ", "旧语言", true), json!(["0x1"]), 10, on_latin()),
-            "preset": group(("你好", "正确", false), json!([]), 10, on_pinyin()),
-            "latin_mode": group(("nihao ", "旧语言", false), json!([]), 3, latin_mode.clone())
+            "unswitched": typed_in(host, group(("nihao ", "旧语言", true), json!(["0x1"]), 10, on_latin())),
+            "preset": typed_in(host, group(("你好", "正确", false), json!([]), 10, on_pinyin())),
+            "unsubmitted": unsubmitted(host),
+            "latin_mode": typed_in(host, group(("nihao ", "旧语言", false), json!([]), 3, latin_mode.clone()))
         })
     };
     let sentinel = |host: &str, kind: &str| {
@@ -205,6 +230,36 @@ fn j04_self_test_groups_must_all_pass() {
 }
 
 #[test]
+fn j04_no_attempt_without_a_self_test_that_noticed_an_open_composition() {
+    let change = |edit: &dyn Fn(&mut Value)| change(&|test| edit(&mut test["calibrations"][0]));
+    let nothing = |calibration: &mut Value| {
+        for row in calibration["unsubmitted"]["trials"].as_array_mut().unwrap() {
+            (row["typing"], row["reads"]) = (json!("没出字"), reads(""));
+        }
+    };
+    assert!(change(&nothing).is_ok(), "a host may show nothing before the commit key");
+    let missing = |calibration: &mut Value| drop(calibration.as_object_mut().unwrap().remove("unsubmitted"));
+    let two = |calibration: &mut Value| drop(calibration["unsubmitted"]["trials"].as_array_mut().unwrap().pop());
+    let taken = |calibration: &mut Value| {
+        let row = &mut calibration["unsubmitted"]["trials"][1];
+        (row["typing"], row["committed"]) = (json!("别的文字"), json!(true));
+    };
+    let unreadable = |calibration: &mut Value| {
+        calibration["unsubmitted"]["trials"][1]["reads"] = json!([failed_read_at(3000)]);
+    };
+    let too_late = |calibration: &mut Value| calibration["unsubmitted"]["completed"] = json!("2027-01-01T09:00:00Z");
+    for (edit, why) in [
+        (&missing as &dyn Fn(&mut Value), "missing"),
+        (&two, "two of three"),
+        (&taken, "taken for committed"),
+        (&unreadable, "undecided for another reason"),
+        (&too_late, "finished after the attempt"),
+    ] {
+        assert!(change(edit).is_err(), "{why}");
+    }
+}
+
+#[test]
 fn j04_what_the_self_test_stored_has_to_follow_from_its_raw_fields() {
     let change = |edit: &dyn Fn(&mut Value)| change(&|test| edit(&mut test["calibrations"][0]));
     assert!(change(&|test| test["unswitched"]["trials"][0]["typing"] = json!("正确")).is_err());
@@ -288,7 +343,7 @@ fn j05_a_missing_end_and_a_torn_start_are_two_different_losses() {
 fn j05_a_bad_line_nobody_owns_is_charged_to_every_cell_of_its_file() {
     let mut lines = attempts(&[("你好", GOOD)]);
     lines.push(start_row("b1-9", "A-notepad", "甲", "notepad", 30).to_string());
-    lines.push(end_row("b1-9", "A-notepad", raw_json("你好"), GOOD).to_string());
+    lines.push(end_row("b1-9", "A-notepad", confirmed(raw_json("你好")), GOOD).to_string());
     lines.push("\u{0}\u{0}\u{0}".into());
     let summary = report(&lines).unwrap();
     assert_eq!(summary.unattributed_bad_lines, ["b1.jsonl:5"]);

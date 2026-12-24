@@ -1,13 +1,11 @@
 //! The self test's record, and whether a host and pair may be measured on the strength of it.
 
-use std::collections::BTreeSet;
-
 use serde::{Deserialize, Serialize};
 
 use crate::clock::Stamp;
-use crate::judge::{Calibrated, Expect, judge, normalise, settled_text};
+use crate::judge::{Calibrated, Expect, judge, settled_text};
 use crate::model::{CallResult, Judged, Path, Raw, Reading, SourceKind, Start, TextResult, UNREAD, known, reading};
-use crate::protocol::{OWN, Pair, Protocol, readback};
+use crate::protocol::{Pair, Protocol, readback};
 
 /// Attempts in each of the two required groups.
 pub const GROUP: usize = 10;
@@ -85,6 +83,10 @@ pub struct Calibration {
     pub unswitched: Group,
     /// The target was selected beforehand.
     pub preset: Group,
+    /// The preset target, typed without the commit key, when it is an input method: whether text
+    /// that is still being composed is told apart.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub unsubmitted: Option<Group>,
     /// The preset target, typed without the first key of the probe.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub without_first_key: Option<Group>,
@@ -114,13 +116,13 @@ fn counts_as_wide(judged: &Judged) -> bool {
 
 /// All groups are judged alike, the one in the internal latin mode included: the baseline was typed,
 /// and no state is known yet to compare with.
-fn group_expect<'a>(protocol: &'a Protocol, path: Path, pair: &'a Pair) -> Expect<'a> {
-    Expect::new(protocol, path, Start::Typed, pair, Calibrated::default())
+fn group_expect<'a>(protocol: &'a Protocol, path: Path, host: &'a str, pair: &'a Pair) -> Expect<'a> {
+    Expect::new(protocol, path, Start::Typed, host, pair, Calibrated::default())
 }
 
 impl Group {
-    pub fn new(protocol: &Protocol, path: Path, pair: &Pair, raws: Vec<Raw>) -> Group {
-        let expect = group_expect(protocol, path, pair);
+    pub fn new(protocol: &Protocol, path: Path, host: &str, pair: &Pair, raws: Vec<Raw>) -> Group {
+        let expect = group_expect(protocol, path, host, pair);
         let trials = raws.into_iter().map(|raw| {
             let judged = judge(&raw, &expect);
             TrialRow { typing: judged.text, wide: counts_as_wide(&judged), raw }
@@ -129,8 +131,8 @@ impl Group {
     }
 
     /// Every attempt judged again from its raw fields.
-    fn judged(&self, protocol: &Protocol, path: Path, pair: &Pair) -> Result<Vec<Judged>, String> {
-        let expect = group_expect(protocol, path, pair);
+    fn judged(&self, protocol: &Protocol, path: Path, host: &str, pair: &Pair) -> Result<Vec<Judged>, String> {
+        let expect = group_expect(protocol, path, host, pair);
         let judged = self.trials.iter().map(|trial| (trial, judge(&trial.raw, &expect)));
         let judged = judged.map(|(trial, judged)| {
             let same = trial.typing == judged.text && trial.wide == counts_as_wide(&judged);
@@ -151,15 +153,18 @@ impl Calibration {
         if !same {
             return Err("the self test typed another probe or read it another way".into());
         }
-        let unswitched = self.unswitched.judged(protocol, Path::Pretended, pair)?;
+        let unswitched = self.unswitched.judged(protocol, Path::Pretended, &self.host, pair)?;
         let old = unswitched.iter().filter(|judged| judged.text == TextResult::Old && counts_as_wide(judged)).count();
         if unswitched.len() != GROUP || old != GROUP {
             return Err(format!("not switched: {old} of {} read as old, {GROUP} wanted", unswitched.len()));
         }
-        let preset = self.preset.judged(protocol, Path::Preset, pair)?;
+        let preset = self.preset.judged(protocol, Path::Preset, &self.host, pair)?;
         let correct = preset.iter().filter(|judged| judged.text == TextResult::Correct).count();
         if preset.len() != GROUP || correct != GROUP {
             return Err(format!("preset: {correct} of {} read as correct, {GROUP} wanted", preset.len()));
+        }
+        if protocol.sources[&pair.target].kind == SourceKind::Tip {
+            self.check_unsubmitted(protocol, pair)?;
         }
         let target_state = self.read_target_values(protocol)?;
         if target_state != self.target_values {
@@ -170,6 +175,23 @@ impl Calibration {
             target_state,
             leak_tail: self.leak_tail(protocol, pair),
         })
+    }
+
+    /// Letters that wait for the commit key were not taken for typed text.
+    fn check_unsubmitted(&self, protocol: &Protocol, pair: &Pair) -> Result<(), String> {
+        let group = self.unsubmitted.as_ref().ok_or("nothing was typed without the commit key")?;
+        let judged = group.judged(protocol, Path::Preset, &self.host, &without_commit_key(pair))?;
+        let noticed = group.trials.iter().zip(&judged).filter(|(trial, judged)| match judged.text {
+            TextResult::Empty => true,
+            TextResult::Undecided => {
+                trial.raw.committed == Some(false) && settled_text(&trial.raw, &protocol.settle).is_some()
+            }
+            _ => false,
+        });
+        match noticed.count() {
+            SMALL_GROUP if judged.len() == SMALL_GROUP => Ok(()),
+            count => Err(format!("unsubmitted: {count} of {} noticed, {SMALL_GROUP} wanted", judged.len())),
+        }
     }
 
     /// The state of the target while it typed its own language.
@@ -186,7 +208,7 @@ impl Calibration {
     fn mode_reading_works(&self, protocol: &Protocol, pair: &Pair, target: &Reading) -> Result<bool, String> {
         let (Some(group), Some(native)) = (&self.latin_mode, known(target, "mode")) else { return Ok(false) };
         let typed_latin =
-            group.judged(protocol, Path::Preset, pair)?.iter().all(|judged| judged.text == TextResult::Old);
+            group.judged(protocol, Path::Preset, &self.host, pair)?.iter().all(|judged| judged.text == TextResult::Old);
         let moved = group.trials.iter().all(|trial| {
             let mode = trial.raw.pre.as_ref().and_then(|state| known(state, "mode"));
             mode.is_some_and(|mode| mode != native)
@@ -202,7 +224,7 @@ impl Calibration {
         let group = self.without_first_key.as_ref()?;
         let tail = settled_text(&group.trials.first()?.raw, &protocol.settle)?;
         let rest = Pair { expected_target: tail.clone(), ..without_first_key(pair) };
-        let expect = group_expect(protocol, Path::Preset, &rest);
+        let expect = group_expect(protocol, Path::Preset, &self.host, &rest);
         let agree = group.trials.iter().all(|trial| judge(&trial.raw, &expect).text == TextResult::Correct);
         let distinct = !tail.is_empty() && !pair.is_expected(&format!("{}{tail}", leak.head));
         (group.trials.len() == SMALL_GROUP && agree && distinct).then_some(tail)
@@ -214,38 +236,9 @@ pub fn without_first_key(pair: &Pair) -> Pair {
     Pair { keys: pair.keys[1..].to_vec(), leak: None, ..pair.clone() }
 }
 
-/// What the tool's own window saw of a pair's texts. Some applications do not say whether a text is
-/// still being composed; there a text counts as committed when the own window saw the same keys
-/// commit it and never saw it during a composition.
-#[derive(Clone, Debug, Default)]
-pub struct Committed {
-    texts: BTreeSet<String>,
-    while_composing: BTreeSet<String>,
-    leaked_key: Option<String>,
-}
-
-impl Committed {
-    pub fn learn(&mut self, calibration: &Calibration, protocol: &Protocol) {
-        if calibration.host != OWN {
-            return;
-        }
-        let groups = [Some(&calibration.unswitched), Some(&calibration.preset), calibration.without_first_key.as_ref()];
-        for raw in groups.into_iter().flatten().flat_map(|group| &group.trials).map(|trial| &trial.raw) {
-            if raw.committed == Some(true) {
-                self.texts.extend(settled_text(raw, &protocol.settle).filter(|text| !text.is_empty()));
-            }
-            let events = raw.composition.iter().flatten();
-            self.while_composing.extend(events.filter_map(|event| event["preedit"].as_str()).map(normalise));
-        }
-        let pair = protocol.pair(&calibration.source, &calibration.target);
-        self.leaked_key = pair.and_then(|pair| pair.leak.as_ref()).map(|leak| leak.head.clone());
-    }
-
-    pub fn covers(&self, text: &str) -> bool {
-        let known = |text: &str| self.texts.contains(text) && !self.while_composing.contains(text);
-        let after_leak = self.leaked_key.as_deref().and_then(|key| text.strip_prefix(key));
-        known(text) || after_leak.is_some_and(known)
-    }
+/// The probe that leaves an input method composing.
+pub fn without_commit_key(pair: &Pair) -> Pair {
+    Pair { keys: pair.keys[..pair.keys.len() - 1].to_vec(), leak: None, ..pair.clone() }
 }
 
 /// Each reading, when every attempt of the group read the same.
@@ -282,7 +275,8 @@ pub fn calibrated<'a>(
     let mut why = "no self test of this exe, host and pair finished beforehand".to_string();
     let mut found: Option<(&Calibration, Calibrated)> = None;
     for calibration in tests().flat_map(|test| &test.calibrations) {
-        let finished = calibration.unswitched.completed.max(calibration.preset.completed);
+        let groups = [Some(&calibration.unswitched), Some(&calibration.preset), calibration.unsubmitted.as_ref()];
+        let finished = groups.into_iter().flatten().map(|group| group.completed).max().unwrap_or(before);
         let asked = (calibration.host.as_str(), calibration.source.as_str(), calibration.target.as_str())
             == (host, source, target)
             && id.is_none_or(|id| calibration.id == id);

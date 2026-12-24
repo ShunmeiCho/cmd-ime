@@ -259,6 +259,9 @@ pub struct Raw {
     pub committed: Option<bool>,
     #[serde(default, deserialize_with = "lenient")]
     pub commit_evidence: Option<String>,
+    /// What the document held after one more Enter key, in hosts that do not say what is committed.
+    #[serde(default, deserialize_with = "lenient", skip_serializing_if = "Option::is_none")]
+    pub after_enter: Option<ReadBack>,
 
     // For people; the judge does not look at these.
     #[serde(default, deserialize_with = "lenient", skip_serializing_if = "Option::is_none")]

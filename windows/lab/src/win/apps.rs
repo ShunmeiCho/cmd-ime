@@ -5,7 +5,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicU32, Ordering};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use serde_json::json;
 use windows::Win32::Foundation::HWND;
@@ -150,7 +150,11 @@ impl Document {
             let new = visible_windows().into_iter().filter(|top| !before.contains(top));
             new.filter(|top| class_of(*top) == launch.class).find(|top| title_of(*top).contains(&mark))
         };
-        let top = wait_for(Duration::from_secs(40), shown).ok_or("its window did not show the test document")?;
+        let top = wait_for(Duration::from_secs(40), shown).ok_or_else(|| {
+            let new = visible_windows().into_iter().filter(|top| !before.contains(top));
+            let classes = new.map(class_of).collect::<Vec<_>>().join(", ");
+            format!("no {} window showed the test document; new windows: [{classes}]", launch.class)
+        })?;
         let reader = match host {
             "vscode" => Reader::File(file),
             "terminal" => Reader::Sink(file),
@@ -175,8 +179,7 @@ impl Document {
             input::chord(&[LEFT_CONTROL, KEY_END]);
             wait(Duration::from_millis(300));
         }
-        let element = uia.focused().and_then(|element| runtime_id(&element));
-        self.element = Some(element.ok_or("the field with the focus cannot be told apart from others")?);
+        self.element = Some(lasting_field(uia).ok_or("no field in its window keeps the focus")?);
         self.focused(uia, Depth::Full)
     }
 
@@ -202,10 +205,7 @@ impl Document {
         let control = focused_control(window);
         let is_ours = window == self.top;
         let shows_it = is_ours && title_of(self.top).contains(&self.mark);
-        let another_field = || {
-            let now = || uia.focused().and_then(|element| runtime_id(&element));
-            depth == Depth::Full && self.element.is_some() && now() != self.element
-        };
+        let another_field = || depth == Depth::Full && self.element.is_some() && focused_field(uia) != self.element;
         let problem = if !is_ours {
             Some("another window is in front")
         } else if control != Some(self.control) {
@@ -266,17 +266,16 @@ impl Document {
         }
     }
 
-    /// Whether the text is no longer being composed, and what says so. The caller knows whether
-    /// either input source composes at all, and whether the own window saw the same text committed.
-    pub fn commit(&mut self, can_compose: bool, seen_committed: bool) -> (bool, &'static str) {
+    /// Whether the text is no longer being composed, and what says so. None when the application
+    /// does not say.
+    pub fn commit(&mut self) -> Option<(bool, &'static str)> {
         if let Reader::Own(own) = &mut self.reader {
-            return (own.committed(), "composition messages of the own window");
+            return Some((own.committed(), "composition messages of the own window"));
         }
         match self.host.as_str() {
-            "terminal" => (true, "the terminal delivered it to the program"),
-            "chromium" => (self.page_composes() == Some(false), "composition events of the page"),
-            _ if !can_compose => (true, "neither input source composes"),
-            _ => (seen_committed, "the own window saw this text committed and never composing"),
+            "terminal" => Some((true, "the terminal delivered it to the program")),
+            "chromium" => Some((self.page_composes() == Some(false), "composition events of the page")),
+            _ => None,
         }
     }
 
@@ -323,6 +322,28 @@ impl Document {
         let gone = || (!self.is_open() || !title_of(self.top).contains(&self.mark)).then_some(());
         wait_for(Duration::from_secs(8), gone).ok_or_else(|| format!("the test window of {} is still open", self.host))
     }
+}
+
+fn focused_field(uia: &Uia) -> Option<Vec<i32>> {
+    runtime_id(&uia.focused()?)
+}
+
+/// The focused field, once it has been the same one for a while. Programs that build their
+/// accessibility tree only when they are asked for it replace the first answer.
+fn lasting_field(uia: &Uia) -> Option<Vec<i32>> {
+    let until = Instant::now() + Duration::from_secs(20);
+    let (mut last, mut since) = (focused_field(uia), Instant::now());
+    while Instant::now() < until {
+        if last.is_some() && since.elapsed() >= Duration::from_secs(2) {
+            return last;
+        }
+        wait(Duration::from_millis(200));
+        let now = focused_field(uia);
+        if now != last {
+            (last, since) = (now, Instant::now());
+        }
+    }
+    None
 }
 
 fn text_arg(path: &Path) -> String {
@@ -396,6 +417,7 @@ fn vscode(program: PathBuf, place: &Place, file: &Path, text: &str, role: Role) 
         "--disable-extensions".into(),
         "--skip-welcome".into(),
         "--skip-release-notes".into(),
+        "--force-renderer-accessibility".into(),
         if role == Role::Main { "--new-window" } else { "--reuse-window" }.into(),
         text_arg(file),
     ];

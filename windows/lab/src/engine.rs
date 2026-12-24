@@ -4,7 +4,7 @@
 use serde_json::Value;
 
 use crate::clock::Stamp;
-use crate::judge::{normalise, settled_text};
+use crate::judge::{normalise, settled_text, starts_new_line};
 use crate::model::{Call, FocusCheck, Path, Raw, ReadBack, Reading, Start, known, reading};
 use crate::protocol::{Pair, Protocol, scan_code};
 
@@ -53,7 +53,8 @@ pub trait Desk {
     fn state(&mut self) -> (Reading, Option<Value>);
     /// The whole test document.
     fn read(&mut self) -> Result<String, String>;
-    fn commit(&mut self, text: &str) -> Commit;
+    /// None for an application that does not say.
+    fn commit(&mut self) -> Option<Commit>;
     /// Composition messages since the last call; None for an application that does not report them.
     fn composition(&mut self) -> Option<Vec<Value>>;
     /// Replaces the text field by one that was never typed into.
@@ -280,23 +281,53 @@ impl Run<'_> {
         Ok(())
     }
 
+    /// Reads until the text stays the same and is committed, or until the time is up.
     fn read_back(&mut self, before: &str) -> Result<(), Halt> {
-        let settle = &self.protocol.settle;
-        let until = self.desk.now().after(u64::from(settle.timeout_ms) * 1000);
+        let until = self.desk.now().after(u64::from(self.protocol.settle.timeout_ms) * 1000);
         loop {
-            self.wait("read", u64::from(settle.poll_ms) * 1000)?;
-            let text = self.added(before);
-            let time = self.desk.now();
-            let read = ReadBack { time, ok: text.is_some(), text: text.unwrap_or_default() };
+            let read = self.next_read("read", before)?;
+            let late = read.time >= until;
             self.raw.reads.get_or_insert_default().push(read);
-            let settled = settled_text(&self.raw, settle);
-            if settled.is_some() || time >= until {
+            let settled = settled_text(&self.raw, &self.protocol.settle);
+            if settled.is_none() && !late {
+                continue;
+            }
+            let (Commit { confirmed, evidence }, last) = match self.desk.commit() {
+                Some(commit) => (commit, late),
+                None => (self.press_enter(before, settled.as_deref().unwrap_or_default())?, true),
+            };
+            if confirmed || last {
                 self.raw.stable = Some(settled.is_some());
-                let Commit { confirmed, evidence } = self.desk.commit(settled.as_deref().unwrap_or_default());
                 self.raw.committed = Some(confirmed);
                 self.raw.commit_evidence = Some(evidence);
                 self.raw.composition = self.desk.composition();
                 return Ok(());
+            }
+        }
+    }
+
+    fn next_read(&mut self, step: &str, before: &str) -> Result<ReadBack, Halt> {
+        self.wait(step, u64::from(self.protocol.settle.poll_ms) * 1000)?;
+        let text = self.added(before);
+        Ok(ReadBack { time: self.desk.now(), ok: text.is_some(), text: text.unwrap_or_default() })
+    }
+
+    /// Asks an application that does not say whether it still composes: only committed text lets the
+    /// Enter key through to it.
+    fn press_enter(&mut self, before: &str, text: &str) -> Result<Commit, Halt> {
+        if text.is_empty() {
+            return Ok(Commit { confirmed: false, evidence: "no text to confirm".into() });
+        }
+        self.press("enter", "confirm", Depth::Full)?;
+        let until = self.desk.now().after(u64::from(self.protocol.settle.timeout_ms) * 1000);
+        loop {
+            let read = self.next_read("confirm", before)?;
+            let late = read.time >= until;
+            self.raw.after_enter = Some(read);
+            let confirmed = starts_new_line(&self.raw, text);
+            if confirmed || late {
+                let evidence = if confirmed { "started a new line" } else { "did not start a new line" };
+                return Ok(Commit { confirmed, evidence: format!("an Enter key after the text {evidence}") });
             }
         }
     }

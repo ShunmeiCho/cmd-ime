@@ -375,8 +375,10 @@ fn judge_attempt(
     }
     let ends = (dims.host.as_str(), dims.source.as_str(), dims.target.as_str());
     let (_, calibrated) = calibrated(protocol, selftests, &start.lab, ends, Some(&start.calibration), start.time)?;
-    let expect =
-        Expect { interactive: start.interactive, ..Expect::new(protocol, dims.path, dims.state, pair, calibrated) };
+    let expect = Expect {
+        interactive: start.interactive,
+        ..Expect::new(protocol, dims.path, dims.state, &dims.host, pair, calibrated)
+    };
     let judged = judge(&end.raw, &expect);
     if !end.stores(&judged) && !(verdict_optional && end.stores_nothing()) {
         return Err(format!("the raw fields give {judged:?}, and another verdict is stored"));

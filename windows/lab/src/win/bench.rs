@@ -16,7 +16,6 @@ use super::watch::Watch;
 use super::windows_on_screen::{bring_to_front, foreground, owner, visible_windows, wait, wait_for};
 use super::{apps, input, pump_messages};
 use crate::batch::Bench;
-use crate::calibration::{Calibration, Committed};
 use crate::clock::Stamp;
 use crate::engine::{Commit, Depth, Desk, Focus};
 use crate::model::{Call, PERMISSION_NOT_ABOVE, PERMISSION_TARGET_ABOVE, Path, Reading, SourceKind, known, reading};
@@ -34,10 +33,6 @@ pub struct Machine {
     place: Place,
     documents: BTreeMap<String, Document>,
     host: String,
-    /// Source and target of the attempts that are typed now.
-    pair: Option<Ends>,
-    /// What the own window saw committed, by pair.
-    committed: BTreeMap<Ends, Committed>,
     /// The time of day when the machine was opened. It goes on by the clock that is never set.
     began: (Stamp, Instant),
     /// Called with the number of keys pressed so far.
@@ -69,19 +64,11 @@ impl Machine {
             place,
             documents: BTreeMap::new(),
             host: String::new(),
-            pair: None,
-            committed: BTreeMap::new(),
             began: (Stamp::now(), Instant::now()),
             on_press: None,
             pressed: 0,
             second_title: None,
         })
-    }
-
-    /// Takes in what the own window saw in a self test that passed.
-    pub fn learn(&mut self, calibration: &Calibration) {
-        let ends = (calibration.source.clone(), calibration.target.clone());
-        self.committed.entry(ends).or_default().learn(calibration, &self.protocol);
     }
 
     fn profile(&self, source: &str) -> Result<Profile, String> {
@@ -341,15 +328,10 @@ impl Desk for Machine {
         document.read(&self.uia)
     }
 
-    fn commit(&mut self, text: &str) -> Commit {
-        let composes = |source: &String| self.protocol.sources[source].kind == SourceKind::Tip;
-        let pair = self.pair.as_ref();
-        let can_compose = pair.is_none_or(|(source, target)| composes(source) || composes(target));
-        let seen = pair.and_then(|pair| self.committed.get(pair)).is_some_and(|committed| committed.covers(text));
-        let document = self.document();
-        let (confirmed, evidence) =
-            document.map_or((false, "no document"), |document| document.commit(can_compose, seen));
-        Commit { confirmed, evidence: evidence.into() }
+    fn commit(&mut self) -> Option<Commit> {
+        let no_document = || Some((false, "no document"));
+        let said = self.document().map_or_else(|_| no_document(), Document::commit);
+        said.map(|(confirmed, evidence)| Commit { confirmed, evidence: evidence.into() })
     }
 
     fn composition(&mut self) -> Option<Vec<Value>> {
@@ -371,7 +353,6 @@ impl Bench for Machine {
         }
         self.open_document(host)?;
         self.host = host.into();
-        self.pair = pair.map(|(source, target)| (source.into(), target.into()));
         let top = self.document()?.top;
         bring_to_front(top)?;
         wait(Duration::from_millis(300));

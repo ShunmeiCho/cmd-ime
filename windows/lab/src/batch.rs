@@ -263,7 +263,7 @@ impl Batch<'_> {
         };
         let expect = Expect {
             interactive: start.interactive,
-            ..Expect::new(self.protocol, dims.path, dims.state, pair, calibrated.clone())
+            ..Expect::new(self.protocol, dims.path, dims.state, &dims.host, pair, calibrated.clone())
         };
         let text = self.record(&start, raw, &expect)?;
         Ok(match ended {

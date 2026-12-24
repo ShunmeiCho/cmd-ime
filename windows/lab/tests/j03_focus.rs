@@ -13,7 +13,7 @@ fn trial(protocol: &Protocol, path: Path, start: Start) -> Trial<'_> {
 }
 
 fn verdict(protocol: &Protocol, trial: &Trial, raw: &Raw) -> TextResult {
-    let expect = Expect::new(protocol, trial.path, trial.start, trial.pair, common::calibrated());
+    let expect = Expect::new(protocol, trial.path, trial.start, "lab", trial.pair, common::calibrated());
     judge(raw, &expect).text
 }
 
@@ -27,16 +27,21 @@ fn starts() -> [(Path, Start); 5] {
     ]
 }
 
+/// Every start, in an application that says what is committed and in one that has to be asked.
+fn both_ways() -> impl Iterator<Item = (bool, Path, Start)> {
+    [false, true].into_iter().flat_map(|silent| starts().map(|(path, start)| (silent, path, start)))
+}
+
 #[test]
 fn j03_no_key_is_pressed_after_the_focus_changed_at_any_step() {
     let protocol = protocol();
-    for (path, start) in starts() {
+    for (silent, path, start) in both_ways() {
         let trial = trial(&protocol, path, start);
-        let mut whole = Mock { document: "earlier".into(), source: "latin".into(), ..Mock::default() };
+        let mut whole = Mock { silent, document: "earlier".into(), source: "latin".into(), ..Mock::default() };
         attempt(&mut whole, &protocol, &trial).expect("nothing interferes");
         assert!(whole.checks > trial.pair.keys.len(), "{path:?} {start:?}: only {} checks", whole.checks);
         for at in 0..whole.checks {
-            let mut desk = Mock { source: "latin".into(), lose_focus_at: Some(at), ..Mock::default() };
+            let mut desk = Mock { silent, source: "latin".into(), lose_focus_at: Some(at), ..Mock::default() };
             let halted = attempt(&mut desk, &protocol, &trial);
             let Err(Halt::Focus(raw, why)) = halted else { panic!("{path:?} {start:?} check {at}: {halted:?}") };
             assert_eq!(why, "another window");
@@ -51,8 +56,8 @@ fn j03_no_key_is_pressed_after_the_focus_changed_at_any_step() {
 #[test]
 fn j03_every_key_has_its_own_focus_check() {
     let protocol = protocol();
-    for (path, start) in starts() {
-        let mut desk = Mock { source: "latin".into(), ..Mock::default() };
+    for (silent, path, start) in both_ways() {
+        let mut desk = Mock { silent, source: "latin".into(), ..Mock::default() };
         let raw = attempt(&mut desk, &protocol, &trial(&protocol, path, start)).unwrap();
         let checks = desk.log.windows(2).filter(|pair| matches!(pair[1], Event::Press(_))).map(|pair| &pair[0]);
         let checks = checks.collect::<Vec<_>>();
@@ -82,12 +87,12 @@ fn what_is_still_being_composed_does_not_run_into_the_next_attempt() {
 #[test]
 fn j03_no_key_is_pressed_after_somebody_intervened() {
     let protocol = protocol();
-    for (path, start) in starts() {
+    for (silent, path, start) in both_ways() {
         let trial = trial(&protocol, path, start);
-        let mut whole = Mock { source: "latin".into(), ..Mock::default() };
+        let mut whole = Mock { silent, source: "latin".into(), ..Mock::default() };
         attempt(&mut whole, &protocol, &trial).unwrap();
         for at in 0..whole.asked_human {
-            let mut desk = Mock { source: "latin".into(), human_at: Some(at), ..Mock::default() };
+            let mut desk = Mock { silent, source: "latin".into(), human_at: Some(at), ..Mock::default() };
             let halted = attempt(&mut desk, &protocol, &trial);
             assert!(matches!(&halted, Err(Halt::Human(why)) if why == "the mouse moved"), "{halted:?}");
             assert_eq!(desk.asked_human, at + 1, "it stopped at once");
