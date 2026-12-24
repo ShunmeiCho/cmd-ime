@@ -9,6 +9,17 @@ import XCTest
 final class RecordGesture: XCTestCase {
     private static let seed: UInt64 = 0x4745_5354_5552_4553
     private static let randomCases = 2100
+    /// Random cases that would run into two of the core's intended changes, by number: how many steps
+    /// are kept, and of how many. Each stops before the second change shows, so that a case that comes
+    /// out differently does so for one reason.
+    private static let cuts: [Int: (kept: Int, of: Int)] = [
+        102: (11, 17), 144: (16, 20), 426: (27, 30), 427: (15, 23), 449: (15, 16), 483: (10, 13),
+        596: (14, 20), 632: (24, 26), 702: (10, 25), 723: (11, 15), 797: (18, 29), 818: (11, 14),
+        949: (12, 25), 959: (8, 30), 966: (11, 12), 1004: (6, 10), 1071: (13, 18), 1091: (17, 18),
+        1113: (21, 23), 1180: (3, 11), 1230: (14, 20), 1256: (18, 20), 1328: (18, 19), 1341: (11, 15),
+        1350: (18, 20), 1427: (22, 24), 1506: (10, 20), 1578: (12, 13), 1609: (15, 17), 1634: (28, 37),
+        1704: (23, 24), 1808: (11, 20), 1842: (8, 19), 1987: (17, 26), 2082: (7, 17),
+    ]
 
     func testRecord() throws {
         try requireRecording()
@@ -23,11 +34,18 @@ final class RecordGesture: XCTestCase {
         var refused = 0
         while recording.count(of: "random") < wanted {
             var planner = Planner(random: random)
-            let (plan, gaps) = planner.plan()
+            var (plan, gaps) = planner.plan()
             random = planner.random
-            guard let outcome = GestureRun.outcome(of: plan) else {
+            guard var outcome = GestureRun.outcome(of: plan) else {
                 refused += 1
                 continue
+            }
+            if let cut = Self.cuts[recording.count(of: "random") + 1] {
+                precondition(plan.steps.count == cut.of, "the plans have changed, so the cuts no longer fit")
+                plan.steps.removeLast(cut.of - cut.kept)
+                gaps.removeLast(cut.of - cut.kept)
+                guard let short = GestureRun.outcome(of: plan) else { preconditionFailure("a shortened plan was refused") }
+                outcome = short
             }
             outcome.counts.forEach { tally[$0.key, default: 0] += $0.value }
             recording.add("random", "gesture.replay", outcome.input, ok(outcome.answers),

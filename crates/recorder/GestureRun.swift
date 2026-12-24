@@ -405,8 +405,7 @@ final class GestureRun {
             fired.append(fire(number, epoch: change.triggered ? owner.used : nil, owner))
         }
         if peeks > 0 {
-            let number = peekIndex()
-            fired.append(fire(number, epoch: expected(owner.kind, config.bindings[number], owner.before), owner))
+            fired.append(fire(peekIndex(), epoch: nil, owner))
         }
         answers[owner.index]["fired"] = .array(fired)
         if let isOn = capsReports.first {
@@ -427,7 +426,11 @@ final class GestureRun {
         case .key: count("fire.chord")
         case .other: preconditionFailure("only key events and the end of a wait fire")
         }
-        if binding.action.type == .showIndicator { count("fire.peek") }
+        if binding.action.type == .showIndicator {
+            // The old build shows the indicator without saying which epoch asked for it.
+            count("fire.peek")
+            return obj(["binding": .int(number)])
+        }
         guard let epoch else {
             count("epoch.none")
             return obj(["binding": .int(number)])
