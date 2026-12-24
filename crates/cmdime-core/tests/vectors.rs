@@ -1,5 +1,6 @@
 //! Replays what the Swift implementation was recorded doing. Every case has to come out the same, except
-//! the ones EXCEPTIONS.tsv lists, and those have to differ the way it says.
+//! the ones EXCEPTIONS.tsv lists, and those have to differ the way it says. tests/vectors/README.md has
+//! the format.
 
 use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet};
@@ -38,25 +39,41 @@ fn recording(path: &Path) -> Recording {
     let text = std::fs::read_to_string(path).expect("a readable recording");
     let mut lines = text.lines().map(|line| serde_json::from_str::<Value>(line).unwrap_or_else(|e| panic!("{name}: {e}: {line}")));
     let header = lines.next().unwrap_or_else(|| panic!("{name} is empty"));
+    let words = |value: &Value| value.as_str().map(str::to_owned);
     let cases = lines
-        .enumerate()
-        .map(|(index, mut line)| Case {
-            id: format!("{name}:{}", index + 1),
-            function: line["fn"].as_str().unwrap_or_else(|| panic!("{name}:{} names no function", index + 1)).to_owned(),
-            file: line["file"].as_str().map(str::to_owned),
-            input: line["in"].take(),
-            expected: line["out"].take(),
+        .map(|mut line| {
+            let id = words(&line["id"]).unwrap_or_else(|| panic!("{name} has a case without an id"));
+            let function = words(&line["input"]["fn"]).unwrap_or_else(|| panic!("{id} names no function"));
+            let file = words(&line["input"]["file"]);
+            Case { id, function, file, input: line["input"]["in"].take(), expected: line["expected"].take() }
         })
         .collect();
     Recording { name, header, cases }
 }
 
-/// The same result: a missing key and a null are one, and layout numbers may differ by rounding.
+/// The answer without the keys that hold nothing, the way a recording leaves them out.
+fn answer(case: &Case) -> Value {
+    let mut answer = cmdime_core::api::call(&case.function, &case.input, case.file.as_ref().map(String::as_bytes));
+    drop_nulls(&mut answer);
+    answer
+}
+
+fn drop_nulls(value: &mut Value) {
+    match value {
+        Value::Object(object) => {
+            object.retain(|_, v| !v.is_null());
+            object.values_mut().for_each(drop_nulls);
+        }
+        Value::Array(list) => list.iter_mut().for_each(drop_nulls),
+        _ => {}
+    }
+}
+
+/// Numbers compare as numbers, however they are written; layout numbers may differ by rounding.
 fn same(expected: &Value, actual: &Value, tolerance: f64) -> bool {
     match (expected, actual) {
         (Value::Object(a), Value::Object(b)) => {
-            let keys: BTreeSet<&String> = a.keys().chain(b.keys()).collect();
-            keys.iter().all(|k| same(a.get(*k).unwrap_or(&Value::Null), b.get(*k).unwrap_or(&Value::Null), tolerance))
+            a.len() == b.len() && a.iter().all(|(k, v)| b.get(k).is_some_and(|w| same(v, w, tolerance)))
         }
         (Value::Array(a), Value::Array(b)) => a.len() == b.len() && a.iter().zip(b).all(|(a, b)| same(a, b, tolerance)),
         (Value::Number(a), Value::Number(b)) => match (a.as_f64(), b.as_f64()) {
@@ -67,76 +84,68 @@ fn same(expected: &Value, actual: &Value, tolerance: f64) -> bool {
     }
 }
 
-/// Only the steps that differ, so that a long sequence is one readable line.
-fn differing(expected: &Value, actual: &Value, tolerance: f64) -> (String, String) {
-    if let (Some(a), Some(b)) = (expected["ok"].as_array(), actual["ok"].as_array())
-        && a.len() == b.len()
-    {
-        let differ = |list: &[Value]| {
-            let pick = list.iter().enumerate().filter(|(i, _)| !same(&a[*i], &b[*i], tolerance));
-            pick.map(|(i, v)| format!("{i}:{v}")).collect::<Vec<_>>().join(" ")
-        };
-        return (differ(a), differ(b));
-    }
-    (expected.to_string(), actual.to_string())
-}
-
-/// id, then what Swift gave and what the core gives, for every case that differs.
-fn differences(recordings: &[Recording]) -> BTreeMap<String, (String, String)> {
-    let mut result = BTreeMap::new();
-    for recording in recordings {
-        for case in &recording.cases {
-            let tolerance = if case.function.starts_with("layout.") { 1e-9 } else { 0.0 };
-            let actual = cmdime_core::api::call(&case.function, &case.input, case.file.as_ref().map(String::as_bytes));
-            if !same(&case.expected, &actual, tolerance) {
-                result.insert(case.id.clone(), differing(&case.expected, &actual, tolerance));
-            }
-        }
-    }
-    result
+fn tolerance(case: &Case) -> f64 {
+    if case.function.starts_with("layout.") { 1e-9 } else { 0.0 }
 }
 
 struct Exception {
     number: String,
-    swift: String,
-    rust: String,
+    swift: Value,
+    rust: Value,
     test: String,
 }
 
 fn exceptions() -> BTreeMap<String, Exception> {
     let text = std::fs::read_to_string(folder().join("EXCEPTIONS.tsv")).unwrap_or_default();
+    let json = |text: &str| serde_json::from_str(text).unwrap_or_else(|e| panic!("EXCEPTIONS.tsv: {e}: {text}"));
     text.lines()
         .skip(1)
         .map(|line| {
             let columns: Vec<&str> = line.split('\t').collect();
             let [id, number, swift, rust, test] = columns[..] else { panic!("an exception needs five columns: {line}") };
-            let text = |s: &str| s.to_owned();
-            (text(id), Exception { number: text(number), swift: text(swift), rust: text(rust), test: text(test) })
+            (id.to_owned(), Exception { number: number.to_owned(), swift: json(swift), rust: json(rust), test: test.to_owned() })
         })
         .collect()
 }
 
+/// Where the evidence goes: the folder the acceptance check names, else cargo's own.
+fn evidence(name: &str) -> PathBuf {
+    let folder = std::env::var_os("CMD_IME_EVIDENCE_DIR").map_or_else(|| PathBuf::from(env!("CARGO_TARGET_TMPDIR")), PathBuf::from);
+    folder.join(name)
+}
+
 #[test]
 fn every_recorded_case_comes_out_the_same_or_is_listed() {
-    let actual = differences(&recordings());
+    let recordings = recordings();
     let listed = exceptions();
     let mut wrong = Vec::new();
-    for (id, (swift, rust)) in &actual {
-        match listed.get(id) {
-            None => wrong.push(format!("{id}\n  swift {swift}\n  core  {rust}")),
-            Some(e) if e.swift != *swift || e.rust != *rust => {
-                wrong.push(format!("{id} is listed with another result\n  swift {swift}\n  core  {rust}"));
-            }
-            Some(_) => {}
+    let mut results = String::from("向量\tRust 的结果\n");
+    let mut differing = String::new();
+    let mut met = BTreeSet::new();
+    for case in recordings.iter().flat_map(|r| &r.cases) {
+        let id = &case.id;
+        let actual = answer(case);
+        results.push_str(&format!("{id}\t{actual}\n"));
+        let is_same = same(&case.expected, &actual, tolerance(case));
+        if !is_same {
+            differing.push_str(&format!("{id}\t{}\t{actual}\n", case.expected));
         }
+        match listed.get(id) {
+            Some(_) if is_same => wrong.push(format!("{id} is listed and does not differ")),
+            Some(e) if !same(&e.swift, &case.expected, 0.0) || !same(&e.rust, &actual, 0.0) => {
+                wrong.push(format!("{id} is listed with another result\n  swift {}\n  core  {actual}", case.expected));
+            }
+            None if !is_same => wrong.push(format!("{id}\n  swift {}\n  core  {actual}", case.expected)),
+            _ => {}
+        }
+        met.insert(id.as_str());
     }
-    wrong.extend(listed.keys().filter(|id| !actual.contains_key(*id)).map(|id| format!("{id} is listed and does not differ")));
-    // The whole list, for making EXCEPTIONS.tsv from.
-    let report: String = actual.iter().map(|(id, (swift, rust))| format!("{id}\t{swift}\t{rust}\n")).collect();
-    let path = Path::new(env!("CARGO_TARGET_TMPDIR")).join("differences.tsv");
-    std::fs::write(&path, report).expect("a writable target folder");
+    wrong.extend(listed.keys().filter(|id| !met.contains(id.as_str())).map(|id| format!("{id} is listed and not recorded")));
+    std::fs::write(evidence("vector-actual.tsv"), results).expect("a writable folder");
+    // Every case that differs, for making EXCEPTIONS.tsv from.
+    std::fs::write(evidence("vector-differences.tsv"), differing).expect("a writable folder");
     let shown = wrong.iter().take(20).cloned().collect::<Vec<_>>().join("\n");
-    assert!(wrong.is_empty(), "{} of the recorded cases are wrong, all in {}:\n{shown}", wrong.len(), path.display());
+    assert!(wrong.is_empty(), "{} of the recorded cases are wrong, all in {}:\n{shown}", wrong.len(), evidence("").display());
 }
 
 #[test]
@@ -150,15 +159,18 @@ fn every_exception_belongs_to_an_intended_change() {
 
 #[test]
 fn every_recording_says_where_it_comes_from_and_is_whole() {
+    let functions: BTreeSet<&str> = cmdime_core::api::names().collect();
+    let mut ids = BTreeSet::new();
     for recording in recordings() {
         let name = &recording.name;
-        assert_eq!(recording.header["count"].as_u64(), Some(recording.cases.len() as u64), "{name} is cut short");
-        assert_eq!(recording.header["commit"].as_str().map(str::len), Some(40), "{name} names no commit");
-        assert_eq!(recording.header["recorder"].as_str().map(str::len), Some(64), "{name} names no recorder");
-        assert!(recording.header["seed"].is_number(), "{name} names no seed");
-        let functions: BTreeSet<&str> = cmdime_core::api::names().collect();
+        let header = &recording.header;
+        assert_eq!(header["count"].as_u64(), Some(recording.cases.len() as u64), "{name} is cut short");
+        assert_eq!(header["commit"].as_str().map(str::len), Some(40), "{name} names no commit");
+        assert_eq!(header["sha256"].as_str().map(str::len), Some(64), "{name} does not say which recorder made it");
+        assert!(header["seed"].is_u64(), "{name} names no seed");
         for case in &recording.cases {
             assert!(functions.contains(case.function.as_str()), "{} calls {}", case.id, case.function);
+            assert!(ids.insert(case.id.clone()), "{} is there twice", case.id);
         }
     }
 }

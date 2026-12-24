@@ -49,8 +49,13 @@ jobs:
           rustc --version
           swift --version
 
+      # The core's own tests once more between two marks, to compare their number with Linux.
       - name: cargo test
-        run: cargo test --workspace --locked
+        run: |
+          cargo test --workspace --locked
+          echo "BEGIN CORE cmdime-core"
+          cargo test --locked -p cmdime-core
+          echo "END CORE"
 
       - name: Build the core
         run: script/build_rust_core.sh
