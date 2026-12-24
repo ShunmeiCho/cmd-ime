@@ -38,10 +38,12 @@ impl Json for Machine {
 }
 
 /// The machine a window title drawn by Herdr starts with: the text before the first colon and space
-/// when it is one word. None for a title of another shape, which is how a plain tab reads.
+/// when it is one word. None for a title of another shape, which is how a plain tab reads. Herdr
+/// writes a host name, so user@host is a shell's own title, over ssh or not.
 pub fn machine_in_title(title: &str) -> Option<&str> {
     let (machine, _) = title.split_once(": ")?;
-    (!machine.is_empty() && !machine.chars().any(char::is_whitespace)).then_some(machine)
+    let is_host = !machine.is_empty() && !machine.contains(|c: char| c == '@' || c.is_whitespace());
+    is_host.then_some(machine)
 }
 
 /// The machine a title names, when it is not this one. The label or the host of the ssh target is
