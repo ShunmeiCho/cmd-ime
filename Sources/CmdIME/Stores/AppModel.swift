@@ -114,6 +114,7 @@ final class AppModel: ObservableObject {
     }
     let launchedInterfaceLanguage = InterfaceLanguage.stored
     private var updateReminderTimer: Timer?
+    private let updateReminderCheck = UpdateReminderCheck()
     @Published private(set) var sourceRefreshMessage: String?
     private var selectedSourceObserver: InputSourceChangeObserver?
     private var sourceChangeObserver: InputSourceChangeObserver?
@@ -1048,12 +1049,15 @@ final class AppModel: ObservableObject {
     }
 
     private func runUpdateReminderIfDue() {
-        guard UpdateReminderPolicy.shouldCheck(now: Date(), state: reminderState), !updateStatus.isChecking else { return }
-        UserDefaults.standard.set(Date(), forKey: ReminderKey.lastCheck)
+        guard !updateStatus.isChecking else { return }
         let currentVersion = Self.currentVersion
         Task {
-            // A failed background check stays quiet; the next one comes with the next interval.
-            guard let result = try? await updates.check(currentVersion: currentVersion), result.isUpdateAvailable else { return }
+            // A failed background check stays quiet; the hourly timer brings the next one.
+            guard let result = await updateReminderCheck.runIfDue(
+                now: Date(), state: reminderState,
+                check: { try await self.updates.check(currentVersion: currentVersion) },
+                answered: { UserDefaults.standard.set(Date(), forKey: ReminderKey.lastCheck) }
+            ), result.isUpdateAvailable else { return }
             updateStatus = .available(result)
             guard UpdateReminderPolicy.shouldNotify(latest: result.latestVersion, current: currentVersion,
                                                     state: reminderState) else { return }
