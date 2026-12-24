@@ -27,6 +27,8 @@ pub struct Mock {
     pub messages: Vec<Value>,
     /// The application does not say whether something is being composed.
     pub silent: bool,
+    /// The application hands over committed text only and shows nothing of a composition.
+    pub holds_back: bool,
     /// Every key takes effect so much later; or only the one that commits.
     pub late_us: u64,
     pub late_submit_us: u64,
@@ -164,11 +166,13 @@ impl Desk for Mock {
         if self.restless && self.log.iter().any(|event| matches!(event, Event::Switch(_))) {
             self.document.push('.');
         }
-        Ok(format!("{}{}", self.document, self.composing))
+        let shown = if self.holds_back { "" } else { &self.composing };
+        Ok(format!("{}{shown}", self.document))
     }
     fn commit(&mut self) -> Option<Commit> {
         self.catch_up();
-        (!self.silent).then(|| Commit { confirmed: self.composing.is_empty(), evidence: "mock".into() })
+        (!self.silent)
+            .then(|| Commit { confirmed: self.holds_back || self.composing.is_empty(), evidence: "mock".into() })
     }
     fn composition(&mut self) -> Option<Vec<Value>> {
         Some(std::mem::take(&mut self.messages))

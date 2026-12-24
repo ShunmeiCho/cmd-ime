@@ -292,9 +292,15 @@ impl Run<'_> {
             if settled.is_none() && !late {
                 continue;
             }
-            let (Commit { confirmed, evidence }, last) = match self.desk.commit() {
-                Some(commit) => (commit, late),
-                None => (self.press_enter(before, settled.as_deref().unwrap_or_default())?, true),
+            let not_yet = |why: &str| Commit { confirmed: false, evidence: why.into() };
+            let (Commit { confirmed, evidence }, last) = match settled.as_deref() {
+                None => (not_yet("the text did not settle"), late),
+                // A host may hold back what is being composed, so its word does not count here.
+                Some("") => (not_yet("there is no text"), late),
+                Some(text) => match self.desk.commit() {
+                    Some(commit) => (commit, late),
+                    None => (self.press_enter(before, text)?, true),
+                },
             };
             if confirmed || last {
                 self.raw.stable = Some(settled.is_some());
@@ -315,9 +321,6 @@ impl Run<'_> {
     /// Asks an application that does not say whether it still composes: only committed text lets the
     /// Enter key through to it.
     fn press_enter(&mut self, before: &str, text: &str) -> Result<Commit, Halt> {
-        if text.is_empty() {
-            return Ok(Commit { confirmed: false, evidence: "no text to confirm".into() });
-        }
         self.press("enter", "confirm", Depth::Full)?;
         let until = self.desk.now().after(u64::from(self.protocol.settle.timeout_ms) * 1000);
         loop {

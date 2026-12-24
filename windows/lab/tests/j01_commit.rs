@@ -64,6 +64,15 @@ fn j01_an_application_that_says_so_is_not_sent_another_key() {
 }
 
 #[test]
+fn j01_letters_that_are_held_back_do_not_run_into_the_next_attempt() {
+    let protocol = protocol();
+    let mut desk = Mock { holds_back: true, ..Mock::default() };
+    let (raw, text) = run(&mut desk, &protocol, &unsubmitted(pinyin_pair(&protocol)));
+    assert_eq!((raw.committed, text), (Some(false), TextResult::Empty), "no text, so none was committed");
+    assert_eq!(run(&mut desk, &protocol, pinyin_pair(&protocol)).1, TextResult::Correct);
+}
+
+#[test]
 fn j01_a_stored_confirmation_has_to_show_the_new_line() {
     let protocol = protocol();
     let judged = |after: serde_json::Value| {
@@ -105,7 +114,7 @@ fn j01_text_that_never_stands_still_ends_with_the_time() {
     for silent in [false, true] {
         let mut desk = Mock { silent, restless: true, ..Mock::default() };
         let (raw, text) = run(&mut desk, &protocol, pinyin_pair(&protocol));
-        assert_eq!((raw.stable, text), (Some(false), TextResult::Undecided));
+        assert_eq!((raw.stable, raw.committed, text), (Some(false), Some(false), TextResult::Undecided));
     }
 }
 
