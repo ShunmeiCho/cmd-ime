@@ -48,3 +48,53 @@ jobs:
           path: windows/lab/target/release/lab.exe
           if-no-files-found: error
           retention-days: 90
+
+  # Shows whether the tool can type and read back on a real desktop at all. It is no measurement:
+  # the machine is not the one asked about, and the tool runs elevated there.
+  trial:
+    name: Trial on a cloud desktop
+    needs: lab
+    runs-on: windows-latest
+    continue-on-error: true
+    timeout-minutes: 40
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Fetch the exe
+        uses: actions/download-artifact@v8
+        with:
+          name: lab
+
+      - name: Add the input sources
+        shell: powershell
+        run: |
+          foreach ($tag in 'zh-CN', 'ja-JP', 'ru-RU') {
+            Get-WindowsCapability -Online -Name "Language.Basic~~~$tag~*" |
+              Where-Object State -ne 'Installed' | Add-WindowsCapability -Online | Out-Null
+          }
+          $list = New-WinUserLanguageList 'en-US'
+          foreach ($tag in 'zh-Hans-CN', 'ja', 'ru') { $list.Add($tag) }
+          Set-WinUserLanguageList $list -Force
+          Get-WinUserLanguageList | Format-Table LanguageTag, InputMethodTips
+
+      - name: Look at the machine
+        run: |
+          mkdir trial
+          ./lab.exe env --out trial/env.json
+          Get-Content trial/env.json -Encoding utf8
+
+      - name: Self test
+        run: ./lab.exe selftest --trial --machine runner --protocol windows/lab/PROTOCOL.md --folder trial --host lab
+
+      - name: Keep what it wrote
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: trial
+          path: trial
+          if-no-files-found: ignore
+          retention-days: 14
