@@ -197,6 +197,21 @@ impl Config {
         self
     }
 
+    /// The slots that have no trigger left once `trigger` is bound to `slot`, which the command line tells of.
+    pub fn left_without_trigger(&self, trigger: &KeyTrigger, slot: &SlotId) -> Vec<SlotId> {
+        let next = self.clone().binding_slot(trigger.clone(), slot.clone());
+        let is_left = |s: &SlotId| !next.bindings.iter().any(|b| b.enabled && b.switches_to(s));
+        let lost = self.bindings.iter().filter(|b| b.trigger == *trigger && b.action.kind == ActionType::SwitchInputSource);
+        let slots: BTreeSet<SlotId> = lost.filter_map(|b| b.action.role.clone()).filter(|s| s != slot && is_left(s)).collect();
+        slots.into_iter().collect()
+    }
+
+    /// The slot's switch triggers all go, those that are off included.
+    pub fn unbinding_slot(mut self, slot: &SlotId) -> Self {
+        self.bindings.retain(|b| !b.switches_to(slot));
+        self
+    }
+
     /// The command line's remap: one key stands for another.
     pub fn remapping(mut self, trigger: KeyTrigger, output: KeyTrigger) -> Self {
         let binding = Binding::new(trigger, Action::send_key(output));
@@ -345,6 +360,14 @@ impl Config {
             self.bindings.iter().filter(|b| b.enabled && b.switches_to(&slot.id)).map(|b| (slot.id.clone(), b.trigger.clone())).collect()
         };
         self.slots.iter().flat_map(of).collect()
+    }
+
+    /// What `keyboardctl slots` lists as a slot's triggers. A Toggle counts by the slots its binding names,
+    /// so that one whose other slot is gone, which switches nothing, still shows where it is.
+    pub fn trigger_texts(&self, slot: &SlotId) -> Vec<String> {
+        let own = self.bindings.iter().filter(|b| b.enabled && b.switches_to(slot)).map(|b| b.trigger.display_name());
+        let toggle = self.toggle().filter(|b| b.action.roles.as_ref().is_some_and(|roles| roles.contains(slot)));
+        own.chain(toggle.map(|b| format!("toggle {}", b.trigger.display_name()))).collect()
     }
 
     pub fn chord_triggers(&self) -> Vec<(SlotId, KeyTrigger)> {

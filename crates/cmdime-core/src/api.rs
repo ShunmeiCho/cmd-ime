@@ -116,6 +116,10 @@ impl Call<'_> {
     fn trigger(&self) -> ReadResult<KeyTrigger> {
         self.need("trigger")
     }
+    fn sides(&self) -> ReadResult<Sides> {
+        let sides: BTreeMap<String, Side> = self.need("sides")?;
+        Ok(sides.into_iter().filter_map(|(m, s)| Some((Modifier::from_text(&m)?, s))).collect())
+    }
     fn sources(&self) -> ReadResult<Vec<InputSource>> {
         self.list("sources")
     }
@@ -169,10 +173,10 @@ const FUNCTIONS: &[(&str, Function)] = &[
         Ok(json!({ "text": trigger.display_name(), "modifiers": trigger.modifier_key_names() }))
     }),
     ("shortcut.oneShot", |c| Ok(shortcut::one_shot_for(c.need("keyCode")?).write())),
-    ("shortcut.requiringSides", |c| {
-        let sides: BTreeMap<String, Side> = c.need("sides")?;
-        let sides = sides.into_iter().filter_map(|(m, s)| Some((Modifier::from_text(&m)?, s))).collect();
-        Ok(c.trigger()?.requiring_sides(sides).write())
+    ("shortcut.requiringSides", |c| Ok(c.trigger()?.requiring_sides(c.sides()?).write())),
+    ("shortcut.validSides", |c| {
+        let sides = KeyTrigger::valid_sides(c.sides()?, c.need("kind")?, &c.need::<Vec<Modifier>>("modifiers")?);
+        Ok(sides.into_iter().map(|(m, s)| (m.text().to_owned(), s.write())).collect())
     }),
     ("shortcut.tables", |_| {
         let named = |list: &[(&str, i64, &str)]| -> Value {
@@ -320,6 +324,8 @@ const FUNCTIONS: &[(&str, Function)] = &[
         changed(c.config()?.replacing_trigger(&c.slot()?, c.need("category")?, trigger.as_ref())?)
     }),
     ("triggers.bindSlot", |c| changed(c.config()?.binding_slot(c.trigger()?, c.slot()?))),
+    ("triggers.leftWithout", |c| Ok(c.config()?.left_without_trigger(&c.trigger()?, &c.slot()?).write())),
+    ("triggers.unbindSlot", |c| changed(c.config()?.unbinding_slot(&c.slot()?))),
     ("triggers.remap", |c| changed(c.config()?.remapping(c.trigger()?, c.need("output")?))),
     ("triggers.peek", |c| Ok(c.config()?.peek().cloned().write())),
     ("triggers.replacePeek", |c| {
@@ -357,6 +363,7 @@ const FUNCTIONS: &[(&str, Function)] = &[
     }),
     ("triggers.startsEpoch", |c| Ok(Value::Bool(c.config()?.starts_epoch(&c.need("next")?)))),
     ("triggers.ofSlots", |c| Ok(pairs(c.config()?.slot_triggers()))),
+    ("triggers.texts", |c| Ok(c.config()?.trigger_texts(&c.slot()?).write())),
     ("triggers.chords", |c| Ok(pairs(c.config()?.chord_triggers()))),
     ("triggers.reaching", |c| Ok(pairs(c.config()?.reaching_triggers()))),
     ("triggers.slotOnKey", |c| Ok(c.config()?.slot_on_key(&c.text("keyName")?).write())),
