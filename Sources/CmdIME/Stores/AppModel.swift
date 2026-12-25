@@ -136,9 +136,13 @@ final class AppModel: ObservableObject {
     private(set) lazy var switchIndicator = InputIndicatorController(configStore: configStore)
     private let updates = UpdateService()
     private var monitor: EventTapMonitor?
+    /// Every switch goes through here, the Switch button's too. It outlives the listener, so that a
+    /// Resume does not go back to an older list of sources.
+    private lazy var switcher = makeSwitcher()
     private lazy var appMemory = AppMemoryController(
         inputSources: inputSources,
-        monitor: { [weak self] in self?.monitor },
+        switcher: switcher,
+        dropWaitingTap: { [weak self] in self?.monitor?.dropWaitingTap(madeSince: $0, before: $1) },
         sources: { [weak self] in self?.sources ?? [] },
         slotForSourceID: { [weak self] id in
             guard let self else { return nil }
@@ -149,14 +153,9 @@ final class AppModel: ObservableObject {
     private(set) lazy var indicatorOccasions = IndicatorOccasionController(
         inputSources: inputSources,
         config: { [weak self] in self?.config ?? .default },
-        isOwnSwitchPending: { [weak self] in self?.isOwnSwitchPending ?? false },
+        isOwnSwitchPending: { [weak self] in self?.switcher.isSwitchPending ?? false },
         present: { [weak self] source in self?.showExternalChangeIndicator(source: source) }
     )
-    /// Set while the Settings Switch button's selection is in flight, like the monitor's own
-    /// pending flag: source changes seen meanwhile are its steps, not someone else's.
-    private var settingsSwitchDeadline: Date?
-    /// The user's recipes from `ActivationRecipeStore`, also used by the Switch button.
-    private var activationRecipes: [ActivationRecipe] = []
     private var recordingRole: InputRole?
     private var recordingOwner: UUID?
 
@@ -283,7 +282,7 @@ final class AppModel: ObservableObject {
         invalidateUndo()
         config = next
         reconcileNewSources()
-        monitor?.updateConfig(next)
+        switcher.updateConfig(next)
         refreshCurrentRole()
         refreshAppMemory()
         indicatorOccasions.update()
@@ -519,9 +518,9 @@ final class AppModel: ObservableObject {
         hasSourceBaseline = true
         reconcileNewSources()
         if isFreshSnapshot {
-            monitor?.updateConfig(config, sources: scanned)
+            switcher.updateConfig(config, sources: scanned)
         } else {
-            monitor?.updateConfig(config)
+            switcher.updateConfig(config)
         }
         refreshCurrentRole()
         statusText = String(localized: "Found \(sources.count) input sources")
@@ -1158,10 +1157,10 @@ final class AppModel: ObservableObject {
             config = rebuilt
             reconcileNewSources()
             refreshCurrentRole()
-            monitor?.updateConfig(rebuilt)
+            switcher.updateConfig(rebuilt)
             statusText = String(localized: "Rebuilt \(rebuilt.slots.count) slots from installed input sources")
         } catch {
-            // Keep the live config and monitor untouched if backup or save fails.
+            // Keep the live config and the switcher untouched if backup or save fails.
             statusText = String(localized: "Could not rebuild slots: \(error.localizedDescription)")
         }
     }
@@ -1340,7 +1339,7 @@ final class AppModel: ObservableObject {
             try configStore.save(next)
             config = next
             reconcileNewSources()
-            monitor?.updateConfig(next)
+            switcher.updateConfig(next)
             refreshCurrentRole()
             refreshAppMemory()
             return true
@@ -1393,7 +1392,7 @@ final class AppModel: ObservableObject {
         do {
             try refuseSaveDuringImport()
             try configStore.save(config)
-            monitor?.updateConfig(config)
+            switcher.updateConfig(config)
             refreshCurrentRole()
             refreshAppMemory()
             statusText = String(localized: "Saved \(configStore.url.path)")
@@ -1410,36 +1409,18 @@ final class AppModel: ObservableObject {
         if !hasSourceBaseline {
             scan()
         }
-        guard let source = matchedSource(for: role) else {
+        guard matchedSource(for: role) != nil else {
             reportSwitchFailure(String(localized: "No input source matched this slot"), for: role)
             return
         }
-        settingsSwitchDeadline = Date(timeIntervalSinceNow: Self.settingsSwitchBudget)
-        // Same Kana prelude as the event tap; the select is scheduled, never waited for here.
-        SwitchActivationPolicy.selectWithKanaPrelude(
-            target: source,
-            current: { try? inputSources.currentInputSource() },
-            userRecipes: activationRecipes,
-            postKana: EventTapMonitor.postKanaKeyEvent,
-            wait: EventTapMonitor.scheduleOnMainQueue,
-            select: { [weak self] in self?.selectSwitchedSource(source, for: role) }
-        )
-    }
-
-    private func selectSwitchedSource(_ source: InputSourceInfo, for role: InputRole) {
-        defer { settingsSwitchDeadline = nil }
-        do {
-            let current = try inputSources.selectInputSourceAndConfirm(id: source.id)
-            guard current?.id == source.id else {
-                reportSwitchFailure(InputSourceInfo.verificationMessage(requested: source, current: current), for: role)
-                return
+        switcher.requestSwitch(toSlot: role) { [weak self] outcome in
+            MainActor.assumeIsolated {
+                switch outcome {
+                case .confirmed: self?.clearSlotNotice(for: role)
+                // The switcher has already told `switchEnded`.
+                case .failed(let message): self?.reportSlotFailure(message, for: role)
+                }
             }
-            showSwitchIndicator(for: role, source: source)
-            clearSlotNotice(for: role)
-            switchEnded(.confirmed)
-            statusText = String(localized: "Selected \(source.localizedName)")
-        } catch {
-            reportSwitchFailure(error.localizedDescription, for: role)
         }
     }
 
@@ -1595,14 +1576,44 @@ final class AppModel: ObservableObject {
         InputSourceMatcher.bestMatch(for: role, sources: sources, config: config)
     }
 
-    /// Hands the user's activation recipes to the live monitor; a skipped entry is reported, not fatal.
+    /// Hands the user's activation recipes to the switcher; a skipped entry is reported, not fatal.
     private func loadActivationRecipes() {
         let result = ActivationRecipeStore().load()
-        activationRecipes = result.recipes
-        monitor?.activationRecipes = result.recipes
+        switcher.activationRecipes = result.recipes
         if let problem = result.problems.first {
             statusText = problem
         }
+    }
+
+    private func makeSwitcher() -> InputSourceSwitcher {
+        let switcher = InputSourceSwitcher(config: config, inputSources: inputSources, postKana: EventTapMonitor.postKanaKeyEvent)
+        // Everything it reports comes on the main thread, from work it scheduled there itself. Hopping
+        // again would only push the bubble one run-loop turn further from the key that asked for it.
+        switcher.onMessage = { [weak self] message in
+            DispatchQueue.main.async {
+                self?.statusText = message
+            }
+        }
+        switcher.onSwitchOutcome = { [weak self] outcome in
+            MainActor.assumeIsolated { self?.switchEnded(outcome) }
+        }
+        switcher.onSwitch = { [weak self] role, source in
+            MainActor.assumeIsolated {
+                self?.appMemory.switchDidConfirm(sourceID: source.id)
+                self?.showSwitchIndicator(for: role, source: source)
+            }
+        }
+        switcher.onSilentSwitch = { [weak self] source in
+            MainActor.assumeIsolated {
+                _ = self?.indicatorOccasions.ownSwitchConfirmed(sourceID: source.id, reported: false)
+            }
+        }
+        switcher.onTriggeredSwitch = { [weak self] role, source, trigger in
+            MainActor.assumeIsolated {
+                self?.triggeredSwitches.send(SetupTriggeredSwitch(slotID: role, sourceID: source.id, trigger: trigger))
+            }
+        }
+        return switcher
     }
 
     func startListening() {
@@ -1615,39 +1626,18 @@ final class AppModel: ObservableObject {
         }
 
         do {
-            let nextMonitor = EventTapMonitor(config: config, inputSources: inputSources)
+            // One whose permission was taken away can still be there.
+            monitor?.stop()
+            monitor = nil
+            switcher.updateConfig(config)
+            let nextMonitor = EventTapMonitor(switcher: switcher)
             nextMonitor.isCapturingShortcut = recordingRole != nil
             nextMonitor.onMessage = { [weak self] message in
                 DispatchQueue.main.async {
                     self?.statusText = message
                 }
             }
-            nextMonitor.onSwitchOutcome = { [weak self] outcome in
-                MainActor.assumeIsolated { self?.switchEnded(outcome) }
-            }
-            // Already on the main thread: the monitor reports from work it scheduled
-            // there itself. Hopping again only pushed the bubble one run-loop turn
-            // further from the key that asked for it.
-            nextMonitor.onSwitch = { [weak self] role, source in
-                MainActor.assumeIsolated {
-                    self?.appMemory.switchDidConfirm(sourceID: source.id)
-                    self?.showSwitchIndicator(for: role, source: source)
-                }
-            }
-            nextMonitor.onSilentSwitch = { [weak self] source in
-                MainActor.assumeIsolated {
-                    _ = self?.indicatorOccasions.ownSwitchConfirmed(sourceID: source.id, reported: false)
-                }
-            }
-            nextMonitor.onTriggeredSwitch = { [weak self] role, source, trigger in
-                MainActor.assumeIsolated {
-                    self?.triggeredSwitches.send(SetupTriggeredSwitch(slotID: role, sourceID: source.id, trigger: trigger))
-                }
-            }
-            // From the tap callback, which runs on the main run loop.
-            nextMonitor.onTriggerPress = { [weak self] in
-                MainActor.assumeIsolated { self?.appMemory.triggerDidPress() }
-            }
+            nextMonitor.onTriggerPress = { [launchers = appMemory.launchers] in launchers.look(pressedAt: $0) }
             nextMonitor.onPeek = { [weak self] in
                 MainActor.assumeIsolated { self?.showPeekIndicator() }
             }
@@ -1666,6 +1656,7 @@ final class AppModel: ObservableObject {
             loadActivationRecipes()
         } catch {
             isListening = false
+            refreshAppMemory()
             keyboardControlState = permissions.isReady ? "Failed" : "Needs permission"
             statusText = error.localizedDescription
         }
@@ -1732,14 +1723,6 @@ final class AppModel: ObservableObject {
         activeRole = role
         switchIndicator.show(slotID: role, previousSlotID: previous, source: source, config: config, sources: sources)
     }
-
-    private var isOwnSwitchPending: Bool {
-        if monitor?.isSwitchPending == true { return true }
-        return (settingsSwitchDeadline?.timeIntervalSinceNow ?? 0) > 0
-    }
-
-    /// Covers the Settings Switch button's Kana delay plus its confirmation retries.
-    private static let settingsSwitchBudget: TimeInterval = 1.0
 
     /// Peek asks for the bubble explicitly, so it shows even with the switch bubble turned off.
     private func showPeekIndicator() {

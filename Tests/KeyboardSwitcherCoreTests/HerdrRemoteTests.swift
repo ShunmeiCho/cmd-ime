@@ -66,6 +66,13 @@ struct HerdrRemoteTests {
         #expect(HerdrRemote.machine(titleMachine: "venus", localMachine: "junming", machines: machines) == nil)
     }
 
+    @Test("of two machines saved under one id the one the title names is found")
+    func machinesSharingAnID() {
+        let machines = ["maple", "cedar"].map { HerdrMachine(id: "1ab3", label: $0, target: $0, isEnabled: true, isSelected: false) }
+
+        #expect(HerdrRemote.machine(titleMachine: "cedar", localMachine: "birch", machines: machines) == machines[1])
+    }
+
     @Test("a remote pane id names its machine, so it never equals a local pane id")
     func paneIDIsNamespaced() {
         #expect(HerdrRemote.paneID(machineID: "1ab3", paneID: "w1:p1") == "machine:1ab3/w1:p1")

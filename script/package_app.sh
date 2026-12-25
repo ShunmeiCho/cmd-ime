@@ -117,6 +117,9 @@ MIN_MACOS="13.0"
 SDK_VERSION="$(xcrun --sdk macosx --show-sdk-version)"
 LINK_FLAGS=(-Xlinker -platform_version -Xlinker macos -Xlinker "$MIN_MACOS" -Xlinker "$SDK_VERSION")
 
+# The app links the Rust core; crates/BUILDING.md says what that needs.
+"$ROOT_DIR/script/build_rust_core.sh"
+
 swift build -c release --product "$APP_NAME" "${LINK_FLAGS[@]}"
 swift build -c release --product keyboardctl "${LINK_FLAGS[@]}"
 BUILD_BIN_DIR="$(swift build -c release --show-bin-path)"

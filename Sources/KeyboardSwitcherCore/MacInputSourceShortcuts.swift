@@ -1,3 +1,4 @@
+import CmdimeCore
 import Foundation
 
 /// A key chord as macOS stores it for a system shortcut: one key plus an exact set of modifiers,
@@ -87,7 +88,7 @@ extension KeyTrigger {
     /// Whether macOS takes this trigger as one of `chords`. Sides do not matter: the system shortcut
     /// answers to either side of each modifier.
     public func isReserved(by chords: [SystemChord]) -> Bool {
-        kind == .keyPress && chords.contains(SystemChord(keyCode: keyCode, modifiers: Set(modifiers)))
+        Core.ask("triggers.reserved", ["trigger": self, "reserved": chords])
     }
 
     /// Whether macOS currently takes this trigger for input source switching.
