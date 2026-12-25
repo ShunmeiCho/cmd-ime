@@ -100,6 +100,34 @@ impl Json for f64 {
     }
 }
 
+/// A number that crosses in JSON to the last bit, the sign of zero included, and as "nan", "inf" or
+/// "-inf" where JSON has none: a rect comes from another program and may hold anything.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Exact(pub f64);
+
+impl Json for Exact {
+    fn read(value: &Value) -> ReadResult<Self> {
+        let number = match value {
+            Value::Number(number) => number.as_f64(),
+            Value::String(name) => match name.as_str() {
+                "nan" => Some(f64::NAN),
+                "inf" => Some(f64::INFINITY),
+                "-inf" => Some(f64::NEG_INFINITY),
+                _ => None,
+            },
+            _ => None,
+        };
+        number.map(Exact).ok_or_else(|| ReadError::new("should be a number"))
+    }
+    fn write(&self) -> Value {
+        match Number::from_f64(self.0) {
+            Some(number) => Value::Number(number),
+            None if self.0.is_nan() => Value::from("nan"),
+            None => Value::from(if self.0 > 0.0 { "inf" } else { "-inf" }),
+        }
+    }
+}
+
 impl Json for String {
     fn read(value: &Value) -> ReadResult<Self> {
         value.as_str().map(str::to_owned).ok_or_else(|| wrong("text", value))
