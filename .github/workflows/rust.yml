@@ -10,7 +10,113 @@ permissions:
   contents: read
 
 jobs:
-  perf:
+  churn-old:
+    runs-on: macos-latest
+    timeout-minutes: 60
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v6
+        with:
+          fetch-depth: 0
+
+      - name: Toolchains
+        run: |
+          rustup toolchain install stable --profile minimal --target aarch64-apple-darwin
+          rustup default stable
+          rustc --version
+          swift --version
+
+      - name: Build
+        run: |
+          git worktree prune
+          git worktree add --detach "$RUNNER_TEMP/tree" 8f2ea17449aa642aff41e905d6b6992a2c6392c4
+          cp crates/tools/evidence/ListenerChurnTests.swift Tests/KeyboardSwitcherCoreTests/ListenerThreadTests.swift "$RUNNER_TEMP/tree/Tests/KeyboardSwitcherCoreTests/"
+          cd "$RUNNER_TEMP/tree"
+          script/build_rust_core.sh
+          swift build --build-tests
+
+      - name: An alarm keeps its run loop
+        continue-on-error: true
+        run: |
+          cd "$RUNNER_TEMP/tree"
+          swift test --skip-build --filter testAnAlarmKeepsTheRunLoopItIsOn
+
+      - name: Never started
+        continue-on-error: true
+        run: |
+          cd "$RUNNER_TEMP/tree"
+          for i in 1 2 3; do swift test --skip-build --filter ListenerChurnTests/testNeverStarted 2>&1 | tail -n 8; done
+
+      - name: Started and stopped
+        continue-on-error: true
+        run: |
+          cd "$RUNNER_TEMP/tree"
+          for i in 1 2 3; do swift test --skip-build --filter ListenerChurnTests/testStartedAndStopped 2>&1 | tail -n 8; done
+
+      - name: Crash reports
+        run: /usr/bin/python3 crates/tools/evidence/crash_reports.py
+
+      - name: The same under the debugger
+        continue-on-error: true
+        run: |
+          cd "$RUNNER_TEMP/tree"
+          xcrun lldb --batch -o run -k "thread backtrace all" -k "quit 1" -- "$(xcrun -f xctest)" -XCTest KeyboardSwitcherCoreTests.ListenerChurnTests .build/debug/*.xctest 2>&1 | tail -n 150
+
+  churn-fixed:
+    runs-on: macos-latest
+    timeout-minutes: 60
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v6
+        with:
+          fetch-depth: 0
+
+      - name: Toolchains
+        run: |
+          rustup toolchain install stable --profile minimal --target aarch64-apple-darwin
+          rustup default stable
+          rustc --version
+          swift --version
+
+      - name: Build
+        run: |
+          git worktree prune
+          git worktree add --detach "$RUNNER_TEMP/tree" 872594b82da500b85bccab8418187cfafd0850cc
+          cp crates/tools/evidence/ListenerChurnTests.swift Tests/KeyboardSwitcherCoreTests/ListenerThreadTests.swift "$RUNNER_TEMP/tree/Tests/KeyboardSwitcherCoreTests/"
+          cd "$RUNNER_TEMP/tree"
+          script/build_rust_core.sh
+          swift build --build-tests
+
+      - name: An alarm keeps its run loop
+        continue-on-error: true
+        run: |
+          cd "$RUNNER_TEMP/tree"
+          swift test --skip-build --filter testAnAlarmKeepsTheRunLoopItIsOn
+
+      - name: Never started
+        continue-on-error: true
+        run: |
+          cd "$RUNNER_TEMP/tree"
+          for i in 1 2 3; do swift test --skip-build --filter ListenerChurnTests/testNeverStarted 2>&1 | tail -n 8; done
+
+      - name: Started and stopped
+        continue-on-error: true
+        run: |
+          cd "$RUNNER_TEMP/tree"
+          for i in 1 2 3; do swift test --skip-build --filter ListenerChurnTests/testStartedAndStopped 2>&1 | tail -n 8; done
+
+      - name: Crash reports
+        run: /usr/bin/python3 crates/tools/evidence/crash_reports.py
+
+      - name: The same under the debugger
+        continue-on-error: true
+        run: |
+          cd "$RUNNER_TEMP/tree"
+          xcrun lldb --batch -o run -k "thread backtrace all" -k "quit 1" -- "$(xcrun -f xctest)" -XCTest KeyboardSwitcherCoreTests.ListenerChurnTests .build/debug/*.xctest 2>&1 | tail -n 150
+
+  perf-old:
     runs-on: macos-latest
     timeout-minutes: 90
 
@@ -33,3 +139,35 @@ jobs:
           git worktree prune
           /usr/bin/python3 crates/tools/evidence/perf.py --repo . --old 4dd4035 --commit 8f2ea17449aa642aff41e905d6b6992a2c6392c4 --base 95edfae \
             --work "$RUNNER_TEMP/work" --out "$RUNNER_TEMP/out" --events-only
+
+      - name: Crash reports
+        if: failure()
+        run: /usr/bin/python3 crates/tools/evidence/crash_reports.py
+
+  perf-fixed:
+    runs-on: macos-latest
+    timeout-minutes: 90
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v6
+        with:
+          fetch-depth: 0
+
+      - name: Toolchains
+        run: |
+          rustup toolchain install stable --profile minimal --target aarch64-apple-darwin
+          rustup default stable
+          rustc --version
+          swift --version
+
+      # A trial of the script. The numbers count only from the Mac they are measured on.
+      - name: Three versions, the events
+        run: |
+          git worktree prune
+          /usr/bin/python3 crates/tools/evidence/perf.py --repo . --old 4dd4035 --commit 872594b82da500b85bccab8418187cfafd0850cc --base 95edfae \
+            --work "$RUNNER_TEMP/work" --out "$RUNNER_TEMP/out" --events-only
+
+      - name: Crash reports
+        if: failure()
+        run: /usr/bin/python3 crates/tools/evidence/crash_reports.py
