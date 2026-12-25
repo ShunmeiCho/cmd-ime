@@ -1,6 +1,7 @@
 //! The core by function name, with JSON in and out: what the Mac app calls for everything that is not
 //! a key press, and what the recorded cases are replayed through.
 
+use crate::attempt::Plan;
 use crate::auto_space::{self, Before, Direction};
 use crate::catalog::{self, LauncherPresence, LauncherRead};
 use crate::clock::Time;
@@ -535,7 +536,6 @@ const FUNCTIONS: &[(&str, Function)] = &[
     }),
     // The reliability lab
     ("lab.tables", |_| {
-        let failures: Value = lab::Failure::ALL.iter().map(|f| (f.text().to_owned(), Value::from(f.message()))).collect::<Object>().into();
         Ok(json!({
             "space": lab::SPACE,
             "return": lab::RETURN,
@@ -546,7 +546,6 @@ const FUNCTIONS: &[(&str, Function)] = &[
             "latinModeOfJapanese": lab::LatinMode::JAPANESE.write(),
             "latinModeOfPinyin": lab::LatinMode::PINYIN.write(),
             "probeKeyCodes": lab::LatinMode::PROBE_KEYS,
-            "failures": failures,
         }))
     }),
     ("lab.expectation", |c| Ok(lab::expectation_for(&c.text("source")?).write())),
@@ -557,6 +556,7 @@ const FUNCTIONS: &[(&str, Function)] = &[
         let seen = lab::Observation { before: c.text("before")?, baseline: c.text("baseline")?, text: c.text("text")? };
         Ok(lab::judge(&seen, c.maybe("expectation")?.as_ref()).write())
     }),
+    ("lab.failureMessage", |c| Ok(c.need::<lab::Failure>("failure")?.message().into())),
     ("lab.knownIssue", |c| Ok(lab::known_issue(&c.text("source")?, c.need("failure")?).map(|issue| issue.note.to_owned()).write())),
     ("lab.runShape", |c| {
         let outcomes: Vec<bool> = c.list::<lab::Outcome>("outcomes")?.into_iter().filter_map(lab::Outcome::passed).collect();
@@ -572,6 +572,23 @@ const FUNCTIONS: &[(&str, Function)] = &[
         }))
     }),
     ("lab.clusteringSummary", |c| Ok(c.need::<lab::Clustering>("clustering")?.summary().write())),
+    // What a modifier key held on its own puts in the flags of an event.
+    ("lab.modifierFlags", |c| Ok(gesture::modifier_key(c.need("keyCode")?).map_or(0, |(modifier, _)| gesture::flags::of(modifier)).into())),
+    ("lab.plan", |c| {
+        let (selects_itself, selects_again) = (c.fields.or("selectsItself", false)?, c.fields.or("selectsAgain", false)?);
+        Ok(Plan::new(&c.slot()?, &c.config()?, &c.sources()?, selects_itself, selects_again).write())
+    }),
+    ("lab.outcome", |c| {
+        let plan: Plan = c.need("plan")?;
+        let typed = c.text("text")?;
+        let verdict = plan.judge(&c.text("before")?, c.maybe::<String>("baseline")?.as_deref(), &typed);
+        let is_match = plan.matches(&typed);
+        Ok(json!({
+            "verdict": verdict.write(),
+            "matched": is_match,
+            "expectedText": if is_match { &typed } else { &plan.expected_text },
+        }))
+    }),
     // keyboardctl source
     ("source.tables", |_| {
         Ok(json!({

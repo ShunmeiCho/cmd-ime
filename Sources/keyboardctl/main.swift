@@ -518,23 +518,22 @@ struct CLI {
     /// Types into TextEdit through each slot's own trigger and reads the text back.
     private func runLab() throws {
         #if os(macOS)
-        let attempts = value(after: "--attempts").flatMap(Int.init) ?? 2
-        let settle = value(after: "--settle").flatMap(Int.init) ?? 400
-        var runner = LabRunner(config: try loadConfig(), attempts: max(1, attempts), settleMs: max(100, settle))
-        runner.restMs = value(after: "--rest").flatMap(Int.init) ?? 0
-        runner.forcesDirect = args.contains("--direct")
-        runner.skipsBaseline = args.contains("--no-baseline")
-        runner.reselectMs = value(after: "--reselect").flatMap(Int.init) ?? 0
-        runner.refocuses = args.contains("--refocus")
-        runner.warmupKeyCode = value(after: "--warmup").flatMap(Int.init) ?? 0
-        runner.warmupModifierKeyCode = value(after: "--warmup-mod").flatMap(Int.init) ?? 0
-        runner.leavesLatinMode = args.contains("--latin-first")
-        if let client = value(after: "--client") { runner.clientBundleID = client }
-        if let away = value(after: "--away") { runner.awayBundleID = away }
-        if let slots = value(after: "--slots") {
-            runner.onlySlots = Set(slots.split(separator: ",").map(String.init))
-        }
-        try runner.run(json: args.contains("--json"))
+        func number(after flag: String) -> Int? { value(after: flag).flatMap(Int.init) }
+        var options = LabOptions()
+        options.attempts = max(1, number(after: "--attempts") ?? 2)
+        options.settleMs = max(100, number(after: "--settle") ?? 400)
+        options.restMs = number(after: "--rest") ?? 0
+        options.forcesDirect = args.contains("--direct")
+        options.skipsBaseline = args.contains("--no-baseline")
+        options.reselectMs = number(after: "--reselect") ?? 0
+        options.refocuses = args.contains("--refocus")
+        options.warmupKeyCode = number(after: "--warmup") ?? 0
+        options.warmupModifierKeyCode = number(after: "--warmup-mod") ?? 0
+        options.leavesLatinMode = args.contains("--latin-first")
+        if let client = value(after: "--client") { options.clientBundleID = client }
+        options.awayBundleID = value(after: "--away")
+        let slots = value(after: "--slots").map { Set($0.split(separator: ",").map(String.init)) } ?? []
+        try LabRunner(config: try loadConfig(), onlySlots: slots, options: options).run(json: args.contains("--json"))
         #else
         throw CLIError.unsupportedPlatform
         #endif
@@ -769,6 +768,19 @@ struct CLI {
               keyboardctl path
               keyboardctl export <new-folder>
               keyboardctl import <folder>
+
+            keyboardctl lab --json prints one attempt a line, each with the same keys (null for what there is none of):
+              slot, name, source     the slot and the input source it stands for
+              attempt, tries         counted from 1; how often it was carried out, a void one being repeated
+              route                  app: the running CmdIME made the switch; direct: the lab selected the source
+              trigger, gesture       the trigger in the settings; the physical keys sent, such as left-option+j
+              start                  the input source the attempt started from
+              start_is_target        true when that is the slot's own source
+              verdict, reason        pass, fail, unjudged, not_through_app or void; why it is not a pass
+              matched                whether the text is right for the slot, whoever made the switch
+              expected_text          the text itself when it matched, else an example of what is right
+              typed_text             what the client held at the end
+              reported, client, macos
 
             Examples (slot IDs depend on detected sources; run keyboardctl slots):
               keyboardctl init
