@@ -215,11 +215,11 @@ def stall_run(tree: str, path: str, run: int, disturbed: bool, say) -> tuple[int
     log.line("run %d start %s%s" % (run, guard.stamp(), " disturbed" if disturbed else ""))
     code, seen = checked_run("run%d" % run, log, lambda: stream(STALL_CMD, tree, log))
     log.line("run %d end %s" % (run, guard.stamp()))
-    log.line("exit %d" % code)
     # A filter that finds no test passes too, and measures nothing.
     if code == 0 and log.records != 1:
         say("%s holds %d measurements instead of one" % (os.path.basename(path), log.records))
         code = 1
+    log.line("exit %d" % code)
     log.close()
     say("%s exit %d other-builds %s" % (os.path.basename(path), code, ",".join(seen) or "none"))
     return code, seen
