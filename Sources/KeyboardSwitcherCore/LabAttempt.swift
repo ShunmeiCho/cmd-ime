@@ -283,32 +283,122 @@ public struct LabSession {
     }
 }
 
-/// One attempt as a line of JSON. Every line has every key; what there is none of is null.
-public struct LabLine: Encodable {
-    private let slot: SwitchSlot
-    private let record: LabRecord
-    private let attempt: Int
-    private let client: String
-    private let macOS: String
+/// What `lab --json` prints: one JSON object a line. `kind` says what the line is, and every line of a kind has
+/// every key of that kind; what there is none of is null. Each slot gives its attempts and then itself, and the
+/// last line is the run.
+public struct LabReport {
+    public let results: [LabSlotResult]
+    public let attemptsPerSlot: Int
+    /// The client is part of the claim: a number without it is not one we could defend.
+    public let client: String
+    public let macOS: String
 
-    /// The attempts of a slot count from 1.
-    public init(_ record: LabRecord, of slot: SwitchSlot, attempt: Int, client: String, macOS: String) {
-        self.slot = slot
-        self.record = record
-        self.attempt = attempt
+    public init(_ results: [LabSlotResult], attemptsPerSlot: Int, client: String, macOS: String) {
+        self.results = results
+        self.attemptsPerSlot = attemptsPerSlot
         self.client = client
         self.macOS = macOS
     }
 
-    public var text: String {
+    public var judged: Int { results.filter(\.isJudged).count }
+    public var passed: Int { results.filter { $0.isJudged && $0.passed }.count }
+
+    public var lines: [String] {
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.sortedKeys, .withoutEscapingSlashes]
-        // Only strings, numbers and booleans: there is nothing in it that cannot be written.
-        return (try? encoder.encode(self)).map { String(decoding: $0, as: UTF8.self) } ?? ""
+        func line(_ value: some Encodable) -> String {
+            // Only strings, numbers and booleans: there is nothing in it that cannot be written.
+            (try? encoder.encode(value)).map { String(decoding: $0, as: UTF8.self) } ?? ""
+        }
+        let slots = results.flatMap { result in
+            result.records.enumerated().map { index, record in
+                line(LabAttemptLine(slot: result.slot, record: record, attempt: index + 1, client: client, macOS: macOS))
+            } + [line(LabSlotLine(result))]
+        }
+        return slots + [line(LabRunLine(
+            client: client, macOS: macOS, attemptsPerSlot: attemptsPerSlot, passed: passed, judged: judged
+        ))]
     }
+}
+
+private struct LabRunLine: Encodable {
+    let kind = "run"
+    let client: String
+    let macOS: String
+    let attemptsPerSlot: Int
+    let passed: Int
+    let judged: Int
+}
+
+private struct LabSlotLine: Encodable {
+    let kind = "slot"
+    let slot: String
+    let name: String
+    let sourceID: String
+    let trigger: String
+    let verdicts: [String]
+    let run: String
+    let attempts: Int
+    let failures: Int
+    let longestFailureStreak: Int
+    let longestPassStreak: Int
+    let shape: String
+    let notes: [String]
+
+    init(_ result: LabSlotResult) {
+        let shape = LabRunShape(verdicts: result.verdicts)
+        slot = result.slot.id.rawValue
+        name = result.slot.name
+        sourceID = result.plan.target.id
+        trigger = result.plan.trigger
+        verdicts = result.verdicts.map(\.description)
+        run = result.marks
+        attempts = shape.attempts
+        failures = shape.failures
+        longestFailureStreak = shape.longestFailureStreak
+        longestPassStreak = shape.longestPassStreak
+        self.shape = shape.clustering.summary
+        notes = result.records.map(\.note)
+    }
+}
+
+extension LabSlotResult {
+    /// The run as a picture, one character per attempt: where the failures sit matters as much as how many there are.
+    public var marks: String {
+        String(verdicts.map { verdict in
+            switch verdict {
+            case .pass: "."
+            case .fail: "x"
+            case .unjudged: "?"
+            case .notThroughApp: "~"
+            case .void: "-"
+            }
+        })
+    }
+}
+
+extension LabVerdict {
+    fileprivate var description: String {
+        switch self {
+        case .pass: "pass"
+        case let .fail(failure): "FAIL: \(failure.message)"
+        case let .unjudged(reason): "not judged: \(reason)"
+        case let .notThroughApp(reason): "not through the app: \(reason)"
+        case let .void(reason): "void: \(reason)"
+        }
+    }
+}
+
+private struct LabAttemptLine: Encodable {
+    let slot: SwitchSlot
+    let record: LabRecord
+    /// The attempts of a slot count from 1.
+    let attempt: Int
+    let client: String
+    let macOS: String
 
     private enum CodingKeys: String, CodingKey {
-        case slot, name, source, attempt, tries, route, trigger, gesture, start
+        case kind, slot, name, source, attempt, tries, route, trigger, gesture, start
         case startIsTarget = "start_is_target"
         case verdict, reason, matched
         case expectedText = "expected_text"
@@ -317,7 +407,7 @@ public struct LabLine: Encodable {
         case macOS = "macos"
     }
 
-    public func encode(to encoder: any Encoder) throws {
+    func encode(to encoder: any Encoder) throws {
         let (plan, outcome) = (record.plan, record.outcome)
         let (verdict, reason): (String, String?) = switch outcome.verdict {
         case .pass: ("pass", nil)
@@ -327,6 +417,7 @@ public struct LabLine: Encodable {
         case let .void(reason): ("void", reason)
         }
         var line = encoder.container(keyedBy: CodingKeys.self)
+        try line.encode("attempt", forKey: .kind)
         try line.encode(slot.id.rawValue, forKey: .slot)
         try line.encode(slot.name, forKey: .name)
         try line.encode(plan.target.id, forKey: .source)

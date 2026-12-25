@@ -140,24 +140,17 @@ struct LabRunner {
 
     private func report(_ results: [LabSlotResult], json: Bool) {
         let macOS = ProcessInfo.processInfo.operatingSystemVersionString
+        let report = LabReport(results, attemptsPerSlot: options.attempts, client: clientName, macOS: macOS)
         if json {
-            for result in results {
-                for (index, record) in result.records.enumerated() {
-                    print(LabLine(record, of: result.slot, attempt: index + 1, client: clientName, macOS: macOS).text)
-                }
-            }
+            for line in report.lines { print(line) }
             return
         }
-        let judged = results.filter(\.isJudged)
-        let passed = judged.filter(\.passed)
-        // The client is part of the claim: a number without it is not one we could defend.
-        print("\(passed.count) of \(judged.count) slots produce the right language in \(clientName)")
+        print("\(report.passed) of \(report.judged) slots produce the right language in \(clientName)")
         print("macOS \(macOS), \(options.attempts) attempts per slot\n")
         for result in results {
             let shape = LabRunShape(verdicts: result.verdicts)
             print("  \(result.slot.name)  [\(result.plan.target.localizedName)]  via \(result.plan.trigger)")
-            // The run as a picture: where the failures sit matters as much as how many there are.
-            print("    \(result.verdicts.map(Self.mark).joined())")
+            print("    \(result.marks)")
             print("    \(shape.summary)")
             for case let .notThroughApp(reason) in result.verdicts.prefix(1) {
                 print("      not through the app: \(reason)")
@@ -169,17 +162,6 @@ struct LabRunner {
                let known = LabKnownIssue.note(sourceID: result.plan.target.id, failure: failure) {
                 print("      \(known)")
             }
-        }
-    }
-
-    /// One character per attempt, so a thirty-attempt run reads at a glance.
-    private static func mark(_ verdict: LabVerdict) -> String {
-        switch verdict {
-        case .pass: "."
-        case .fail: "x"
-        case .unjudged: "?"
-        case .notThroughApp: "~"
-        case .void: "-"
         }
     }
 }

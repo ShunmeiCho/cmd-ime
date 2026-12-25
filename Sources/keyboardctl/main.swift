@@ -768,7 +768,9 @@ struct CLI {
               keyboardctl export <new-folder>
               keyboardctl import <folder>
 
-            keyboardctl lab --json prints one attempt a line, each with the same keys (null for what there is none of):
+            keyboardctl lab --json prints one JSON object a line. Its kind says what the line is, and all lines of a kind
+            have the same keys (null for what there is none of). Each slot gives its attempts, then itself; the run is last.
+            kind "attempt":
               slot, name, source     the slot and the input source it stands for
               attempt, tries         counted from 1; how often it was carried out, a void one being repeated
               route                  app: the running CmdIME made the switch; direct: the lab selected the source
@@ -780,6 +782,15 @@ struct CLI {
               expected_text          the text itself when it matched, else an example of what is right
               typed_text             what the client held at the end
               reported, client, macos
+            kind "slot":
+              slot, name, sourceID, trigger
+              verdicts, notes        one of each per attempt
+              run                    the attempts as one word: . pass, x fail, ? unjudged, ~ not through the app, - void
+              attempts, failures     judged attempts only, as are the next two
+              longestFailureStreak, longestPassStreak, shape
+            kind "run":
+              client, macOS, attemptsPerSlot
+              passed, judged         slots that passed, of the slots that count
 
             Examples (slot IDs depend on detected sources; run keyboardctl slots):
               keyboardctl init
