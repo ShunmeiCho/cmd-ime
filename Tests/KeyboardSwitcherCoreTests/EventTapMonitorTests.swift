@@ -126,6 +126,33 @@ final class EventTapMonitorTests: XCTestCase {
         XCTAssertFalse(monitor.isRunning)
     }
 
+    #if DEBUG
+    /// Nobody listens to its messages yet when it is made, so the start has to say it.
+    func testAListenerWhoseBindingsTheCoreDoesNotTakeSaysSoWhenItIsStarted() throws {
+        try inAProcessOfItsOwn {
+            let taps = FakeTaps()
+            let switcher = InputSourceSwitcher(config: .default, inputSources: StubInputSourceService(), postKana: nil)
+            let monitor = whileTheCoreCrashes(on: "arbiter.setBindings") {
+                EventTapMonitor(switcher: switcher, access: taps.access, loop: TapLoop(CFRunLoopGetMain()))
+            }
+            var messages: [String] = []
+            monitor.onMessage = { messages.append($0) }
+
+            XCTAssertEqual(CoreFault.first?.cause, "arbiter.setBindings: refused")
+            XCTAssertThrowsError(try monitor.start()) { XCTAssertTrue($0 is CoreFault, "\($0)") }
+            XCTAssertTrue(taps.all.isEmpty)
+
+            monitor.updateConfig(.default)
+            try monitor.start()
+            XCTAssertEqual(messages.count, 1)
+            whileTheCoreCrashes(on: "arbiter.setBindings") { monitor.updateConfig(.default) }
+            XCTAssertEqual(messages.last, CoreFault.first?.localizedDescription)
+            XCTAssertTrue(monitor.isRunning, "it goes on with the bindings it has")
+            monitor.stop()
+        }
+    }
+    #endif
+
     /// The same listener started again owes nothing to what was read or queued before.
     func testASpaceThatWasToComeEndsWithTheListener() throws {
         var config = SwitcherConfig.default

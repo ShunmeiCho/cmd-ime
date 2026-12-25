@@ -85,12 +85,21 @@ struct Settings: Codable, Sendable {
 /// Settings read from anywhere, whatever version wrote them, and written as the settings file has them.
 extension SwitcherConfig: Codable {
     public init(from decoder: any Decoder) throws {
+        let input: CoreInput = ["config": try JSONValue(from: decoder), "knownOnly": true]
         do {
-            let input: CoreInput = ["config": try JSONValue(from: decoder), "knownOnly": true]
-            self = try Core.read(Core.reply(to: "config.read", input.json), as: SettingsFile.Answer.self).settings()
-        } catch let error as CoreError {
-            let reason = error.about(as: String.self) ?? error.kind
-            throw DecodingError.dataCorrupted(.init(codingPath: decoder.codingPath, debugDescription: reason))
+            self = try Core.ask("config.read", input, orThrow: NotSettings.self, as: SettingsFile.Answer.self).settings()
+        } catch let refusal as NotSettings {
+            throw DecodingError.dataCorrupted(.init(codingPath: decoder.codingPath, debugDescription: refusal.reason))
+        }
+    }
+
+    /// What was to be decoded holds no settings. Anything else the core says instead of an answer is a fault.
+    private struct NotSettings: CoreRefusal {
+        let reason: String
+
+        init?(_ error: CoreError) {
+            guard error.kind == "unreadableInput" else { return nil }
+            reason = error.about(as: String.self) ?? error.kind
         }
     }
 

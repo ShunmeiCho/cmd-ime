@@ -35,9 +35,15 @@ enum CLIError: Error, LocalizedError {
     }
 }
 
+/// What a command has done by now. An internal error can come after that, and the line about it must not say otherwise.
+final class CommandEffect {
+    var sentence = "Nothing was changed."
+}
+
 struct CLI {
     var args: [String]
     var configURL: URL
+    let effect = CommandEffect()
 
     init(args: [String]) {
         var remaining = args
@@ -210,9 +216,12 @@ struct CLI {
             fputs(InputSourceInfo.verificationMessage(requested: source, current: current) + "\n", stderr)
             exit(1)
         }
+        effect.sentence = Self.sourceWasSelected
         print("Selected \(source.localizedName) for \(role.rawValue)")
     }
     #endif
+
+    private static let sourceWasSelected = "The input source was selected before that."
 
     private func diagnose(json: Bool) throws {
         #if os(macOS)
@@ -322,6 +331,7 @@ struct CLI {
 
     private func exportSettings() throws {
         let destination = URL(fileURLWithPath: try argument(at: 1, name: "new-folder"))
+        effect.sentence = "The export may not be complete."
         let plan = try settingsTransfer.export(to: destination)
         print("Exported settings to \(destination.path)")
         print(Self.contentsLine(plan))
@@ -334,6 +344,7 @@ struct CLI {
         let configBefore = try? Data(contentsOf: transfer.store.url)
         let resourcesBefore = Self.resourceSnapshot(for: plan, in: transfer)
         let result = try transfer.importSettings(from: folder)
+        effect.sentence = "The settings were imported before that."
         print("Imported settings from \(folder.path)")
         print(Self.contentsLine(result.plan))
         if let backup = result.backupURL {
@@ -380,7 +391,9 @@ struct CLI {
     }
 
     func save(_ config: SwitcherConfig, to store: ConfigStore) throws {
-        if let backupURL = try store.save(config) {
+        let backupURL = try store.save(config)
+        effect.sentence = "The settings were saved before that."
+        if let backupURL {
             fputs("note: config upgraded to version \(config.version) (customizable slots); backup: \(backupURL.path); slot ids english/chinese/japanese unchanged. Run \"keyboardctl slots\".\n", stderr)
         }
     }
@@ -534,7 +547,9 @@ struct CLI {
         if let client = value(after: "--client") { options.clientBundleID = client }
         options.awayBundleID = value(after: "--away")
         let slots = value(after: "--slots").map { Set($0.split(separator: ",").map(String.init)) } ?? []
-        try LabRunner(config: try loadConfig(), onlySlots: slots, options: options).run(json: args.contains("--json"))
+        let runner = LabRunner(config: try loadConfig(), onlySlots: slots, options: options)
+        effect.sentence = "What the lab measured does not count."
+        try runner.run(json: args.contains("--json"))
         #else
         throw CLIError.unsupportedPlatform
         #endif
@@ -650,6 +665,7 @@ struct CLI {
         } catch {
             fail("macOS refused to select \"\(id)\": \(error.localizedDescription)", code: 2)
         }
+        effect.sentence = Self.sourceWasSelected
 
         guard waitMilliseconds != 0 else {
             report(target: target, previous: previous, changed: true, confirmed: false, strategy: strategy, json: json)
@@ -811,12 +827,13 @@ struct CLI {
     }
 }
 
+let command = CLI(args: Array(CommandLine.arguments.dropFirst()))
 do {
-    try CLI(args: Array(CommandLine.arguments.dropFirst())).run()
+    try command.run()
     if let fault = CoreFault.first { throw fault }
 } catch {
     // After a fault of the core whatever else went wrong may come from that. The fault's own words are for the app.
-    let internalError = CoreFault.first.map { "CmdIME ran into an internal error (\($0.cause)). Nothing was changed." }
+    let internalError = CoreFault.first.map { "CmdIME ran into an internal error (\($0.cause)). \(command.effect.sentence)" }
     fputs("error: \(internalError ?? error.localizedDescription)\n", stderr)
     exit(1)
 }

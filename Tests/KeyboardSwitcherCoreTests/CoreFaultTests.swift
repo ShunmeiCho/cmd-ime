@@ -208,7 +208,56 @@ struct CoreFaultTests {
         #expect(whileTheCoreCrashes(on: "rules.onePerName") { programs.uniquedByName() } == programs)
         // They may then hold one name twice.
         let twice = AppActivationSettings(programRules: programs + [ProgramRule(name: "vim", target: .slot(.chinese))])
-        #expect(whileTheCoreCrashes(on: "rules.onePerName") { twice.programTargets } == ["vim": .slot(.english)])
+        #expect(whileTheCoreCrashes(on: "rules.onePerName") { twice.programTargets } == ["vim": .slot(.chinese)])
+    }
+
+    @Test("settings that the core fails to decode are a fault, and what holds no settings is none")
+    func decoding() throws {
+        let file = try writtenSettings()
+
+        try inAProcessOfItsOwn {
+            #expect(throws: DecodingError.self) {
+                try JSONDecoder().decode(SwitcherConfig.self, from: Data(#"{"slots": 1}"#.utf8))
+            }
+            #expect(CoreFault.first == nil)
+            #expect(throws: crash(on: "config.read")) {
+                try whileTheCoreCrashes(on: "config.read") { try JSONDecoder().decode(SwitcherConfig.self, from: file) }
+            }
+            #expect(throws: crash(on: "config.read")) { try store.save(.default) }
+        }
+    }
+
+    @Test("a theme is not written when the settings that select it would not be")
+    func themes() throws {
+        let themes = IndicatorThemeStore(configStore: store)
+        let copy = themes.duplicate(of: BuiltInIndicatorThemes.all[0], existing: [])
+        let exported = FileManager.default.temporaryDirectory.appendingPathComponent("\(UUID().uuidString).json")
+        try themes.exporting(copy, to: exported)
+
+        try inAProcessOfItsOwn {
+            _ = whileTheCoreCrashes(on: "config.migrated") { SwitcherConfig.default.migrated() }
+            let fault = crash(on: "config.migrated")
+            #expect(throws: fault) { try themes.savingToSelect(copy) }
+            #expect(throws: fault) { try themes.importing(from: exported, existing: []) }
+        }
+
+        #expect(!FileManager.default.fileExists(atPath: themes.directory.path))
+        try themes.savingToSelect(copy)
+        #expect(themes.listing().themes.last == copy)
+    }
+
+    @Test("a slot that the core did not move is not where it was to go")
+    func movedSlot() throws {
+        let config = SwitcherConfig.default
+        let last = config.slots.count - 1
+        let moved = whileTheCoreCrashes(on: "slots.moveTo") { config.movingSlot(from: 0, to: last) }
+
+        #expect(!moved.hasSlot(config.slots[0].id, at: last))
+        #expect(moved.hasSlot(config.slots[0].id, at: 0))
+        // A drop below the last slot is a move to the last place.
+        for destination in [last, last + 1] {
+            #expect(config.movingSlot(from: 0, to: destination).hasSlot(config.slots[0].id, at: destination))
+        }
     }
 
     @Test("a change that can be refused throws the fault, not a refusal")

@@ -202,6 +202,20 @@ extension Core {
     }
 }
 
+extension Arbiter {
+    /// Nil when it goes by these bindings now.
+    func take(_ bindings: [KeyBinding], startsEpoch: Bool) -> CoreFault? {
+        let name = "arbiter.setBindings"
+        #if DEBUG
+        if CoreFaults.standIn?(name) != nil { return CoreFaults.report(name, "refused") }
+        #endif
+        guard let json = try? JSONEncoder().encode(bindings), setBindings(json, startsEpoch: startsEpoch) else {
+            return CoreFaults.report(name, "refused")
+        }
+        return nil
+    }
+}
+
 /// Settings the core has changed.
 struct ChangedSettings: Decodable {
     let config: Settings

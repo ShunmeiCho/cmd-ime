@@ -62,7 +62,7 @@ final class CoreFaultCommandTests: XCTestCase {
 
             XCTAssertEqual(failed.status, 1, "\(call): \(failed)")
             XCTAssertEqual(failed.output, "", call)
-            XCTAssertTrue(failed.errors.contains("error: CmdIME ran into an internal error (\(call): crashed)."), "\(call): \(failed.errors)")
+            XCTAssertEqual(failed.errors, "error: CmdIME ran into an internal error (\(call): crashed). Nothing was changed.\n", call)
             XCTAssertEqual(try Data(contentsOf: config), bytes, call)
             XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: folder.path), ["settings.conf"], call)
 
@@ -70,6 +70,44 @@ final class CoreFaultCommandTests: XCTestCase {
             XCTAssertEqual(done.status, 0, "\(call): \(done)")
             XCTAssertNotEqual(try Data(contentsOf: config), bytes, call)
         }
+    }
+
+    /// The core is asked again once the work is done, to say what that was.
+    func testAFaultAfterTheWorkIsDoneDoesNotSayThatNothingWasChanged() throws {
+        let first = Data(##"{"version":\##(SwitcherConfig.currentVersion),"slots":[{"id":"english","displayName":"English","tintHex":"#4D8CFF"}],"bindings":[],"inputSources":{}}"##.utf8)
+        try first.write(to: config)
+        let export = folder.appendingPathComponent("export").path
+        XCTAssertEqual(try run(["export", export], crashing: nil).status, 0)
+        let done: [(call: String, arguments: [String], sentence: String)] = [
+            ("shortcut.text", ["bind", "left-control", "english"], "The settings were saved before that."),
+            ("config.read", ["import", export], "The settings were imported before that."),
+        ]
+        for (call, arguments, sentence) in done {
+            let before = try Data(contentsOf: config)
+
+            let failed = try run(arguments, crashing: call)
+
+            XCTAssertEqual(failed.status, 1, "\(call): \(failed)")
+            XCTAssertEqual(failed.errors, "error: CmdIME ran into an internal error (\(call): crashed). \(sentence)\n", call)
+            XCTAssertNotEqual(try Data(contentsOf: config), before, call)
+        }
+
+        let half = try run(["export", folder.appendingPathComponent("half").path], crashing: "config.import")
+        XCTAssertEqual(half.status, 1, "\(half)")
+        XCTAssertEqual(half.errors, "error: CmdIME ran into an internal error (config.import: crashed). The export may not be complete.\n")
+    }
+
+    /// Settings that cannot be read end this command without a word, and a core that fails to read them does not.
+    func testTheCommandOfTheShellHookSaysSoToo() throws {
+        try Data("not settings".utf8).write(to: config)
+        XCTAssertEqual(try run(["program-switch", "vim"], crashing: nil).status, 0)
+        try Data(##"{"version":\##(SwitcherConfig.currentVersion),"slots":[],"bindings":[],"inputSources":{}}"##.utf8).write(to: config)
+        XCTAssertEqual(try run(["program-switch", "vim"], crashing: nil).status, 0)
+
+        let failed = try run(["program-switch", "vim"], crashing: "config.read")
+
+        XCTAssertEqual(failed.status, 1, "\(failed)")
+        XCTAssertEqual(failed.errors, "error: CmdIME ran into an internal error (config.read: crashed). Nothing was changed.\n")
     }
 
     func testAListTheCoreFailsIsNotTakenForACompleteOne() throws {

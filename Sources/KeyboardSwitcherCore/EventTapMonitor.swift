@@ -50,6 +50,8 @@ public final class EventTapMonitor: @unchecked Sendable {
     private let turn = NSLock()
     private var bindings: [KeyBinding] = []
     private var posted: [PostedKey?] = []
+    /// Why the arbiter did not take the last bindings.
+    private var bindingsFault: CoreFault?
     private var alarm: TapLoop.Alarm?
     /// When the wait for a second tap is over.
     private var waitEndsAt: TimeInterval?
@@ -113,6 +115,8 @@ public final class EventTapMonitor: @unchecked Sendable {
         guard access.isPermitted() else {
             throw EventTapError.missingPermissions
         }
+        // The first ones come before anybody listens to `onMessage`, and without them no trigger does anything.
+        if let bindingsFault { throw bindingsFault }
         switcher.refreshResolvedSources()
         arbiter.seedCapsLock(isOn: access.isCapsLockOn())
         let keys = access.makeTap(Self.keyEvents, false) { [weak self] type, event in
@@ -213,17 +217,15 @@ public final class EventTapMonitor: @unchecked Sendable {
 
     private func setBindings(_ next: [KeyBinding], startsEpoch: Bool) {
         let nextPosted = PostedKey.all(for: next)
-        let isTaken = turn.withLock {
+        bindingsFault = turn.withLock {
             // The arbiter goes on with the old ones when it does not read these, and so does what goes with them.
-            guard let json = try? JSONEncoder().encode(next), arbiter.setBindings(json, startsEpoch: startsEpoch) else {
-                return false
-            }
+            if let fault = arbiter.take(next, startsEpoch: startsEpoch) { return fault }
             bindings = next
             posted = nextPosted
-            return true
+            return nil
         }
-        guard isTaken else {
-            onMessage?(CoreFaults.report("arbiter.setBindings", "refused").localizedDescription)
+        if let bindingsFault {
+            onMessage?(bindingsFault.localizedDescription)
             return
         }
         pointer.update()

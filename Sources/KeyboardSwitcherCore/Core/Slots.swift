@@ -219,6 +219,11 @@ extension SwitcherConfig {
         changed(by: "slots.moveTo", ["from": source, "to": destination])
     }
 
+    /// Whether the slot is where a move to this place leaves it: past the end is the last place.
+    public func hasSlot(_ id: InputRole, at destination: Int) -> Bool {
+        slots.firstIndex { $0.id == id } == min(destination, slots.count - 1)
+    }
+
     public func movingSlot(_ id: InputRole, by offset: Int) -> SwitcherConfig {
         changed(by: "slots.moveBy", ["slot": id, "offset": offset])
     }
