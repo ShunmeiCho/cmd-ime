@@ -42,7 +42,7 @@ fn may_type() -> Result<(), String> {
     Ok(())
 }
 
-/// The one thing that is not put back. Only a person can do it, so it is said before a run and after it.
+/// The one thing that is not put back. The tool neither reads nor changes it, so it is said before a run and after it.
 fn say_what_stays() {
     say("not put back: in your other windows, an input method like Microsoft Pinyin that was left in its English mode");
     say("may come back in its Chinese mode; press Shift once in such a window to have the English mode again");

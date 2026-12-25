@@ -118,7 +118,7 @@ jobs:
           "exit code $code, terminals $before before and $(Count-Terminals) after"
           exit $code + [int]($before -ne 1 -or (Count-Terminals) -ne 1)
 
-      # Every window has an internal mode of its own, and the tool can neither read nor put back that of another
+      # Every window has an internal mode of its own, and the tool neither reads nor changes that of another
       # program. While the input method is active it has to refuse. Whoever begins with a layout and goes back to
       # a window, the one in front or one behind, must find it as without a run.
       - name: What a run does to the internal mode of other windows
@@ -168,19 +168,31 @@ jobs:
             if ((Look $window) -notlike '*closed') { Shift }
             Look $window
           }
+          $protocol = ((Get-Content windows/lab/PROTOCOL.md -Raw) -split '(?m)^```(?:json)?\r?$')[1] | ConvertFrom-Json
+          $wanted = ($protocol.cells | Where-Object id -eq A-lab).n
+          # How many attempts count as the protocol wants it: both of their lines are there, and the text is in one of
+          # the two languages. The report judges each again from its raw fields; -1 when it refuses them.
+          function Count-Whole($folder) {
+            ./lab.exe report --json --out counted.json $folder windows/lab/PROTOCOL.md trial
+            if ($LASTEXITCODE -ne 0) { return -1 }
+            ((Get-Content counted.json -Raw | ConvertFrom-Json).cells | Where-Object id -eq A-lab).wide_n
+          }
           # With a folder of its own every time, or the second run would find nothing left to do. The answer is
-          # the exit code, whether anything was typed, and whether the log says that the state was put back.
+          # the exit code, whether every attempt was made, and whether the log says that the state was put back.
           function Run($name) {
             $folder = "trial/other-window/$name"
             $words = -split "run --machine runner --minutes 1 --cell A-lab --protocol windows/lab/PROTOCOL.md --selftests trial --attempts $folder"
             ./lab.exe @words *> $null
             $code = $LASTEXITCODE
             $rows = @(Get-Content "$folder/*.jsonl" -ErrorAction Ignore).Count
-            $typed = if ($rows -ge 20) { 'typed' } else { "$rows rows" }
+            $whole = Count-Whole $folder
+            $typed = if ($whole -ge $wanted) { 'typed' } else { "$rows rows, $whole of $wanted" }
             $back = [bool](Get-Content "$folder/*.log" -Tail 1 | Select-String '"restored":true')
             "exit $code, $typed, put back $back"
           }
           ./lab.exe selftest --machine runner --protocol windows/lab/PROTOCOL.md --folder trial --host lab --pair 'latin>zh'
+          $tested = $LASTEXITCODE
+          "the self test before it        exit $tested"
           $us, $pinyin = 0x04090409, 0x08040804
           $theirs = Open theirs
           $other = Open other
@@ -229,7 +241,8 @@ jobs:
           $theirs, $other | ForEach-Object { $_.StandardInput.WriteLine('{"ask":"quit"}') }
           $right = $new -like 'front*open,native' -and $english -like 'front*closed' -and $back -eq $english
           $whole = 'exit 0, typed, put back True'
-          $right = $right -and $refused -eq 'exit 1, 0 rows, put back True' -and $first -eq $english -and $kept -eq $english
+          $right = $right -and $tested -eq 0
+          $right = $right -and $refused -eq "exit 1, 0 rows, 0 of $wanted, put back True" -and $first -eq $english -and $kept -eq $english
           $right = $right -and $ran -eq $whole -and $with -eq $without
           $right = $right -and $ran_too -eq $whole -and $alone -like "$english / *" -and $behind -eq $alone
           $right = $right -and $what -eq $whole
@@ -247,13 +260,20 @@ jobs:
         run: |
           $env:LOCALAPPDATA = "$PWD/programs"
           $files = '--machine', 'runner', '--protocol', 'windows/lab/PROTOCOL.md', '--selftests', 'trial', '--attempts', 'trial/attempts'
-          function Count-Rows { @(Get-Content trial/attempts/*.jsonl -ErrorAction Ignore).Count }
           ./lab.exe run --minutes 25 @files
-          $first, $main = $LASTEXITCODE, (Count-Rows)
+          $first = $LASTEXITCODE
           ./lab.exe run --minutes 15 --resume --group delay,state,direction @files
-          $second, $factors = $LASTEXITCODE, ((Count-Rows) - $main)
-          "exit codes $first and $second, $main and $factors new rows"
-          exit $first + $second + [int]($main -eq 0 -or $factors -eq 0)
+          $second = $LASTEXITCODE
+          # A run ends with exit code 0 when its time is up as well. So the report counts what every cell has: attempts
+          # with both of their lines and a text in one of the two languages.
+          ./lab.exe report --json --out counted.json trial/attempts windows/lab/PROTOCOL.md trial
+          $counted = $LASTEXITCODE
+          $whole = @{}
+          if ($counted -eq 0) { (Get-Content counted.json -Raw | ConvertFrom-Json).cells | ForEach-Object { $whole[$_.id] = $_.wide_n } }
+          $protocol = ((Get-Content windows/lab/PROTOCOL.md -Raw) -split '(?m)^```(?:json)?\r?$')[1] | ConvertFrom-Json
+          $short = @($protocol.cells | Where-Object { $whole[$_.id] -lt $_.n } | ForEach-Object { "$($_.id) $([int]$whole[$_.id]) of $($_.n)" })
+          "exit codes $first, $second and $counted, $($short.Count) of $($protocol.cells.Count) cells short: $($short -join ', ')"
+          exit $first + $second + $counted + $short.Count + [int]($protocol.cells.Count -eq 0)
 
       # Exit code 4: it noticed while it was typing, stopped, and put the input source back.
       - name: Somebody moves the mouse
@@ -299,5 +319,151 @@ jobs:
         with:
           name: trial
           path: trial
+          if-no-files-found: ignore
+          retention-days: 14
+
+  # The numbers once more, on another machine, from what was kept. Nothing here knows how a step above ended: the report
+  # judges every attempt again from its raw fields, and how a run ended is in the last line of its own log.
+  recount:
+    name: Count again from what was kept
+    needs: trial
+    if: ${{ !cancelled() }}
+    runs-on: windows-latest
+    continue-on-error: true
+    timeout-minutes: 15
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Fetch the exe
+        uses: actions/download-artifact@v8
+        with:
+          name: lab
+
+      - name: Fetch what the trial kept
+        uses: actions/download-artifact@v8
+        with:
+          name: trial
+          path: trial
+
+      - name: Judge every attempt again and count
+        run: |
+          $null = mkdir recount
+          $protocol = ((Get-Content windows/lab/PROTOCOL.md -Raw) -split '(?m)^```(?:json)?\r?$')[1] | ConvertFrom-Json
+          $wrong = 0
+          # The exit codes in the order of the runs, the cells that must have all their attempts, and how many attempts
+          # may have been started at most.
+          function Compare-Folder($name, $exits, $cells, $most) {
+            $out = "recount/$($name -replace '/', '-').json"
+            ./lab.exe report --json --out $out "trial/$name" windows/lab/PROTOCOL.md trial
+            $accepted = $LASTEXITCODE -eq 0
+            $whole, $started = @{}, 0
+            if ($accepted) {
+              (Get-Content $out -Raw | ConvertFrom-Json).cells | ForEach-Object { $whole[$_.id] = $_.wide_n; $started += $_.started }
+            }
+            $short = @($cells | Where-Object { $whole[$_.id] -lt $_.n } | ForEach-Object { "$($_.id) $([int]$whole[$_.id]) of $($_.n)" })
+            $ends = @(Get-ChildItem "trial/$name/*.log" | Sort-Object Name | ForEach-Object { Get-Content $_ -Tail 1 | ConvertFrom-Json })
+            $codes = $ends.exit -join ' '
+            $back = @($ends | Where-Object { $_.kind -ne 'end' -or $_.restored -ne $true }).Count -eq 0
+            $right = $accepted -and -not $short -and $started -le $most -and $codes -eq $exits -and $back
+            if (-not $right) { $script:wrong++ }
+            $sum = ($whole.Values | Measure-Object -Sum).Sum
+            "$(if ($right) { 'right' } else { 'WRONG' })  $($name): accepted $accepted, exit $codes, put back $back, $sum of $started count, short: $($short -join ', ')"
+          }
+          $lab = $protocol.cells | Where-Object id -eq A-lab
+          $all = [int]::MaxValue
+          Compare-Folder attempts '0 0' $protocol.cells $all
+          Compare-Folder other-window/refused '1' @() 0
+          Compare-Folder other-window/front '0' $lab $all
+          Compare-Folder other-window/behind '0' $lab $all
+          Compare-Folder other-window/elsewhere '0' $lab $all
+          Compare-Folder stopped '4' @() $all
+          exit $wrong + [int]($protocol.cells.Count -eq 0)
+
+      - name: Keep the count
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: recount
+          path: recount
+          if-no-files-found: ignore
+          retention-days: 14
+
+  # Looks from outside at the internal mode of windows and test documents of the tool, and at what every way to switch
+  # does to it. It tries out what the tool itself does not do, and is no measurement for the protocol. A desktop of its
+  # own, so that nothing the trial has left there takes part.
+  modes:
+    name: Internal modes seen from outside
+    needs: lab
+    runs-on: windows-latest
+    continue-on-error: true
+    timeout-minutes: 100
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Fetch the exe
+        uses: actions/download-artifact@v8
+        with:
+          name: lab
+
+      - name: Take the rights away
+        run: icacls lab.exe /setintegritylevel Medium
+
+      - name: Install the missing editor
+        run: choco install vscode --yes --no-progress --limit-output
+
+      - name: Unpack a terminal
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release download --repo microsoft/terminal --pattern '*_x64.zip' --output terminal.zip
+          Expand-Archive terminal.zip unpacked
+          mkdir programs/Microsoft
+          Move-Item unpacked/terminal-* programs/Microsoft/WindowsApps
+
+      - name: Add the input sources
+        shell: powershell
+        run: |
+          $list = New-WinUserLanguageList 'en-US'
+          foreach ($tag in 'zh-Hans-CN', 'ja', 'ru') { $list.Add($tag) }
+          Set-WinUserLanguageList $list -Force
+          Get-WinUserLanguageList | Format-Table LanguageTag, InputMethodTips
+
+      - name: Look at the machine
+        run: |
+          mkdir modes
+          ./lab.exe env --out modes/env.json
+          Get-Content modes/env.json -Encoding utf8 | Select-Object -First 20
+
+      - name: Read, write and switch in two windows of the tool
+        if: ${{ !cancelled() }}
+        timeout-minutes: 30
+        run: windows/rehearsal/modes.ps1 -Part own -Out modes
+
+      - name: Read in the test documents of every program
+        if: ${{ !cancelled() }}
+        timeout-minutes: 25
+        run: |
+          $env:LOCALAPPDATA = "$PWD/programs"
+          windows/rehearsal/modes.ps1 -Part hosts -Out modes
+
+      - name: Put back what a run left behind
+        if: ${{ !cancelled() }}
+        timeout-minutes: 20
+        run: windows/rehearsal/modes.ps1 -Part restore -Out modes
+
+      - name: Keep the readings
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: modes
+          path: modes
           if-no-files-found: ignore
           retention-days: 14

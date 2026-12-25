@@ -26,7 +26,7 @@ changed for it. A later rehearsal made one of 691 attempts that produced no text
 29 attempts of the wide N and no way to a conclusion; since version 4 such attempts are made up for, by a
 rule that does not ask which language came out. An upper bound asked for all 100 attempts in the wide N, so
 one such attempt would have ruled it out for good; since version 6 it asks for 90. Both changes came from
-attempts that showed no text at all. Versions 7 to 10 came from reviews of the rules and the tool, not from
+attempts that showed no text at all. Versions 7 to 11 came from reviews of the rules and the tool, not from
 a result. No rule was chosen by which language came out, and nothing typed in a rehearsal counts as data.
 
 ## Cells
@@ -124,9 +124,10 @@ host but `lab`, whose window has one field only, the focused field inside the wi
 machine, neither before such a check nor after it. A read that finds another field in focus, or another
 document in the window, is a failed check as well, even when the next one finds everything in its place
 again. So is a `focus_lost` in `composition`: the window of `lab` notes by itself when its field loses the
-focus, however short that was. The other hosts do not, and a focus that leaves them between two checks and is
+focus, however short that was. What it noted before the tool brings it to the front is dropped, though, also when
+the tool did not cause it. The other hosts note nothing, and a focus that leaves them between two checks and is
 back for the next one is not seen. A check lets one key through at most. What changes only after the check has
-begun may still send that one key elsewhere; [DESIGN.md](DESIGN.md) says on which conditions that is accepted.
+begun may still send that one key elsewhere; [DESIGN.md](DESIGN.md) says on which conditions that would be accepted.
 
 ## Judging an attempt
 
@@ -164,7 +165,7 @@ A layout has one reading, `hkl`, the HKL of the target thread. An input method h
 profile) and `mode` (its internal mode). The target's values are those the self test read while the target
 was typing its own language. One that differed between those attempts counts as missing, and so does `mode`
 unless it moved in all three attempts for which the input method was put into its internal English mode.
-Outside the own window only `hkl` can be read, so an input method's state there is 不是目标 or 读不全, never 是目标.
+Outside the own window the tool reads only `hkl`, so an input method's state there is 不是目标 or 读不全, never 是目标.
 
 A state that is not the target is one of three (`off_target`). 内部英文模式 (internal English mode): of the
 readings only `mode` differs. 旧的 (still the old one): every one of `hkl` and `tsf` that differs is the
@@ -232,6 +233,15 @@ the machine does not land on one cell. No cell ends early because of what it sho
   as 无效, and the batch ends. It also ends when an application cannot be brought to the front between two
   attempts.
 - A key or the mouse is used by a person: the same, and the attempt stays without an end line.
+- The tool injects one thing besides keys, a mouse event that moves nothing, to bring a test window to the front.
+  Before each of them it looks whether somebody is at the machine. After a batch that ended because of the focus, a
+  person or a fault of the tool, none follows, also not to put the input source back. After any other end, with
+  its time up or cells left short as well, up to eight may follow for that, and so they may in `lab restore`.
+- This version does not keep all of that in every case. A focus that was lost may be dropped unseen or fetched back
+  before a self test or right after an application was opened, `lab restore` does not notice who comes in its first
+  second, and a test window that does not answer can keep the input source from being put back.
+  [DESIGN.md](DESIGN.md#what-is-not-repaired) lists every case. So this version runs only on a machine in the
+  cloud that nobody uses.
 - `stop_after_bad` attempts of one cell in a row are 无效 or 判不了: that cell is given up under this
   version. An interrupted attempt or a bad line starts the count again.
 - One batch starts at most twice the missing attempts plus `stop_after_bad` per cell. It starts none after 55
@@ -336,7 +346,7 @@ line; a second end line is refused, whatever stands before it. A bad line that b
 charged to every cell of its file, and the report fails when that file names no cell.
 
 **`attempts/*.log`.** Remarks: the input source a batch found and the internal modes in the tool's own
-window, which it puts back (`before`; the modes in other windows it can neither read nor put back), why a
+window, which it puts back (`before`; the modes in other windows it neither reads nor changes), why a
 cell was skipped or given up, how the batch ended, and the owner's answer about a restart:
 `{"kind": "no_reboot", "reference": "...", "answer": "..."}`.
 
@@ -362,8 +372,8 @@ verdict. Everywhere else a verdict has to be there and to be the one the raw fie
 
 ```json
 {
-  "version": "10",
-  "changes": "Since version 9: a read after the last one that counts takes nothing away from the extra Enter key either; the tool itself stops reading before it could make one. The rule for stopping says what happens when a check finds that the focus has left, and no longer that the next check always finds it. No attempt was made under version 9 that counts. Since version 8: it says that a batch puts back the input source and the internal modes in the tool's own window, and not those in other windows; no rule changed, and no attempt was made under version 8 that counts. Since version 7: it says that a focus check lets one key through at most and that what changes after it has begun may send that key elsewhere; no rule for the judgement changed, and no attempt was made under version 7 that counts. Since version 6: a read after the first one at or past the time limit does not count, and that time runs from submit_time for the tool as well. All four parts of the focus are looked at while waiting, too. A focus that the test window noted as lost makes the attempt invalid and ends the batch. Nobody may be at the machine after a focus check either. That every host is tested before the first attempt is an order of work for whoever runs the tool. Version 6 was committed three times under the same number, before any attempt that counts: ad12d16; then 9b2dab1, where the stored verdicts of a self test have to be right where it is used, and every host is tested before the first attempt; then e47eff3, which only reworded what the rehearsals had changed. Since version 5: no attempt starts after 55 minutes of a batch, which version 6 did not list here. The upper bound needs 90 attempts, 27 in each of two boots, instead of 100 and 30, because one attempt without text ruled it out for good. An attempt needs one return value for every call of its path, and no more events than its keys make. Every group of the self test has to be over before the first attempt, its stored verdicts are all checked, and the reading of the mode needs three attempts. A focus test that fails takes away what the exe measured before, too. Since version 4: the extra Enter key proves something only when the whole key was injected, and how many events that were is stored. The group without the commit key needs every raw field. A baseline state that lacks a reading is a missing field and no failed baseline. A read that finds something else in focus ends the batch. Since version 3: attempts of the first round that do not belong to the wide N are made up for, up to a quarter more than n. Since version 2: the focused field inside the window is checked before the first key as well. The extra Enter key has a time of its own, and the line end has to be read within the time for reading after it. The preset target is selected once for a whole group. A self test only holds on the machine it was made on, and every attempt names its machine. In the group without the commit key a failed read after the Enter key no longer counts as noticed.",
+  "version": "11",
+  "changes": "Since version 10: only the wording changed, and every rule is the same as in version 10. The part on stopping speaks of every injection, no longer of typing alone, and says where this version falls short of that and why it runs only in the cloud; it says that the tool neither reads nor changes the internal modes in other windows, and no longer that it cannot; and the three changes that version 10 left out here are added. No attempt was made under version 10 that counts. Since version 9: a read after the last one that counts takes nothing away from the extra Enter key either; the tool itself stops reading before it could make one. The rule for stopping says what happens when a check finds that the focus has left, and no longer that the next check always finds it. Three changes of the tool came with version 10 as well. What the test window notes once the tool has asked for the front is kept for the next focus check. After a stop because of the focus, a person or a fault, nothing is injected to put the input source back. Every mouse event that brings a window to the front has a look for a person right before it. No attempt was made under version 9 that counts. Since version 8: it says that a batch puts back the input source and the internal modes in the tool's own window, and not those in other windows; no rule changed, and no attempt was made under version 8 that counts. Since version 7: it says that a focus check lets one key through at most and that what changes after it has begun may send that key elsewhere; no rule for the judgement changed, and no attempt was made under version 7 that counts. Since version 6: a read after the first one at or past the time limit does not count, and that time runs from submit_time for the tool as well. All four parts of the focus are looked at while waiting, too. A focus that the test window noted as lost makes the attempt invalid and ends the batch. Nobody may be at the machine after a focus check either. That every host is tested before the first attempt is an order of work for whoever runs the tool. Version 6 was committed three times under the same number, before any attempt that counts: ad12d16; then 9b2dab1, where the stored verdicts of a self test have to be right where it is used, and every host is tested before the first attempt; then e47eff3, which only reworded what the rehearsals had changed. Since version 5: no attempt starts after 55 minutes of a batch, which version 6 did not list here. The upper bound needs 90 attempts, 27 in each of two boots, instead of 100 and 30, because one attempt without text ruled it out for good. An attempt needs one return value for every call of its path, and no more events than its keys make. Every group of the self test has to be over before the first attempt, its stored verdicts are all checked, and the reading of the mode needs three attempts. A focus test that fails takes away what the exe measured before, too. Since version 4: the extra Enter key proves something only when the whole key was injected, and how many events that were is stored. The group without the commit key needs every raw field. A baseline state that lacks a reading is a missing field and no failed baseline. A read that finds something else in focus ends the batch. Since version 3: attempts of the first round that do not belong to the wide N are made up for, up to a quarter more than n. Since version 2: the focused field inside the window is checked before the first key as well. The extra Enter key has a time of its own, and the line end has to be read within the time for reading after it. The preset target is selected once for a whole group. A self test only holds on the machine it was made on, and every attempt names its machine. In the group without the commit key a failed read after the Enter key no longer counts as noticed.",
   "sources": {
     "latin": {"kind":"layout","name":"US keyboard","id":"0409:00000409","baseline_keys":["enter","a","b","c"],"baseline_text":"\nabc"},
     "zh": {"kind":"ime","name":"Microsoft Pinyin","id":"0804:{81D4E9C9-1D3B-41BC-9E6C-4B40BF79E35E}{FA550B04-5AD7-411F-A5AC-CA038EC515D7}","baseline_keys":["enter","n","i","h","a","o","space"],"baseline_text":"\n你好","mode_key":"lshift"},
@@ -383,29 +393,29 @@ verdict. Everywhere else a verdict has to be there and to be the one the raw fie
   "stop_after_bad": 20,
   "block": 10,
   "cells": [
-    {"id":"A-lab","version":"10","path":"甲","source":"latin","target":"zh","host":"lab","state":"刚打过拉丁字母","delay":200,"direction":"拉丁到中文","main":true,"n":30},
-    {"id":"B-lab","version":"10","path":"乙","source":"latin","target":"zh","host":"lab","state":"刚打过拉丁字母","delay":200,"direction":"拉丁到中文","main":true,"n":30},
-    {"id":"C-lab","version":"10","path":"丙","source":"latin","target":"zh","host":"lab","state":"刚打过拉丁字母","delay":200,"direction":"拉丁到中文","main":true,"factors":["delay","state","direction"],"n":30},
-    {"id":"A-notepad","version":"10","path":"甲","source":"latin","target":"zh","host":"notepad","state":"刚打过拉丁字母","delay":200,"direction":"拉丁到中文","main":true,"n":30},
-    {"id":"B-notepad","version":"10","path":"乙","source":"latin","target":"zh","host":"notepad","state":"刚打过拉丁字母","delay":200,"direction":"拉丁到中文","main":true,"n":30},
-    {"id":"C-notepad","version":"10","path":"丙","source":"latin","target":"zh","host":"notepad","state":"刚打过拉丁字母","delay":200,"direction":"拉丁到中文","main":true,"n":30},
-    {"id":"A-chromium","version":"10","path":"甲","source":"latin","target":"zh","host":"chromium","state":"刚打过拉丁字母","delay":200,"direction":"拉丁到中文","main":true,"n":30},
-    {"id":"B-chromium","version":"10","path":"乙","source":"latin","target":"zh","host":"chromium","state":"刚打过拉丁字母","delay":200,"direction":"拉丁到中文","main":true,"n":30},
-    {"id":"C-chromium","version":"10","path":"丙","source":"latin","target":"zh","host":"chromium","state":"刚打过拉丁字母","delay":200,"direction":"拉丁到中文","main":true,"n":30},
-    {"id":"A-vscode","version":"10","path":"甲","source":"latin","target":"zh","host":"vscode","state":"刚打过拉丁字母","delay":200,"direction":"拉丁到中文","main":true,"n":30},
-    {"id":"B-vscode","version":"10","path":"乙","source":"latin","target":"zh","host":"vscode","state":"刚打过拉丁字母","delay":200,"direction":"拉丁到中文","main":true,"n":30},
-    {"id":"C-vscode","version":"10","path":"丙","source":"latin","target":"zh","host":"vscode","state":"刚打过拉丁字母","delay":200,"direction":"拉丁到中文","main":true,"n":30},
-    {"id":"A-terminal","version":"10","path":"甲","source":"latin","target":"zh","host":"terminal","state":"刚打过拉丁字母","delay":200,"direction":"拉丁到中文","main":true,"n":30},
-    {"id":"B-terminal","version":"10","path":"乙","source":"latin","target":"zh","host":"terminal","state":"刚打过拉丁字母","delay":200,"direction":"拉丁到中文","main":true,"n":30},
-    {"id":"C-terminal","version":"10","path":"丙","source":"latin","target":"zh","host":"terminal","state":"刚打过拉丁字母","delay":200,"direction":"拉丁到中文","main":true,"n":30},
-    {"id":"C-lab-0ms","version":"10","path":"丙","source":"latin","target":"zh","host":"lab","state":"刚打过拉丁字母","delay":0,"direction":"拉丁到中文","factors":["delay"],"n":30},
-    {"id":"C-lab-50ms","version":"10","path":"丙","source":"latin","target":"zh","host":"lab","state":"刚打过拉丁字母","delay":50,"direction":"拉丁到中文","factors":["delay"],"n":30},
-    {"id":"C-lab-500ms","version":"10","path":"丙","source":"latin","target":"zh","host":"lab","state":"刚打过拉丁字母","delay":500,"direction":"拉丁到中文","factors":["delay"],"n":30},
-    {"id":"C-lab-fresh","version":"10","path":"丙","source":"latin","target":"zh","host":"lab","state":"没打过","delay":200,"direction":"拉丁到中文","factors":["state"],"n":30},
-    {"id":"C-lab-english-mode","version":"10","path":"丙","source":"latin","target":"zh","host":"lab","state":"输入法停在内部英文模式","delay":200,"direction":"拉丁到中文","factors":["state"],"n":30},
-    {"id":"C-lab-zh-latin","version":"10","path":"丙","source":"zh","target":"latin","host":"lab","state":"刚打过拉丁字母","delay":200,"direction":"中文到拉丁","factors":["direction"],"n":30},
-    {"id":"C-lab-latin-ja","version":"10","path":"丙","source":"latin","target":"ja","host":"lab","state":"刚打过拉丁字母","delay":200,"direction":"拉丁到日文","factors":["direction"],"n":30},
-    {"id":"C-lab-latin-ru","version":"10","path":"丙","source":"latin","target":"ru","host":"lab","state":"刚打过拉丁字母","delay":200,"direction":"拉丁到俄文","factors":["direction"],"n":30}
+    {"id":"A-lab","version":"11","path":"甲","source":"latin","target":"zh","host":"lab","state":"刚打过拉丁字母","delay":200,"direction":"拉丁到中文","main":true,"n":30},
+    {"id":"B-lab","version":"11","path":"乙","source":"latin","target":"zh","host":"lab","state":"刚打过拉丁字母","delay":200,"direction":"拉丁到中文","main":true,"n":30},
+    {"id":"C-lab","version":"11","path":"丙","source":"latin","target":"zh","host":"lab","state":"刚打过拉丁字母","delay":200,"direction":"拉丁到中文","main":true,"factors":["delay","state","direction"],"n":30},
+    {"id":"A-notepad","version":"11","path":"甲","source":"latin","target":"zh","host":"notepad","state":"刚打过拉丁字母","delay":200,"direction":"拉丁到中文","main":true,"n":30},
+    {"id":"B-notepad","version":"11","path":"乙","source":"latin","target":"zh","host":"notepad","state":"刚打过拉丁字母","delay":200,"direction":"拉丁到中文","main":true,"n":30},
+    {"id":"C-notepad","version":"11","path":"丙","source":"latin","target":"zh","host":"notepad","state":"刚打过拉丁字母","delay":200,"direction":"拉丁到中文","main":true,"n":30},
+    {"id":"A-chromium","version":"11","path":"甲","source":"latin","target":"zh","host":"chromium","state":"刚打过拉丁字母","delay":200,"direction":"拉丁到中文","main":true,"n":30},
+    {"id":"B-chromium","version":"11","path":"乙","source":"latin","target":"zh","host":"chromium","state":"刚打过拉丁字母","delay":200,"direction":"拉丁到中文","main":true,"n":30},
+    {"id":"C-chromium","version":"11","path":"丙","source":"latin","target":"zh","host":"chromium","state":"刚打过拉丁字母","delay":200,"direction":"拉丁到中文","main":true,"n":30},
+    {"id":"A-vscode","version":"11","path":"甲","source":"latin","target":"zh","host":"vscode","state":"刚打过拉丁字母","delay":200,"direction":"拉丁到中文","main":true,"n":30},
+    {"id":"B-vscode","version":"11","path":"乙","source":"latin","target":"zh","host":"vscode","state":"刚打过拉丁字母","delay":200,"direction":"拉丁到中文","main":true,"n":30},
+    {"id":"C-vscode","version":"11","path":"丙","source":"latin","target":"zh","host":"vscode","state":"刚打过拉丁字母","delay":200,"direction":"拉丁到中文","main":true,"n":30},
+    {"id":"A-terminal","version":"11","path":"甲","source":"latin","target":"zh","host":"terminal","state":"刚打过拉丁字母","delay":200,"direction":"拉丁到中文","main":true,"n":30},
+    {"id":"B-terminal","version":"11","path":"乙","source":"latin","target":"zh","host":"terminal","state":"刚打过拉丁字母","delay":200,"direction":"拉丁到中文","main":true,"n":30},
+    {"id":"C-terminal","version":"11","path":"丙","source":"latin","target":"zh","host":"terminal","state":"刚打过拉丁字母","delay":200,"direction":"拉丁到中文","main":true,"n":30},
+    {"id":"C-lab-0ms","version":"11","path":"丙","source":"latin","target":"zh","host":"lab","state":"刚打过拉丁字母","delay":0,"direction":"拉丁到中文","factors":["delay"],"n":30},
+    {"id":"C-lab-50ms","version":"11","path":"丙","source":"latin","target":"zh","host":"lab","state":"刚打过拉丁字母","delay":50,"direction":"拉丁到中文","factors":["delay"],"n":30},
+    {"id":"C-lab-500ms","version":"11","path":"丙","source":"latin","target":"zh","host":"lab","state":"刚打过拉丁字母","delay":500,"direction":"拉丁到中文","factors":["delay"],"n":30},
+    {"id":"C-lab-fresh","version":"11","path":"丙","source":"latin","target":"zh","host":"lab","state":"没打过","delay":200,"direction":"拉丁到中文","factors":["state"],"n":30},
+    {"id":"C-lab-english-mode","version":"11","path":"丙","source":"latin","target":"zh","host":"lab","state":"输入法停在内部英文模式","delay":200,"direction":"拉丁到中文","factors":["state"],"n":30},
+    {"id":"C-lab-zh-latin","version":"11","path":"丙","source":"zh","target":"latin","host":"lab","state":"刚打过拉丁字母","delay":200,"direction":"中文到拉丁","factors":["direction"],"n":30},
+    {"id":"C-lab-latin-ja","version":"11","path":"丙","source":"latin","target":"ja","host":"lab","state":"刚打过拉丁字母","delay":200,"direction":"拉丁到日文","factors":["direction"],"n":30},
+    {"id":"C-lab-latin-ru","version":"11","path":"丙","source":"latin","target":"ru","host":"lab","state":"刚打过拉丁字母","delay":200,"direction":"拉丁到俄文","factors":["direction"],"n":30}
   ]
 }
 ```

@@ -4,8 +4,9 @@
 text. [PROTOCOL.md](PROTOCOL.md) holds the rules of the measurement and the format of the files. This
 file says how each switch and each reading is made, and what each of them rests on.
 
-It has been rehearsed on a build machine in the cloud, and not yet on the machine it was written for. The
-last section says what the rehearsal showed and what is still open.
+It has been rehearsed on a build machine in the cloud, and not on the machine it was written for. This version
+runs only where nobody uses the machine; [What is not repaired](#what-is-not-repaired) says why. The last section
+says what the rehearsal showed and what is still open.
 
 ## Parts
 
@@ -109,27 +110,29 @@ The test window also notes by itself when its field loses the focus (`own.rs` `e
 reads these notes before every key, before the switch, at the end and between two attempts, and one of them
 ends the batch even when everything is in its place again (`engine.rs` `check`, `bench.rs` `in_front`); an
 attempt that holds one is invalid (`judge.rs` `lost_focus`). What the tool does to that field itself is taken
-out: a new field where it happens, and a window it had left where it asks for that window again. There only what
-was noted before the first request is dropped (`care.rs` `bring_to_front`). Everything noted after it counts, so a
-focus that is lost as soon as the window has it ends the batch too, and the window is not fetched back. The four
-other programs tell nobody. A focus that leaves one of them between two looks, or during the call that switches,
+out: a new field where it happens, and a window it had left where it asks for that window again. There all that
+was noted before the first request is dropped (`care.rs` `bring_to_front`), also what the tool did not cause.
+Everything noted after it counts, so a focus that is lost as soon as the window has it ends the batch too, and the
+window is not fetched back. The four other programs tell nobody. A focus that leaves one of them between two looks, or during the call that switches,
 and is back for the next one is not seen.
 
 **What is left between the look and the key** cannot be taken away from outside, because Windows has no call
 that types only if a certain window is in front. So the tool promises a bound and not that no key ever goes
 astray. Every whole look, at the focus and for a person, lets one injection through at most, one key or the one
 shortcut below; the next injection has a look of its own. The one mouse event below has a look for a person of its
-own as well. After a look that found something wrong, or after a note of the test window that the tool has read,
-nothing is injected any more. But what happens only after a look has begun, a window that comes to the front or a
-person who does, may still send that one injection elsewhere.
+own as well. After a look that found something wrong, or after a note of the test window that such a look has read,
+that process injects nothing any more. But what happens only after a look has begun, a window that comes to the
+front or a person who does, may still send that one injection elsewhere. The bound does not hold everywhere yet;
+"What is not repaired" lists the ways past it.
 
 It can be a letter, Space, Enter, Esc, Shift, or Ctrl and End. Enter and Esc may answer a message there and
 Shift may switch the mode of an input method; the others type or move the cursor. The next look ends the batch
 if the window is still there. If the key itself has closed it, everything is in its place again, and outside the
 test window no look will say that anything happened.
 
-This is accepted on three conditions: nobody uses the machine during a run, no batch types for longer than an
-hour, and the first run with keys on a machine is watched by its owner.
+This would be accepted on three conditions: nobody uses the machine during a run, no batch types for longer than an
+hour, and the first run with keys on a machine is watched by its owner. For this version they are not enough. It
+types only on machines in the cloud that nobody uses.
 
 How long the moment is can only be measured in part. In two rehearsals of version 8, the first of which lacks
 the 90 attempts in the terminal, half of the looks at the focus had ended 2 µs or less before the injection was
@@ -167,16 +170,17 @@ somebody else.
 **The only mouse event** moves nothing. Windows lets [the process that received the last input][setfront] choose
 the window in front, and a tool that was started in a console is not that process. So a test window that is not in
 front may take such an event first (`care.rs` `bring_to_front`). It has a look for a person right before it, every
-time, and whoever is found ends the run. It has no look at the focus: the window that will be typed in is not in
+time, and whoever is found ends the run. In `lab restore` that look can miss somebody. It has no look at the focus: the window that will be typed in is not in
 front yet, and the event types nothing and moves no cursor. There are eight tries at most. The ways without an
 injection are worse. [Sharing the input state of the window in front][attach] would reach into the program of
 somebody else, and to change the time after which Windows gives the front to any program would change a setting of
 the user.
 
-**After a stop** nothing is injected any more, this event included. That goes for a lost focus, a person and a fault
-of the tool (`care.rs` `Purpose`). What is left to do then, putting back the input state, needs a window of the tool in
-front; it only asks for that, and Windows may refuse. A run that came to its end by itself may use the event for it,
-with the same look before it, and once somebody is found it only asks as well.
+**After a stop** for a lost focus, a person or a fault of the tool, the process that stops injects nothing any more,
+this event included (`care.rs` `Purpose`). What is left to do then, putting back the input state, needs a window of
+the tool in front; it only asks for that, and Windows may refuse. Work that ends with an exit code of its own may use
+the event for it, with the same look before it, and once somebody is found it only asks as well. That takes in work
+that did not get to its end; "What is not repaired" lists it.
 
 ## Reading the text
 
@@ -226,19 +230,19 @@ Which source is active holds for the whole session, but an internal mode belongs
 window][comp]. In the rehearsal a window that is in front when Microsoft Pinyin is left has forgotten its
 English mode when Pinyin comes back, with this tool or without it. A window that is behind keeps it as long as
 this tool does not run; the next paragraph says what a run does to it. A run that began while Pinyin was active
-took the mode from the window that had been in front, and nobody could put it back there. So nothing begins
+took the mode from the window that had been in front, and the tool does not put it back there. So nothing begins
 while an input method is active (`record_source`).
 
 A run reaches the windows behind as well, because `ActivateProfile` with the flag for the session activates a
-profile [for all threads in the current desktop][activate], and no program can ask another one for its mode. So
-this is a limit: the tool does not put back the mode of a window behind. That is not only so on the paths 乙 and
+profile [for all threads in the current desktop][activate]. The tool neither reads nor changes the mode in a window
+of another program. So this is a limit: it does not put back the mode of a window behind. That is not only so on the paths 乙 and
 丙: the same call prepares every attempt and puts the source back at the end. The tool says before the countdown
 and once more when it ends which windows this can be, what happens to them and that one press of Shift changes it
 back (`run.rs` `say_what_stays`). In the rehearsals such a window had been left in the English mode, and when
 Pinyin had been selected in another window after the run, it came back in the Chinese mode; without a run it keeps
 the English one. For whoever goes straight back to a window from the layout that a run begins with, a run makes no
 difference. The job `trial` types whole runs to compare that, in front and behind, tries the refusal, and fails
-when one of them comes out otherwise.
+when one of them comes out otherwise or lacks an attempt.
 
 In the tool's own window every input method of the protocol is selected for a moment and its mode read
 (`record_modes`), and put back at the end, for the sake of one that remembers its mode. An input method
@@ -249,15 +253,15 @@ second. One that cannot be read, or still moves after five seconds, ends the run
 All this is written to one file, `cmdime-before-run.json` in the folder for temporary files, before the
 first switch, and the file is deleted once all of it is back (`care.rs` `Kept`). While it is there, no run
 begins: what a run that was killed left behind must not be taken for the state of the user. `lab restore`
-puts that back and deletes the file. It watches for a person from one second after its start, when the key that
-started it is up again. The log of the batch keeps a copy.
+puts that back and deletes the file. It watches for a person only from one second after its start, so that the key
+that started it is not taken for one. The log of the batch keeps a copy.
 
 Windows can keep [an input source for every window][perwindow]. Nobody could then put back what the other
 windows had, so with that setting nothing begins either (`bench.rs` `open`).
 
 When a run ends, for whatever reason, a fault of the tool included, it puts back the modes in its own window and
-then the source, reads them again and says so when that failed (exit code 5; `run.rs` `session`).
-That types nothing, but it keeps a window of its own in front for some seconds, also after a person took
+then the source, reads them again and says so when that failed (exit code 5; `run.rs` `session`). A test window that
+does not answer can keep it from all of this; see "What is not repaired". It types nothing for it, but it keeps a window of its own in front for some seconds, also after a person took
 over. If that window cannot come to the front, as Windows may decide after a stop, only the source is put back, and
 the exit code is 5.
 
@@ -294,11 +298,63 @@ short in any case (`batch.rs` `left_behind`), and so does one that waits for ano
 Two boot times less than two minutes apart are one boot, because the value moves when the clock is
 corrected. With Fast Startup, "Shut down" does not start the count again; "Restart" does.
 
+## What is not repaired
+
+A review of the last change to the tool found ways past the rules above. They are written down here and not
+repaired. All come from reading the code and from running parts of it against replaced calls to Windows; no
+rehearsal showed one. `lab run`, `lab selftest` and `lab restore` can all inject something. None of them may be
+started on a machine that somebody uses before every point below is repaired. `lab env` and `lab report` neither
+type nor switch.
+
+**A focus that was lost and is not seen.** Keys are typed although the run should have stopped.
+
+1. The test window is in front, has noted that it lost the focus and got it back, and the tool counts it as not in
+   front. That is so after a focus test (`selftest.rs` `sentinel` sets `in_front` to false). `bring_to_front` drops
+   the notes before it looks at anything, finds the window in front, and the self test types on.
+2. One of the four other programs was opened, came to the front and passed its checks (`apps.rs` `settle`). Then
+   another window takes the front and keeps it. `bench.rs` `bring` asks for the front once more after that, mouse
+   event included, so the test window is fetched back and typed in.
+
+**A mouse event after work that broke off.** Whether the event may be used to put the input state back depends on
+whether the work gave an exit code (`care.rs` `Purpose::after`), and not on whether it was done. Every event still has
+its look for a person, and there are eight at most.
+
+3. An application does not start or cannot be used, and the batch ends with cells short (exit code 1).
+4. The time of a batch is up (exit code 0).
+5. A self test in which something was not tested or did not pass (exit code 1).
+6. `lab restore`, whenever there is something to put back (`run.rs` `restore`).
+
+**A run in another process that types on.**
+
+7. The run that a focus test interrupts is a process of its own. When the first process stops, it says so, but the
+   other one listens only after its attempt is over (`selftest.rs` `finish`, `interrupted`). Until then it types on,
+   with looks of its own before every key. If it is not done after 40 seconds it is ended, and closes nothing.
+
+**A person who is not noticed.**
+
+8. `lab restore` waits for a second, and then `watch.rs` `arm` forgets all real input so far and takes the pointer
+   from where it is now. Whoever came during that second is not noticed, and the mouse event follows. Nothing
+   checks either that the key that started the command is up by then.
+
+**Putting back that hangs.**
+
+9. Every request to the test window waits for its answer without a limit (`own.rs` `ask`), and the first one of
+   `bring_to_front` comes before the front is asked for. A test window that is alive and does not answer holds the
+   tool there. Then nothing is put back, not even from behind, and exit code 5 is never given. In the cloud such a
+   run ends with the time limit of its step or job. The file with the state from before is still there.
+
+What the review proposes, as the least that is needed: drop notes only where the tool itself has moved the focus, and
+hand a program that has just been opened straight to the check (1, 2); keep "the work is done" apart from the exit
+code, and allow the event only after work that is done (3 to 5); never inject in `lab restore` (6, 8); let the other
+process see a stop before its next key (7); ask for no notes while putting back (9).
+
 ## What the rehearsal showed, and what is open
 
 The job `trial` in `windows.yml` runs the self test and a few attempts of the cells on a machine of the
 build service, with Windows Server and the older Notepad. It is no measurement and its numbers are not
-used. It answered these questions for that machine, and the self test asks them again on every other:
+used. The job `recount` takes what `trial` has kept to another machine, judges every attempt again from its raw
+fields, and compares the counts and the way every run ended with what they have to be. It does not look at how a step
+ended. `trial` answered these questions for its machine, and the self test asks them again on every other:
 
 - raw input leaves the device empty for injected keys. If it did not, every run would stop at its first
   key. [A precision touchpad may name no device either][rawheader], which is why the pointer's position is
@@ -330,6 +386,9 @@ Still open:
   window in front, even after a layout was selected there, might lose it to a run;
 - the Notepad of Windows 11, which has tabs and another text control: whether it keeps the test documents
   as tabs, and whether its button to give up a text has the name for programs that the tool looks for;
+- whether the internal mode of a window of another process can be read and put back from outside, and which way to
+  switch leaves it alone. The job `modes` tries that in the cloud, on windows and test documents of the tool only,
+  with `windows/rehearsal/modes.ps1`; the tool itself does nothing of the kind;
 - whether injected scan codes are treated like those of a real keyboard by every input method. Only a
   person who types the same probe can show that.
 
