@@ -1,0 +1,13 @@
+diff --git a/Sources/KeyboardSwitcherCore/EventTapMonitor.swift b/Sources/KeyboardSwitcherCore/EventTapMonitor.swift
+index 0883cf5..ac43d29 100644
+--- a/Sources/KeyboardSwitcherCore/EventTapMonitor.swift
++++ b/Sources/KeyboardSwitcherCore/EventTapMonitor.swift
+@@ -241,8 +241,6 @@ public final class EventTapMonitor: @unchecked Sendable {
+     /// macOS turned the tap off, and keys went by unseen.
+     private func resume(_ event: CGEvent) -> Unmanaged<CGEvent> {
+         keys?.enable(true)
+-        arbiter.interrupted()
+-        pointer.update()
+         return Unmanaged.passUnretained(event)
+     }
+ 

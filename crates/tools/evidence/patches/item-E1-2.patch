@@ -1,0 +1,13 @@
+diff --git a/Sources/KeyboardSwitcherCore/InputSourceSwitcher.swift b/Sources/KeyboardSwitcherCore/InputSourceSwitcher.swift
+index e6c3ad7..5ee8fd3 100644
+--- a/Sources/KeyboardSwitcherCore/InputSourceSwitcher.swift
++++ b/Sources/KeyboardSwitcherCore/InputSourceSwitcher.swift
+@@ -405,7 +405,7 @@ final class SwitchQueue: @unchecked Sendable {
+     private let pause: (NSCondition, TimeInterval) -> Void
+ 
+     init(
+-        patience: TimeInterval = 0.015, patienceWhileSelecting: TimeInterval = 0.05,
++        patience: TimeInterval = 6, patienceWhileSelecting: TimeInterval = 0.05,
+         now: @escaping () -> TimeInterval = { ProcessInfo.processInfo.systemUptime },
+         pause: @escaping (NSCondition, TimeInterval) -> Void = { $0.wait(until: Date(timeIntervalSinceNow: $1)) }
+     ) {

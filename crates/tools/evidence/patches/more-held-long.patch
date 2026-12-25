@@ -1,0 +1,12 @@
+diff --git a/Sources/KeyboardSwitcherCore/EventTapMonitor.swift b/Sources/KeyboardSwitcherCore/EventTapMonitor.swift
+index 0883cf5..b1a5ea2 100644
+--- a/Sources/KeyboardSwitcherCore/EventTapMonitor.swift
++++ b/Sources/KeyboardSwitcherCore/EventTapMonitor.swift
+@@ -496,7 +496,6 @@ final class PointerWatch: @unchecked Sendable {
+             guard next != until || isDue else { return }
+             if (next == nil) != (until == nil) { tap.enable(next != nil) }
+             until = next
+-            alarm?.set(in: next.flatMap { $0.isFinite ? max(0, $0 - time) : nil })
+         }
+     }
+ 

@@ -1,0 +1,12 @@
+diff --git a/Sources/KeyboardSwitcherCore/EventTapMonitor.swift b/Sources/KeyboardSwitcherCore/EventTapMonitor.swift
+index 0883cf5..579ebac 100644
+--- a/Sources/KeyboardSwitcherCore/EventTapMonitor.swift
++++ b/Sources/KeyboardSwitcherCore/EventTapMonitor.swift
+@@ -143,7 +143,6 @@ public final class EventTapMonitor: @unchecked Sendable {
+         removeTaps()
+         turn.withLock {
+             run += 1
+-            arbiter.interrupted()
+             waitEndsAt = nil
+         }
+         switcher.listenerDidStop()
