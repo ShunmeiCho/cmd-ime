@@ -210,7 +210,7 @@ public struct ConfigStore: Sendable {
         case nil:
             break
         }
-        try Data((importedText ?? SettingsFile.text(for: config, over: nil).text).utf8).write(to: url, options: .atomic)
+        try Data((importedText ?? file.text).utf8).write(to: url, options: .atomic)
         return createdBackupURL
     }
 }

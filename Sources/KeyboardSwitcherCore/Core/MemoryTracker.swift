@@ -176,8 +176,6 @@ public struct AppMemoryTracker: Equatable, Sendable {
     public let ownAppID: String?
     public private(set) var settings: AppActivationSettings
     private var held: Held
-    /// The source changed while the app in front held secure input.
-    private var isSourceReplaced = false
 
     /// `frontBrowserPID` when the app in front as following starts is a browser, `frontTerminalPID`
     /// when it is a terminal: its page or program is read from then on, but nothing waits or is
@@ -229,7 +227,7 @@ public struct AppMemoryTracker: Equatable, Sendable {
     /// Something is to be selected once secure input ends in the app in front: the caller watches for
     /// that and calls `secureInputEnded`.
     public var isAwaitingSecureInputEnd: Bool {
-        held.view.awaitsSecureInputEnd && isSourceReplaced
+        held.view.awaitsSecureInputEnd
     }
 
     /// The browser whose page in front should be read now, with the generation to stamp reads
@@ -265,7 +263,6 @@ public struct AppMemoryTracker: Equatable, Sendable {
 
     /// The selected input source changed while `frontmostAppID` was in front.
     public mutating func sourceChanged(to sourceID: String, context: AppMemoryContext, at time: TimeInterval = 0) {
-        isSourceReplaced = context.isSecureInputInFrontmostApp
         take("sourceChanged", ["source": sourceID, "moment": context, "at": time])
     }
 
@@ -306,8 +303,7 @@ public struct AppMemoryTracker: Equatable, Sendable {
         context: AppMemoryContext,
         slotOfSource: (String) -> InputRole? = { _ in nil }
     ) -> Restore {
-        isSourceReplaced = false
-        return take("secureInputEnded", ["moment": context], current: currentSourceID, slotOfSource)
+        take("secureInputEnded", ["moment": context], current: currentSourceID, slotOfSource)
     }
 
     /// `appID` came to the front. Remembers `currentSourceID` for the app being left, since a
@@ -340,8 +336,7 @@ public struct AppMemoryTracker: Equatable, Sendable {
         panelChangedAfter: TimeInterval? = nil,
         slotOfSource: (String) -> InputRole? = { _ in nil }
     ) -> Restore {
-        isSourceReplaced = false
-        return take("appActivated", [
+        take("appActivated", [
             "app": noticedAppID,
             "isRegular": isRegularApp,
             "seenApp": actualFrontmostAppID,
@@ -439,9 +434,7 @@ public struct AppMemoryTracker: Equatable, Sendable {
         _ kind: SurfaceKind, _ reading: WebsiteReading, seen appID: String?, _ pid: Int32?,
         _ currentSourceID: String?, _ context: AppMemoryContext, _ slotOfSource: (String) -> InputRole?
     ) -> Restore {
-        var reading = reading
-        reading.isFocusOutsidePage = false
-        return take("pageRead", ["kind": kind, "reading": reading, "seenApp": appID, "seenPID": pid, "moment": context],
+        take("pageRead", ["kind": kind, "reading": reading, "seenApp": appID, "seenPID": pid, "moment": context],
              current: currentSourceID, slotOfSource)
     }
 

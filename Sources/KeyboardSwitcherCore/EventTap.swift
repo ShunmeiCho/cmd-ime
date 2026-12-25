@@ -29,6 +29,8 @@ struct EventTapAccess: Sendable {
         makeTap: { SystemEventTap(events: $0, isListenOnly: $1, handler: $2) },
         gapSignals: {
             [
+                (NSWorkspace.shared.notificationCenter, NSWorkspace.didWakeNotification),
+                (DistributedNotificationCenter.default(), Notification.Name("com.apple.screenIsUnlocked")),
             ]
         }
     )
