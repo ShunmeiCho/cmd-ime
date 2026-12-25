@@ -219,14 +219,15 @@ group `unsubmitted`) and accepts either of two outcomes, which prove different t
 - the host shows no text at all before it is committed: then text that can be read is committed already,
   and the key was never pressed. This proves nothing about the key and needs no proof either.
 
-**What this shows in Notepad, and what it does not.** In all 57 attempts of the self tests that were kept, letters that
-Microsoft Pinyin was still composing were not in the text that the tool read back. That was tested. That the input
-method keeps an Enter key there was not: the tool presses it only after text, and there was none, so no Enter key was
-ever sent to Notepad during a composition. What is known about the key comes from Visual Studio Code alone. So a verdict
-in `notepad` rests on this, that whatever can be read there is committed, and not on the key. The key is pressed in every
-attempt all the same. Without a new line after it the attempt stays 判不了, but a new line proves little. All 57
-attempts typed the letters of 你好 without the Space that chooses the word. Other input methods, and words that are
-already converted, were not tried in this host.
+**What this shows in Notepad, and what it does not.** In all 57 attempts of the 19 self tests that were kept before
+version 12, and in every one since, letters that Microsoft Pinyin was still composing were not in the text that the
+tool read back. That was tested. That the input method keeps an Enter key there was not: the tool presses it only
+after text, and there was none, so no Enter key was ever sent to Notepad during a composition. What is known about the
+key comes from Visual Studio Code alone. So a verdict in `notepad` rests on this, that whatever can be read there is
+committed, and not on the key. The key is pressed all the same, in every attempt whose text has come and settled.
+Without a new line after it the attempt stays 判不了, but a new line proves little. All of these attempts typed the
+letters of 你好 without the Space that chooses the word. Other input methods, and words that are already converted, were
+not tried in this host.
 
 In every self test that was kept Visual Studio Code was the first kind and the older Notepad the second. The Notepad
 of Windows 11 may be either. The second outcome is also what a host of the first kind shows when its text is late, and

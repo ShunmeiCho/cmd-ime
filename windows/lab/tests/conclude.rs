@@ -20,11 +20,14 @@ const CELLS: [(&str, &str, &str); 6] = [
     ("A-terminal", "terminal", "刚打过拉丁字母"),
 ];
 
+type Edit<'a> = &'a dyn Fn(&mut Files);
+
 /// The files of one run, before they are written.
 struct Files {
     about: Value,
     begun: bool,
-    tested: Vec<&'static str>,
+    /// The self tests that came to an end, with the exit code that was written down.
+    tested: Vec<(&'static str, Value)>,
     selftest: Value,
     attempts: Vec<Attempt>,
     /// Goes into the raw file as it is, before the attempt with this index.
@@ -132,17 +135,18 @@ fn protocol_text() -> String {
 impl Files {
     fn new(number: usize) -> Files {
         let title = |number: usize| format!("MEASUREMENT {number} of at most 3 on the registered commit {COMMIT}");
-        let earlier = (1..number).map(|before| json!({"run": format!("10{before}"), "title": title(before)}));
+        let earlier =
+            (1..number).map(|before| json!({"run": format!("10{before}"), "title": title(before), "began": true}));
         let of_cell = |(cell, host, state)| vec![Attempt { cell, host, state, end: good(host) }; 30];
         let sentinels = HOSTS.iter().flat_map(|host| [sentinel(host, "other-window"), sentinel(host, "same-app")]);
         Files {
             about: json!({
                 "what": "measurement", "number": number.to_string(), "registered": COMMIT, "commit": COMMIT,
-                "protocol": "7", "run": format!("10{number}"), "attempt": "1", "machine": MACHINE, "refused": [],
+                "protocol": "7", "run": format!("10{number}"), "attempt": "1", "machine": MACHINE,
                 "earlier": earlier.collect::<Vec<_>>()
             }),
             begun: true,
-            tested: HOSTS.to_vec(),
+            tested: HOSTS.map(|host| (host, json!(0))).to_vec(),
             selftest: json!({
                 "machine": MACHINE, "lab": EXE, "interactive": true,
                 "sentinels": sentinels.collect::<Vec<_>>(), "calibrations": HOSTS.map(calibration)
@@ -169,6 +173,11 @@ impl Files {
             self.selftest[list].as_array_mut().unwrap().retain(|row| row["host"] != host);
         }
         self.attempts.retain(|attempt| attempt.host != host);
+        self.ended(host, json!(1));
+    }
+
+    fn ended(&mut self, host: &str, code: Value) {
+        self.tested.iter_mut().filter(|(name, _)| *name == host).for_each(|(_, exit)| *exit = code.clone());
     }
 
     fn write(&self, folder: &Folder) {
@@ -178,7 +187,9 @@ impl Files {
             return;
         }
         folder.write("begun.json", json!({"begun": PASSED_AT, "exe": EXE.to_uppercase()}).to_string());
-        let commands = self.tested.iter().map(|host| json!({"did": format!("selftest {host}"), "exit": 0}).to_string());
+        let command =
+            |(host, exit): &(&str, Value)| json!({"did": format!("selftest {host}"), "exit": exit}).to_string();
+        let commands = self.tested.iter().map(command);
         folder.write("commands.jsonl", commands.collect::<Vec<_>>().join("\n") + "\n");
         folder.write("selftest-aa11bb22.json", self.selftest.to_string());
         let mut lines = Vec::new();
@@ -189,7 +200,8 @@ impl Files {
             let id = format!("a{index}");
             lines.push(with(start_row(&id, cell, "甲", host, index as u32), "state", json!(state)).to_string());
             if let Some((raw, typing)) = end {
-                lines.push(end_row(&id, cell, raw.clone(), (typing, "成功", "是目标")).to_string());
+                let state_read = if raw["pre"]["mode"] == "读不到" { "读不全" } else { "是目标" };
+                lines.push(end_row(&id, cell, raw.clone(), (typing, "成功", state_read)).to_string());
             }
         }
         folder.write("attempts/b1.jsonl", lines.join("\n") + "\n");
@@ -232,7 +244,7 @@ impl Said {
 
 fn conclude(one: bool, folders: &[&Folder]) -> Said {
     let out = folders[0].path("conclusions.json");
-    let _ = fs::remove_file(&out);
+    fs::write(&out, "{\"next\": \"of an earlier call\"}").unwrap();
     let mut command = Command::new(env!("CARGO_BIN_EXE_conclude"));
     command.args(one.then_some("--one")).args(["--out", &out, &folders[0].path("PROTOCOL.md")]);
     let Output { status, stdout, stderr } = command.args(folders.iter().map(|folder| &folder.0)).output().unwrap();
@@ -242,8 +254,8 @@ fn conclude(one: bool, folders: &[&Folder]) -> Said {
 }
 
 /// One run after the other, each changed by its own function.
-fn runs(name: &str, edits: &[&dyn Fn(&mut Files)]) -> Vec<Folder> {
-    let run = |(index, edit): (usize, &&dyn Fn(&mut Files))| {
+fn runs(name: &str, edits: &[Edit]) -> Vec<Folder> {
+    let run = |(index, edit): (usize, &Edit)| {
         let folder = Folder::new(&format!("conclude-{name}-{}", index + 1));
         let mut files = Files::new(index + 1);
         edit(&mut files);
@@ -253,7 +265,7 @@ fn runs(name: &str, edits: &[&dyn Fn(&mut Files)]) -> Vec<Folder> {
     edits.iter().enumerate().map(run).collect()
 }
 
-fn over_all(name: &str, edits: &[&dyn Fn(&mut Files)]) -> Said {
+fn over_all(name: &str, edits: &[Edit]) -> Said {
     conclude(false, &runs(name, edits).iter().collect::<Vec<_>>())
 }
 
@@ -324,6 +336,12 @@ fn text_that_is_late_with_any_pair_takes_away_what_no_text_shows() {
     assert_eq!(first_preset("half", &late(1500)).lowered(0), Vec::<String>::new());
     let said = first_preset("late", &late(1501));
     assert_eq!((said.code, said.lowered(0)), (1, of_lab.clone()), "{}", said.out);
+    // Its first letter came in time, and the rest did not.
+    let in_part = first_preset("in-part", &|trial| {
+        late(1501)(trial);
+        trial["reads"].as_array_mut().unwrap().insert(0, read_at(100, "п"));
+    });
+    assert_eq!(in_part.lowered(0), of_lab, "{}", in_part.out);
     let never = first_preset("never", &|trial| (trial["reads"], trial["typing"]) = (reads(""), json!("没出字")));
     assert_eq!(never.lowered(0), of_lab, "{}", never.out);
     // It broke off at the baseline, and the keys were not sent.
@@ -456,18 +474,73 @@ fn a_finding_does_not_hide_that_attempts_are_missing() {
     assert!(said.out.ends_with("lacking: A-terminal: attempts\n"), "{}", said.out);
 }
 
+/// The second focus test did not notice. The tool writes that down, and does nothing more in any host.
+fn astray(files: &mut Files) {
+    files.selftest["sentinels"][1]["after"] = json!("do not touchn");
+    HOSTS.iter().for_each(|host| files.ended(host, json!(1)));
+    files.attempts.clear();
+}
+
+/// The tool gives up on a cell once a quarter more than its attempts gave nothing.
+#[test]
+fn a_cell_that_used_up_its_attempts_lacks_them_all_the_same() {
+    let used_up = |files: &mut Files| {
+        files.come_out("A-terminal", &[failed("terminal")]);
+        for _ in 0..8 {
+            files.attempts.push(Attempt {
+                cell: "A-terminal",
+                host: "terminal",
+                state: "刚打过拉丁字母",
+                end: no_text(),
+            });
+        }
+        files.come_out("A-terminal", &vec![no_text(); 9]);
+        files.come_out("A-terminal", &[failed("terminal")]);
+    };
+    let said = over_all("used-up", &[&used_up]);
+    assert_eq!((said.code, said.wide("A-terminal").as_str()), (1, "测到了"), "{}{}", said.out, said.err);
+    assert!(said.out.contains("lacking: A-terminal: attempts\n"), "{}", said.out);
+}
+
+/// Over several runs as well as in one.
+#[test]
+fn a_failure_whose_state_is_not_known_leaves_strict_open_in_every_run() {
+    let unread = |files: &mut Files| {
+        let (mut raw, typing) = failed("lab").unwrap();
+        raw["pre"]["mode"] = json!("读不到");
+        files.come_out("A-lab", &[Some((raw, typing))]);
+    };
+    let said = over_all("unread", &[&without_vscode, &unread]);
+    let cell = &said.all["cells"][0];
+    assert_eq!([&cell["cell"], &cell["wide"]], ["A-lab", "测到了"], "{}{}", said.out, said.err);
+    assert_eq!(cell["strict"], "测不了，第 2 次运行里宽测到了，严没有结论", "{}", said.out);
+}
+
 #[test]
 fn a_failed_focus_test_takes_away_every_run() {
-    let astray = |files: &mut Files| {
-        files.selftest["sentinels"][3]["after"] = json!("do not touchn");
-        files.attempts.clear();
+    // Nobody knows what came out when nothing was written down after it, when it was ended by force, when it did not
+    // even start, or when it says that all is well and its focus tests are not there.
+    let ended = |code: Value| {
+        move |files: &mut Files| {
+            files.leave_out("terminal");
+            files.ended("terminal", code.clone());
+        }
     };
-    // It broke off for good, and nobody wrote down what had come out.
     let killed = |files: &mut Files| {
         files.leave_out("terminal");
         files.tested.pop();
     };
-    for (name, edit) in [("astray", &astray as &dyn Fn(&mut Files)), ("killed", &killed)] {
+    let (forced, crashed, no_code, nothing_kept) =
+        (ended(json!(-1073741510)), ended(json!(101)), ended(json!(null)), ended(json!(0)));
+    let edits: [(&str, Edit); 6] = [
+        ("astray", &astray),
+        ("killed", &killed),
+        ("forced", &forced),
+        ("crashed", &crashed),
+        ("no-code", &no_code),
+        ("nothing-kept", &nothing_kept),
+    ];
+    for (name, edit) in edits {
         let first = |files: &mut Files| {
             files.leave_out("vscode");
             files.come_out("A-lab", &[failed("lab")]);
@@ -484,6 +557,76 @@ fn a_failed_focus_test_takes_away_every_run() {
 }
 
 #[test]
+fn a_test_that_broke_off_by_itself_is_no_failure() {
+    for code in [1, 3, 4, 5] {
+        let edit = |files: &mut Files| {
+            files.leave_out("vscode");
+            files.ended("vscode", json!(code));
+        };
+        let said = over_all("broke-off", &[&edit]);
+        assert_eq!((said.code, said.wide("A-lab").as_str(), &said.all["next"]), (1, "没测到", &json!("run 2")));
+    }
+}
+
+/// Whatever file of an archive is lost, or is not whole, no cell gets a conclusion by it, and no run is asked for that
+/// was ruled out.
+#[test]
+fn what_is_lost_from_an_archive_never_says_more() {
+    let nothing_typed = |files: &mut Files| files.attempts.clear();
+    let edits: [(&str, Edit); 4] =
+        [("whole", &as_it_is), ("short", &without_vscode), ("astray", &astray), ("nothing", &nothing_typed)];
+    let files =
+        ["run.json", "begun.json", "commands.jsonl", "selftest-aa11bb22.json", "attempts/b1.jsonl", "summary.json"];
+    let concluded = |said: &Said| {
+        let cells = said.all["cells"].as_array().cloned().unwrap_or_default();
+        let closed = cells.iter().filter(|cell| !cell["wide"].as_str().unwrap().starts_with("测不了"));
+        closed.map(|cell| cell["cell"].to_string()).collect::<Vec<_>>()
+    };
+    let no_more = |said: &Said| said.all["next"].as_str().unwrap().starts_with("no further run");
+    for (name, edit) in edits {
+        let folders = runs(&format!("lost-{name}"), &[&without_vscode, edit]);
+        let all = folders.iter().collect::<Vec<_>>();
+        let before = conclude(false, &all);
+        assert_ne!(before.code, 2, "{name}: {}", before.err);
+        for file in files {
+            let whole = folders[1].read(file);
+            let lines = whole.lines().collect::<Vec<_>>();
+            let all_but_one = lines[..lines.len().saturating_sub(1)].join("\n") + "\n";
+            let half = whole.chars().take(whole.chars().count() / 2).collect::<String>();
+            let left = [None, Some(String::new()), Some(half), Some(all_but_one), Some("[]\n".into())];
+            for left in left.into_iter().filter(|left| left.as_ref() != Some(&whole)) {
+                let what = format!("{name}, {file} is {:?}", left.as_ref().map(|left| left.len()));
+                match &left {
+                    None => fs::remove_file(folders[1].0.join(file)).unwrap(),
+                    Some(left) => folders[1].write(file, left),
+                }
+                let after = conclude(false, &all);
+                if after.code != 2 {
+                    let known = concluded(&before);
+                    assert_eq!(after.code, 1, "{what}: {}", after.out);
+                    assert!(concluded(&after).iter().all(|cell| known.contains(cell)), "{what}: {}", after.out);
+                    assert!(no_more(&after) || !no_more(&before), "{what}: {}", after.out);
+                }
+            }
+            folders[1].write(file, &whole);
+        }
+    }
+}
+
+#[test]
+fn a_run_that_was_taken_away_does_not_show_that_the_attempts_were_made() {
+    let broke_off = |files: &mut Files| {
+        files.leave_out("vscode");
+        files.attempts.retain(|attempt| attempt.cell != "C-lab-fresh");
+        files.attempts.push(Attempt { cell: "C-lab-fresh", host: "lab", state: "没打过", end: failed("lab") });
+    };
+    let late = |files: &mut Files| files.attempts[29].end = no_text();
+    let said = over_all("made", &[&broke_off, &late]);
+    assert_eq!((said.code, said.wide("C-lab-fresh").as_str()), (1, "测到了"), "{}", said.out);
+    assert!(said.out.ends_with("lacking: C-lab-fresh: attempts\n"), "{}", said.out);
+}
+
+#[test]
 fn no_run_can_be_left_out_or_stand_in_for_another() {
     let all = runs("chain", &[&without_vscode, &without_vscode, &as_it_is]);
     let [one, two, three] = all.as_slice() else { panic!() };
@@ -494,14 +637,14 @@ fn no_run_can_be_left_out_or_stand_in_for_another() {
     conclude(false, &[two, one, three]).refuses("in the order");
     conclude(false, &[one, one]).refuses("in the order");
 
-    // A re-run is refused under the number of the run that it repeats.
+    // A re-run types nothing, and it does not stand in for the run that it repeats, neither between two nor at the end.
     let rerun = Folder::new("conclude-chain-rerun");
     let mut files = Files::new(2);
-    (files.about["attempt"], files.about["refused"], files.begun) = (json!("2"), json!(["a re-run"]), false);
+    (files.about["attempt"], files.begun) = (json!("2"), false);
     files.write(&rerun);
-    conclude(false, &[one, &rerun, three]).refuses("there is no archive of run 102");
-    assert_eq!(conclude(false, &[one, two, &rerun, three]).code, 0);
-    over_all("rerun", &[&|files: &mut Files| files.about["attempt"] = json!("2")]).refuses("is a re-run");
+    conclude(false, &[one, &rerun, three]).refuses("run 102 is a re-run");
+    conclude(false, &[one, &rerun]).refuses("run 102 is a re-run");
+    over_all("rerun", &[&|files: &mut Files| files.about["attempt"] = json!("2")]).refuses("run 101 is a re-run");
 }
 
 #[test]
@@ -511,7 +654,8 @@ fn the_order_is_the_one_in_which_the_runs_were_started() {
         &[
             &|files: &mut Files| {
                 files.leave_out("vscode");
-                files.about["earlier"] = json!([{"run": "102", "title": format!("MEASUREMENT 2 {COMMIT}")}]);
+                files.about["earlier"] =
+                    json!([{"run": "102", "title": format!("MEASUREMENT 2 {COMMIT}"), "began": true}]);
             },
             &|files: &mut Files| files.about["earlier"] = json!([]),
         ],
@@ -523,7 +667,11 @@ fn the_order_is_the_one_in_which_the_runs_were_started() {
 fn there_is_no_run_after_the_last_one() {
     let found = |files: &mut Files| files.come_out("A-lab", &[failed("lab")]);
     over_all("more", &[&as_it_is, &found]).refuses("although every cell was concluded before it");
-    let four: [&dyn Fn(&mut Files); 4] = [&without_vscode; 4];
+    // What it found is listed all the same, and what an earlier call wrote is gone.
+    let refused = over_all("more", &[&as_it_is, &found]);
+    assert!(refused.out.contains("A-lab: wide 测到了 (1 of 30)"), "{}", refused.out);
+    assert_eq!(refused.all, Value::Null);
+    let four: [Edit; 4] = [&without_vscode; 4];
     over_all("four", &four).refuses("number 1, 2 and 3");
     let said = over_all("three", &four[..3]);
     assert_eq!((said.code, &said.all["next"]), (1, &json!("no further run, there were 3")));
@@ -540,22 +688,23 @@ fn a_run_of_another_commit_or_protocol_or_a_rehearsal_is_not_taken() {
 }
 
 #[test]
-fn what_did_not_begin_takes_no_number_and_concludes_nothing() {
-    let refused = |files: &mut Files| {
-        (files.begun, files.about["refused"]) = (false, json!(["the measurement before it has not ended"]));
-    };
+fn what_did_not_begin_takes_no_number_and_is_not_asked_for() {
+    let folder = &runs("refused", &[&|files: &mut Files| files.begun = false])[0];
     for one in [false, true] {
-        let said = conclude(one, &runs("refused", &[&refused]).iter().collect::<Vec<_>>());
-        assert_eq!(said.code, 1, "{}", said.out);
-        assert!(said.out.ends_with("lacking: no run has begun\n"), "{}", said.out);
+        conclude(one, &[folder]).refuses("does not say that it began");
     }
-    let folders = runs("refused-first", &[&refused, &|files: &mut Files| files.about["number"] = json!("1")]);
-    let said = conclude(false, &folders.iter().collect::<Vec<_>>());
-    // The refused one was started before it and is no run that began, so the next one is still the first.
+    // The build failed before it, so there is no archive of it at all.
+    let first = |began: bool| {
+        move |files: &mut Files| {
+            let title = format!("MEASUREMENT 1 of at most 3 on the registered commit {COMMIT}");
+            files.about["earlier"] = json!([{"run": "90", "title": title, "began": began}]);
+        }
+    };
+    let said = over_all("first-to-begin", &[&first(false)]);
     assert_eq!(said.code, 0, "{}{}", said.out, said.err);
-
-    fs::write(folders[0].0.join("attempts/b1.jsonl"), "").unwrap();
-    conclude(false, &folders.iter().collect::<Vec<_>>()).refuses("does not say that it began");
+    assert!(said.out.contains("before it, run 90: MEASUREMENT 1 of at most 3"), "{}", said.out);
+    assert!(said.out.contains("; did not begin and takes no number\n"), "{}", said.out);
+    over_all("first-to-begin", &[&first(true)]).refuses("there is no archive of run 90");
 }
 
 #[test]

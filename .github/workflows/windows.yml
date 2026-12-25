@@ -525,15 +525,22 @@ jobs:
           $null = New-Item -ItemType Directory -Force "$env:FOLDER/attempts"
           $counts = $env:WHAT -ceq 'measurement'
           $version = (((Get-Content $env:PROTOCOL -Raw) -split '(?m)^```(?:json)?\r?$')[1] | ConvertFrom-Json).version
-          # Whoever draws the conclusions needs the archive of every one of these; conclude asks for it.
+          # Whoever draws the conclusions needs the archive of every one of these that began; conclude asks for it.
           $list = gh run list --repo $env:GITHUB_REPOSITORY --workflow windows.yml --event workflow_dispatch --limit 200 --json databaseId,displayTitle,status,conclusion
           if ($LASTEXITCODE -ne 0) { 'REFUSED: the runs before this one cannot be listed'; exit 1 }
           $earlier = @($list | ConvertFrom-Json | Where-Object { $_.displayTitle -clike 'MEASUREMENT *' -and "$($_.databaseId)" -ne $env:GITHUB_RUN_ID } |
-            ForEach-Object { [ordered]@{ run = "$($_.databaseId)"; title = $_.displayTitle; status = $_.status; conclusion = $_.conclusion } })
+            ForEach-Object {
+              # Its first attempt, because a re-run types nothing.
+              $jobs = gh run view $_.databaseId --repo $env:GITHUB_REPOSITORY --attempt 1 --json jobs
+              if ($LASTEXITCODE -ne 0) { Write-Host "REFUSED: nobody knows whether run $($_.databaseId) began"; exit 1 }
+              $begin = ($jobs | ConvertFrom-Json).jobs.steps | Where-Object { $_.name -ceq 'Begin' -and $_.conclusion -ceq 'success' }
+              [ordered]@{ run = "$($_.databaseId)"; title = $_.displayTitle; status = $_.status; conclusion = $_.conclusion; began = [bool]$begin }
+            })
+          $next = 1 + @($earlier | Where-Object { $_.began -and $_.title.EndsWith($env:COMMIT) }).Count
           $wrong = @(
             if ($counts -and ($earlier | Where-Object { $_.status -ne 'completed' })) { 'the measurement before it has not ended' }
             if ($env:GITHUB_RUN_ATTEMPT -ne '1') { "this is attempt $env:GITHUB_RUN_ATTEMPT of an earlier run" }
-            if ($counts -and $env:NUMBER -cnotin '1', '2', '3') { "its number is '$env:NUMBER'" }
+            if ($counts -and ($next -gt 3 -or $env:NUMBER -cne "$next")) { "its number is '$env:NUMBER', and $next would be the next one, of 3" }
             if ($counts -and $env:COMMIT -cne $env:GITHUB_SHA) { "the registered commit is '$env:COMMIT', and this is $env:GITHUB_SHA" }
           )
           [ordered]@{
