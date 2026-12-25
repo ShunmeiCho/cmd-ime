@@ -82,13 +82,15 @@ def problems(written_sha: str, old: dict[str, Any], new: dict[str, Any]) -> list
             found.append("%s stderr says the config was unreadable" % side)
         if run["show"] is None:
             found.append("%s show printed no JSON: %r" % (side, run["stdout"][:200]))
-    if old["show"] is not None and new["show"] is not None and old["show"] != new["show"]:
+    if old["show"] is not None and new["show"] is not None:
         keys = sorted(set(old["show"]) | set(new["show"]))
-        differing = [k for k in keys if old["show"].get(k) != new["show"].get(k)]
-        for key in differing:
-            found.append("show differs at %s: old %s new %s" % (
-                key, json.dumps(old["show"].get(key), ensure_ascii=False), json.dumps(new["show"].get(key), ensure_ascii=False)
-            ))
+        for key in keys:
+            sides = [
+                json.dumps(run["show"][key], ensure_ascii=False, sort_keys=True) if key in run["show"] else "nothing"
+                for run in (old, new)
+            ]
+            if sides[0] != sides[1]:
+                found.append("show differs at %s: old %s new %s" % (key, *sides))
     return found
 
 
