@@ -1,5 +1,7 @@
 //! String rules shared by every module, matching what the Swift implementation did with Foundation.
 
+use std::collections::BTreeMap;
+
 use unicode_normalization::UnicodeNormalization;
 use unicode_segmentation::UnicodeSegmentation;
 
@@ -16,6 +18,19 @@ pub fn trim(text: &str) -> &str {
 /// mark after it.
 pub fn same(a: &str, b: &str) -> bool {
     a == b || (!(a.is_ascii() && b.is_ascii()) && a.nfd().eq(b.nfd()))
+}
+
+/// What a map holds for this text, whichever way its key is written.
+pub fn entry<'a, V>(map: &'a BTreeMap<String, V>, key: &str) -> Option<&'a V> {
+    map.iter().find(|(k, _)| same(k, key)).map(|(_, value)| value)
+}
+
+/// Puts a value in a map. A key already there keeps the way it is written.
+pub fn set_entry<V>(map: &mut BTreeMap<String, V>, key: String, value: V) {
+    match map.iter_mut().find(|(k, _)| same(k, &key)) {
+        Some((_, old)) => *old = value,
+        None => _ = map.insert(key, value),
+    }
 }
 
 /// Whether the text starts with these characters, whole ones: "cafe" does not start "café".

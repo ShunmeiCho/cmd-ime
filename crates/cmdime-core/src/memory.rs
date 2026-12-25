@@ -8,6 +8,7 @@ use crate::json::{Fields, Json, ReadResult, Writer};
 use crate::json_choice;
 use crate::model::SlotId;
 use crate::rules::{ActivationSettings, ActivationTarget, RuleTarget};
+use crate::text;
 use serde_json::Value;
 use std::collections::BTreeMap;
 
@@ -88,7 +89,7 @@ impl Json for Restore {
 /// What is in front inside an app, as far as the rules care: a browser's page or the program in a
 /// terminal's focused pane. The address itself never comes this far, only the domain of the rule
 /// that matched it.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone)]
 pub enum PageContext {
     /// It could not be read, or the focus is outside a page.
     Unknown,
@@ -96,6 +97,18 @@ pub enum PageContext {
     /// The domain or the program name of the matching rule.
     Rule(String),
 }
+
+/// Two reads of one page or program are the same whichever way its name is written.
+impl PartialEq for PageContext {
+    fn eq(&self, other: &Self) -> bool {
+        match (self, other) {
+            (PageContext::Rule(a), PageContext::Rule(b)) => text::same(a, b),
+            _ => std::mem::discriminant(self) == std::mem::discriminant(other),
+        }
+    }
+}
+
+impl Eq for PageContext {}
 
 impl Json for PageContext {
     fn read(value: &Value) -> ReadResult<Self> {
@@ -658,14 +671,14 @@ impl Tracker {
     /// target of its own, so nothing would undo what a launcher panel switched to: it gets the
     /// source from before the panel. Keep as is is left alone here too.
     fn own_target(&self, app: &str, before_panel: Option<String>) -> ActivationTarget {
-        match (self.settings.target(app, self.remembered.get(app).map(String::as_str)), before_panel) {
+        match (self.settings.target(app, text::entry(&self.remembered, app).map(String::as_str)), before_panel) {
             (ActivationTarget::None, Some(source)) if !self.settings.leaves_source_alone(app) => ActivationTarget::Source(source),
             (own, _) => own,
         }
     }
 
     pub fn forget(&mut self, app: &str) {
-        self.remembered.remove(app);
+        self.remembered.retain(|remembered, _| !text::same(remembered, app));
     }
 
     pub fn forget_all(&mut self) {
@@ -757,7 +770,7 @@ impl Tracker {
             && Some(app) != self.own_app.as_ref()
             && self.settings.uses_memory(app)
         {
-            self.remembered.insert(app.clone(), source.to_owned());
+            text::set_entry(&mut self.remembered, app.clone(), source.to_owned());
         }
     }
 

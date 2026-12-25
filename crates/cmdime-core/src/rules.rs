@@ -203,16 +203,16 @@ pub fn program_rule_for<'a>(name: &str, rules: &'a [ProgramRule]) -> Option<&'a 
 
 impl Config {
     pub fn app_rule(&self, app: &str) -> Option<&AppRule> {
-        self.app_rules.iter().find(|r| r.app == app)
+        self.app_rules.iter().find(|r| text::same(&r.app, app))
     }
 
     pub fn setting_app_rule(mut self, rule: AppRule) -> Self {
-        set_by(&mut self.app_rules, rule, |a, b| a.app == b.app);
+        set_by(&mut self.app_rules, rule, |a, b| text::same(&a.app, &b.app));
         self
     }
 
     pub fn removing_app_rule(mut self, app: &str) -> Self {
-        self.app_rules.retain(|r| r.app != app);
+        self.app_rules.retain(|r| !text::same(&r.app, app));
         self
     }
 
@@ -327,11 +327,20 @@ pub struct ActivationSettings {
     pub reads_herdr_over_ssh: bool,
 }
 
+/// Of two rules for one app the later one holds.
+fn by_app(rules: Vec<AppRule>) -> BTreeMap<String, AppRule> {
+    let mut result = BTreeMap::new();
+    for rule in rules {
+        text::set_entry(&mut result, rule.app.clone(), rule);
+    }
+    result
+}
+
 impl ActivationSettings {
     pub fn of(config: &Config) -> Self {
         ActivationSettings {
             remembers_per_app: config.remembers_per_app,
-            rules: config.app_rules.iter().map(|r| (r.app.clone(), r.clone())).collect(),
+            rules: by_app(config.app_rules.clone()),
             default_slot: config.default_slot.clone(),
             launcher_slot: config.launcher_slot(),
             restores_after_password: config.restores_after_password,
@@ -394,12 +403,12 @@ impl ActivationSettings {
 
     /// Keep as is: CmdIME never changes the input source in that app, Password Put-back included.
     pub fn leaves_source_alone(&self, app: &str) -> bool {
-        self.rules.get(app).is_some_and(|r| r.target == RuleTarget::KeepAsIs)
+        text::entry(&self.rules, app).is_some_and(|r| r.target == RuleTarget::KeepAsIs)
     }
 
     /// Whether the source used in this app is recorded. A rule decides for its own app.
     pub fn uses_memory(&self, app: &str) -> bool {
-        match self.rules.get(app) {
+        match text::entry(&self.rules, app) {
             None => self.remembers_per_app,
             Some(rule) => rule.target != RuleTarget::KeepAsIs && rule.remembers_instead,
         }
@@ -413,7 +422,7 @@ impl ActivationSettings {
         {
             return ActivationTarget::Source(source.to_owned());
         }
-        if let Some(rule) = self.rules.get(app) {
+        if let Some(rule) = text::entry(&self.rules, app) {
             return self.existing(&rule.target);
         }
         let exists = |slot: &&SlotId| self.slots.contains(*slot);
@@ -428,7 +437,7 @@ impl Json for ActivationSettings {
         let rules: Vec<AppRule> = f.or("rules", Vec::new())?;
         Ok(ActivationSettings {
             remembers_per_app: f.or("remembersPerApp", false)?,
-            rules: rules.into_iter().map(|r| (r.app.clone(), r)).collect(),
+            rules: by_app(rules),
             default_slot: f.maybe("defaultSlot")?,
             launcher_slot: f.maybe("launcherSlot")?,
             restores_after_password: f.or("restoresAfterPasswordField", false)?,

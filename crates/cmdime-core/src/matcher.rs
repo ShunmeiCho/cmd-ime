@@ -31,7 +31,7 @@ pub fn is_auxiliary(source: &InputSource) -> bool {
     let name = text::lower(&source.name);
     id == DICTATION
         || ["palette", "pressandhold", "dictation"].iter().any(|part| id.contains(part))
-        || ["palette", "emoji", "symbols", "dictation"].iter().any(|part| name.contains(part))
+        || ["palette", "emoji", "symbols", "dictation"].iter().any(|part| text::contains(&name, part))
 }
 
 pub fn is_eligible(source: &InputSource) -> bool {
@@ -74,7 +74,7 @@ pub fn find_preferred<'a>(preference: &SourcePreference, sources: &'a [InputSour
     let found = |source, tier, value: &str| Match { source: Some(source), tier, value: Some(value.to_owned()) };
 
     for id in &preference.preferred_ids {
-        if let Some(source) = eligible().find(|s| s.id == *id) {
+        if let Some(source) = eligible().find(|s| text::same(&s.id, id)) {
             return found(source, MatchTier::PreferredId, id);
         }
     }
@@ -111,7 +111,7 @@ pub fn best<'a>(slot: &SlotId, sources: &'a [InputSource], config: &Config) -> O
 /// The first slot, in slot order, whose source is the selected one, fallback matches included.
 pub fn slot_of(selected: Option<&str>, sources: &[InputSource], config: &Config) -> Option<SlotId> {
     let selected = selected?;
-    config.slots.iter().find(|s| best(&s.id, sources, config).is_some_and(|b| b.id == selected)).map(|s| s.id.clone())
+    config.slots.iter().find(|s| best(&s.id, sources, config).is_some_and(|b| text::same(&b.id, selected))).map(|s| s.id.clone())
 }
 
 /// Explains a match relative to the slot's first preferred source.
@@ -126,16 +126,12 @@ pub enum Explanation<'a> {
 pub fn explain<'a>(slot: &SlotId, sources: &'a [InputSource], config: &Config) -> Explanation<'a> {
     let result = find(slot, sources, config);
     let Some(source) = result.source else { return Explanation::Unmatched };
-    if let Some(preferred) = config.preference(slot).preferred_ids.first() {
-        if result.tier == MatchTier::PreferredId && source.id == *preferred {
-            return Explanation::Pinned;
-        }
+    match config.preference(slot).preferred_ids.first() {
+        None => Explanation::Automatic(source),
+        Some(preferred) if result.tier == MatchTier::PreferredId && result.value.as_ref() == Some(preferred) => Explanation::Pinned,
         // Later preferred ids are alternatives, not the designated one.
-        if source.id != *preferred {
-            return Explanation::UnavailablePreferred { preferred: preferred.clone(), using: source };
-        }
+        Some(preferred) => Explanation::UnavailablePreferred { preferred: preferred.clone(), using: source },
     }
-    Explanation::Automatic(source)
 }
 
 /// Whether a source fits a preference's own language and name rules.
@@ -170,7 +166,7 @@ impl Config {
     /// Puts a source first in the slot's list of preferred ones.
     pub fn pinning(mut self, source: &str, slot: &SlotId) -> Self {
         let preference = self.input_sources.entry(slot.0.clone()).or_default();
-        preference.preferred_ids.retain(|id| id != source);
+        preference.preferred_ids.retain(|id| !text::same(id, source));
         preference.preferred_ids.insert(0, source.to_owned());
         self
     }
