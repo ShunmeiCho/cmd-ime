@@ -6,7 +6,7 @@
 
 mod decimal;
 
-use cmdime_core::json::{self, Json};
+use cmdime_core::json::Json;
 use cmdime_core::model::Config;
 use cmdime_core::store;
 use serde_json::{Map, Value, json};
@@ -59,7 +59,7 @@ fn value(name: &str) -> Value {
 }
 
 /// What reading a sample and writing it back gives: the settings and the text of the file.
-fn written(name: &str) -> json::ReadResult<(Value, String)> {
+fn written(name: &str) -> Result<(Value, String), String> {
     let file = bytes(name);
     let (config, _) = store::read(&file)?;
     Ok((config.write(), store::save(&config, Some(&file)).0))
@@ -328,6 +328,21 @@ fn numbers_compare_to_the_last_digit() {
         ("9007199254740992", "9007199254740993.0"),
     ] {
         assert!(!same(a, b), "{a} {b}");
+    }
+}
+
+/// The place of the point is a sum, and in 64 bits the sum of these comes out the other way round.
+#[test]
+fn numbers_compare_whatever_the_exponent() {
+    let same = |a: &str, b: &str| same(&serde_json::from_str(a).unwrap(), &serde_json::from_str(b).unwrap());
+    let (most, least) = (i64::MAX, i64::MIN);
+    assert!(same(&format!("10e{}", most - 1), &format!("1e{most}")));
+    assert!(!same(&format!("1e{most}"), &format!("0.1e{least}")));
+    assert!(!same(&format!("12e{most}"), &format!("0.12e{}", least + 1)));
+    let far = format!("1e{}", i128::MAX);
+    let further = format!("1e{}0", i128::MAX);
+    for beyond in [&far, &further] {
+        assert!(std::panic::catch_unwind(|| same(beyond, beyond)).is_err(), "{beyond}");
     }
 }
 

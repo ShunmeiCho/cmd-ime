@@ -114,6 +114,12 @@ impl Call<'_> {
     }
 }
 
+/// The settings as they came from a file: with everything the file holds, or, for a platform that has no
+/// place for what this build cannot read, without that (`knownOnly`).
+fn settings(call: &Call<'_>, config: Config) -> ReadResult<Value> {
+    Ok(if call.fields.or("knownOnly", false)? { config.known_only() } else { config }.write())
+}
+
 fn changed(config: Config) -> Answer {
     Ok(json!({ "config": config.write() }))
 }
@@ -156,8 +162,11 @@ const FUNCTIONS: &[(&str, Function)] = &[
     // The settings file
     ("config.default", |_| Ok(Config::default().write())),
     ("config.read", |c| {
-        let (config, unread) = Config::read_counting(&c.need("config")?)?;
-        Ok(json!({ "config": config.write(), "unreadableBindings": unread }))
+        let (config, unread) = match c.raw {
+            Some(file) => store::read(file).map_err(|reason| Fail { kind: "unreadableFile", about: Value::String(reason) })?,
+            None => Config::read_counting(&c.need("config")?)?,
+        };
+        Ok(json!({ "config": settings(c, config)?, "unreadableBindings": unread }))
     }),
     ("config.migrated", |c| changed(c.config()?.migrated())),
     ("config.open", |c| {
@@ -165,7 +174,7 @@ const FUNCTIONS: &[(&str, Function)] = &[
             Opened::FirstRun(config) => json!({ "kind": "firstRun", "config": config.write() }),
             Opened::Loaded { config, migrated_from, unread_bindings } => json!({
                 "kind": "loaded",
-                "config": config.write(),
+                "config": settings(c, config)?,
                 "migratedFrom": migrated_from.write(),
                 "unreadableBindings": unread_bindings,
             }),
@@ -186,7 +195,7 @@ const FUNCTIONS: &[(&str, Function)] = &[
         Ok(match store::reload(c.raw, &c.need("applied")?) {
             Reloaded::Unchanged => json!({ "kind": "unchanged" }),
             Reloaded::Apply { config, unread_bindings } => {
-                json!({ "kind": "apply", "config": config.write(), "unreadableBindings": unread_bindings })
+                json!({ "kind": "apply", "config": settings(c, config)?, "unreadableBindings": unread_bindings })
             }
             Reloaded::Unreadable(reason) => json!({ "kind": "unreadable", "reason": reason }),
         })
@@ -195,7 +204,9 @@ const FUNCTIONS: &[(&str, Function)] = &[
         Ok(match store::import(c.raw.unwrap_or_default()) {
             Imported::TooNew(version) => json!({ "kind": "tooNew", "version": version, "supported": CURRENT_VERSION }),
             Imported::Unreadable(reason) => json!({ "kind": "unreadable", "reason": reason }),
-            Imported::Ready { config, text } => json!({ "kind": "ready", "config": config.write(), "text": text }),
+            Imported::Ready { config, text, unread_bindings } => {
+                json!({ "kind": "ready", "config": settings(c, config)?, "text": text, "unreadableBindings": unread_bindings })
+            }
         })
     }),
     // Slots

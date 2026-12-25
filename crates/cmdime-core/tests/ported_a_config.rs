@@ -776,7 +776,7 @@ mod settings_transfer_tests {
     /// Imports the file an export copied, and gives back the settings the import writes.
     fn imported(exported: &Config) -> Config {
         match store::import(saved(exported).as_bytes()) {
-            Imported::Ready { config, text } => {
+            Imported::Ready { config, text, .. } => {
                 assert_eq!(config, super::config(&text), "the settings handed back are the ones written");
                 config
             }
