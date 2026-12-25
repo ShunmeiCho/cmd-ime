@@ -56,7 +56,7 @@ private extension EventTapMonitor {
     }
 
     func updateConfig(_ config: SwitcherConfig, sources: [InputSourceInfo]) {
-        switcher.updateConfig(config, sources: sources)
+        switcher.updateConfig(config, scan: InputSourceRefreshResult(sources: sources, listedBefore: nil, fallbackReason: nil))
     }
 
     func requestSwitch(to source: InputSourceInfo, reportingAs role: InputRole?) {

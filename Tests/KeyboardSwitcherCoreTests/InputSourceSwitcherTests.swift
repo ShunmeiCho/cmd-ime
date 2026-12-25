@@ -121,7 +121,10 @@ final class InputSourceSwitcherTests: XCTestCase {
         let switcher = switcher(sources)
         let first = listener(switcher)
         try first.start()
-        switcher.updateConfig(switcher.config, sources: [RememberingSources.abc, RememberingSources.pinyin, added])
+        switcher.updateConfig(switcher.config, scan: InputSourceRefreshResult(
+            sources: [RememberingSources.abc, RememberingSources.pinyin, added],
+            listedBefore: Set(try sources.listInputSources().map(\.id)), fallbackReason: nil
+        ))
         first.stop()
 
         let resumed = listener(switcher)

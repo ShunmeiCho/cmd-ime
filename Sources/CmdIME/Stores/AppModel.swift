@@ -470,7 +470,6 @@ final class AppModel: ObservableObject {
         refreshCurrentRole()
         indicatorOccasions.update()
         sourceChangeObserver = InputSourceChangeObserver { [weak self] in
-            self?.switcher.sourcesChanged()
             Task { await self?.refreshSources() }
         }
         // The coordinator names its retained settings window "CmdIME". Observe
@@ -505,7 +504,7 @@ final class AppModel: ObservableObject {
         }
     }
 
-    private func apply(scanned: [InputSourceInfo], isFreshSnapshot: Bool = false) {
+    private func apply(scanned: [InputSourceInfo], scan: InputSourceRefreshResult? = nil) {
         let previous = sources
         sources = scanned
         if hasSourceBaseline {
@@ -518,8 +517,8 @@ final class AppModel: ObservableObject {
         }
         hasSourceBaseline = true
         reconcileNewSources()
-        if isFreshSnapshot {
-            switcher.updateConfig(config, sources: scanned)
+        if let scan {
+            switcher.updateConfig(config, scan: scan)
         } else {
             switcher.updateConfig(config)
         }
@@ -546,7 +545,7 @@ final class AppModel: ObservableObject {
         do {
             let result = try await inputSources.refreshedInputSources(using: Self.scannerURL)
             guard generation == sourceRefreshGeneration else { return false }
-            apply(scanned: result.sources, isFreshSnapshot: result.fallbackReason == nil)
+            apply(scanned: result.sources, scan: result)
             guard announce else { return true }
             sourceRefreshMessage = result.fallbackReason == nil
                 ? String(localized: "Updated - \(selectableSources.count) input sources")
