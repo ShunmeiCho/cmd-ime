@@ -1,0 +1,13 @@
+diff --git a/Sources/KeyboardSwitcherCore/Core/CoreBridge.swift b/Sources/KeyboardSwitcherCore/Core/CoreBridge.swift
+index d998c98..7ab49cc 100644
+--- a/Sources/KeyboardSwitcherCore/Core/CoreBridge.swift
++++ b/Sources/KeyboardSwitcherCore/Core/CoreBridge.swift
+@@ -107,7 +107,7 @@ enum CoreFaults {
+         #endif
+         lock.withLock { noted = noted ?? fault }
+         #if DEBUG
+-        assert(!isUnderTest || standIn != nil, "the core did not answer \(function): \(reason)")
++        assert(standIn != nil, "the core did not answer \(function): \(reason)")
+         #endif
+         return fault
+     }
