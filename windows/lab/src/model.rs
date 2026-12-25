@@ -180,6 +180,8 @@ pub enum SourceKind {
 pub type Reading = BTreeMap<String, String>;
 
 pub const UNREAD: &str = "读不到";
+/// What the own test window writes into `composition` when it loses the focus, however soon it is back.
+pub const FOCUS_LOST: &str = "focus_lost";
 
 pub fn reading(hkl: Option<String>, tsf: Option<String>, mode: Option<String>) -> Reading {
     let named = [("hkl", hkl), ("tsf", tsf), ("mode", mode)];

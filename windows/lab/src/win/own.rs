@@ -38,7 +38,7 @@ use windows::core::{PCWSTR, w};
 use super::sources::{Sources, hkl_text, layout_of};
 use super::windows_on_screen::child_of;
 use super::{handle, run_messages, start_com, wide, window};
-use crate::model::{Reading, reading};
+use crate::model::{FOCUS_LOST, Reading, reading};
 
 pub const CLASS: &str = "CmdImeLabWindow";
 const REQUEST: u32 = WM_APP + 1;
@@ -252,7 +252,7 @@ unsafe extern "system" fn edit_procedure(
         }
         WM_KEYDOWN => note(json!({"kind": "key", "vk": format!("0x{:02x}", wparam.0), "hkl": hkl()})),
         WM_CHAR => note(json!({"kind": "char", "code": format!("0x{:04x}", wparam.0)})),
-        WM_KILLFOCUS => note(json!({"kind": "focus_lost"})),
+        WM_KILLFOCUS => note(json!({"kind": FOCUS_LOST})),
         WM_SETFOCUS => note(json!({"kind": "focus_gained"})),
         _ => {}
     }
@@ -318,6 +318,7 @@ fn edit_text(edit: HWND) -> String {
 }
 
 fn renew(top: HWND, old: HWND) -> Value {
+    let noted = with_ui(|ui| ui.log.len()).unwrap_or_default();
     // SAFETY: both windows belong to this thread.
     let _ = unsafe { DestroyWindow(old) };
     match create_edit(top, "") {
@@ -328,6 +329,8 @@ fn renew(top: HWND, old: HWND) -> Value {
             });
             // SAFETY: the control was just created.
             let _ = unsafe { SetFocus(Some(edit)) };
+            // The focus went from the old control to the new one, not away.
+            with_ui(|ui| ui.log.truncate(noted));
             json!({"top": handle(top), "edit": handle(edit)})
         }
         Err(error) => json!({"error": error}),

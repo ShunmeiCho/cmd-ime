@@ -4,17 +4,9 @@
 use serde_json::Value;
 
 use crate::clock::Stamp;
-use crate::judge::{normalise, settled_text, starts_new_line};
+use crate::judge::{lost_focus, normalise, settled_text, starts_new_line};
 use crate::model::{Call, FocusCheck, Path, Raw, ReadBack, Reading, Start, known, reading};
 use crate::protocol::{Pair, Protocol, scan_code};
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Depth {
-    /// Window, focused control and document name: cheap enough to look all the time while waiting.
-    Quick,
-    /// Also the focused element inside the window. No key is pressed on less.
-    Full,
-}
 
 /// Where the next key would go.
 #[derive(Clone, Debug, PartialEq)]
@@ -50,7 +42,7 @@ pub trait Desk {
     fn interactive(&mut self) -> bool;
     /// Whether the target window has more rights than the tool, in the words of the model.
     fn permission(&mut self) -> String;
-    fn focus(&mut self, depth: Depth) -> Focus;
+    fn focus(&mut self) -> Focus;
     /// Presses and releases one key in a single injection; returns the events inserted.
     fn press(&mut self, scan: u16) -> u32;
     /// The switch under test.
@@ -63,7 +55,8 @@ pub trait Desk {
     fn read(&mut self) -> Result<String, Unread>;
     /// None for an application that does not say.
     fn commit(&mut self) -> Result<Option<Commit>, Unread>;
-    /// Composition messages since the last call; None for an application that does not report them.
+    /// What the window noted since the last call: composition messages, and that it lost the focus. None for
+    /// an application that does not report them.
     fn composition(&mut self) -> Option<Vec<Value>>;
     /// Replaces the text field by one that was never typed into.
     fn renew(&mut self) -> Result<(), String>;
@@ -121,7 +114,7 @@ fn run(desk: &mut dyn Desk, protocol: &Protocol, trial: &Trial, continues: bool)
     };
     let mut run = Run { desk, protocol, trial, continues, raw };
     run.raw.permission = Some(run.desk.permission());
-    run.raw.composition = run.desk.composition().map(|_| Vec::new());
+    run.raw.composition = run.desk.composition();
     run.whole()?;
     Ok(run.raw)
 }
@@ -142,18 +135,15 @@ const PREPARE_US: u64 = 500_000;
 
 impl Run<'_> {
     fn whole(&mut self) -> Result<(), Halt> {
-        self.check("start", Depth::Full)?;
+        self.check("start")?;
         let Some(before) = self.prepare()? else { return Ok(()) };
-        // The baseline may have composed too.
-        self.desk.composition();
-
         let switched = self.switch()?;
         self.wait_until("delay", switched.after(u64::from(self.trial.delay_ms) * 1000))?;
         self.raw.pre = Some(self.state());
         self.type_probe()?;
         self.read_back(&before)?;
         self.raw.post = Some(self.state());
-        self.check("end", Depth::Full)?;
+        self.check("end")?;
         self.clean_up()
     }
 
@@ -166,19 +156,25 @@ impl Run<'_> {
         state
     }
 
-    /// Stops for a person first, then for a lost focus. Nothing is pressed without passing here.
-    fn check(&mut self, step: &str, depth: Depth) -> Result<(), Halt> {
-        self.look(step, depth, None)
+    /// Where the focus is, and, where the window can tell, whether it was away since the last check. Nothing
+    /// is pressed without passing here.
+    fn check(&mut self, step: &str) -> Result<(), Halt> {
+        if let Some(noted) = self.desk.composition() {
+            self.raw.composition.get_or_insert_default().extend(noted);
+        }
+        let away = self.raw.composition.as_deref().is_some_and(lost_focus);
+        self.look(step, away.then(|| "the window lost the focus since the last check".into()))
     }
 
-    /// A focus that was found elsewhere counts as lost, also when it is back by now.
-    fn look(&mut self, step: &str, depth: Depth, found: Option<String>) -> Result<(), Halt> {
-        if let Some(why) = self.desk.human() {
-            return Err(Halt::Human(why));
-        }
-        let Focus { window, control, document, problem } = self.desk.focus(depth);
+    /// Stops for a person first, then for a lost focus. One that was found elsewhere counts as lost, also when
+    /// it is back by now.
+    fn look(&mut self, step: &str, found: Option<String>) -> Result<(), Halt> {
+        self.nobody()?;
+        let Focus { window, control, document, problem } = self.desk.focus();
         let problem = found.or(problem);
         let time = Some(self.desk.now());
+        // The other program may have taken its time to answer.
+        self.nobody()?;
         let check = FocusCheck {
             step: Some(step.into()),
             ok: Some(problem.is_none()),
@@ -195,12 +191,16 @@ impl Run<'_> {
         }
     }
 
+    fn nobody(&mut self) -> Result<(), Halt> {
+        self.desk.human().map_or(Ok(()), |why| Err(Halt::Human(why)))
+    }
+
     /// What the document answered; None when it could not be asked.
     fn answer<T>(&mut self, step: &str, answer: Result<T, Unread>) -> Result<Option<T>, Halt> {
         match answer {
             Ok(value) => Ok(Some(value)),
             Err(Unread::Failed(_)) => Ok(None),
-            Err(Unread::Focus(why)) => self.look(step, Depth::Quick, Some(why)).map(|()| None),
+            Err(Unread::Focus(why)) => self.look(step, Some(why)).map(|()| None),
         }
     }
 
@@ -211,12 +211,12 @@ impl Run<'_> {
 
     fn wait_until(&mut self, step: &str, until: Stamp) -> Result<(), Halt> {
         loop {
-            let left = until.since(self.desk.now());
-            if left == 0 {
+            if self.desk.now() >= until {
                 return Ok(());
             }
+            self.look(step, None)?;
+            let left = until.since(self.desk.now());
             self.desk.sleep_us(left.min(WATCH_US));
-            self.check(step, Depth::Quick)?;
         }
     }
 
@@ -227,7 +227,7 @@ impl Run<'_> {
 
     fn press(&mut self, key: &str, step: &str) -> Result<(u16, Stamp, u32), Halt> {
         let scan = scan_code(key).unwrap_or_else(|| unreachable!("the protocol was checked: {key}"));
-        self.check(step, Depth::Full)?;
+        self.check(step)?;
         let time = self.desk.now();
         Ok((scan, time, self.desk.press(scan)))
     }
@@ -294,7 +294,11 @@ impl Run<'_> {
     }
 
     fn switch(&mut self) -> Result<Stamp, Halt> {
-        self.check("switch", Depth::Full)?;
+        self.check("switch")?;
+        // The baseline may have composed too.
+        if let Some(noted) = &mut self.raw.composition {
+            noted.clear();
+        }
         let calls = match self.trial.path {
             Path::Preset => Vec::new(),
             Path::Pretended => {
@@ -326,9 +330,11 @@ impl Run<'_> {
         Ok(())
     }
 
-    /// Reads until the text stays the same and is committed, or until the time is up.
+    /// Reads until the text stays the same and is committed, or until the time is up. That runs from the
+    /// moment in the record, like in the judgement.
     fn read_back(&mut self, before: &str) -> Result<(), Halt> {
-        let until = self.desk.now().after(u64::from(self.protocol.settle.timeout_ms) * 1000);
+        let submitted = self.raw.submit_time.unwrap_or_default();
+        let until = submitted.after(u64::from(self.protocol.settle.timeout_ms) * 1000);
         loop {
             let read = self.next_read("read", before)?;
             let late = read.time >= until;
@@ -355,7 +361,6 @@ impl Run<'_> {
                 self.raw.stable = Some(settled.is_some());
                 self.raw.committed = Some(confirmed);
                 self.raw.commit_evidence = Some(evidence);
-                self.raw.composition = self.desk.composition();
                 return Ok(());
             }
         }

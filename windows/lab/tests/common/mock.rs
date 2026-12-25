@@ -4,8 +4,8 @@ use std::collections::BTreeMap;
 
 use lab::batch::Blocked;
 use lab::clock::Stamp;
-use lab::engine::{Commit, Depth, Desk, Focus, Unread};
-use lab::model::{Call, PERMISSION_NOT_ABOVE, Path, Reading, reading};
+use lab::engine::{Commit, Desk, Focus, Unread};
+use lab::model::{Call, FOCUS_LOST, PERMISSION_NOT_ABOVE, Path, Reading, reading};
 use serde_json::{Value, json};
 
 use super::PINYIN;
@@ -17,7 +17,7 @@ pub enum Thief {
     Window,
     Control,
     Document,
-    /// Another field of the same control, which only the full check can see.
+    /// Another field of the same control.
     Field,
 }
 
@@ -49,6 +49,8 @@ pub struct Mock {
     pub thief: Thief,
     /// The focus is gone for 50 ms from this time on, and then back.
     pub away_from: Option<Stamp>,
+    /// Right after so many checks the window loses the focus and has it back at once. Only its notes tell.
+    pub blip_after: Option<usize>,
     /// This question to the document gets no answer, and afterwards everything is as before.
     pub no_answer_at: Option<(usize, Unread)>,
     pub asked: usize,
@@ -65,6 +67,9 @@ pub struct Mock {
     pub late_submit_us: u64,
     /// The Enter key after the probe does.
     pub late_enter_us: u64,
+    /// How long it takes to inject a key, and to read the document.
+    pub press_us: u64,
+    pub read_us: u64,
     /// The Enter key after the probe is not injected.
     pub swallows_enter: bool,
     /// Something else goes on writing into the document after the switch.
@@ -80,7 +85,7 @@ pub struct Mock {
 pub enum Event {
     /// From here on something else has the focus.
     Lost,
-    Check(bool, Depth),
+    Check(bool),
     Press(u16),
     Switch(Path),
     Select(String),
@@ -166,27 +171,30 @@ impl Desk for Mock {
     fn permission(&mut self) -> String {
         PERMISSION_NOT_ABOVE.into()
     }
-    fn focus(&mut self, depth: Depth) -> Focus {
-        assert_eq!(self.asked_human, self.checks + 1, "a person is looked for first");
+    fn focus(&mut self) -> Focus {
+        assert_eq!(self.asked_human, 2 * self.checks + 1, "a person is looked for before and after");
         self.checks += 1;
         let away = self.away_from.is_some_and(|from| from <= self.now && self.now < from.after(50_000));
         let lost = away || self.lose_focus_at.is_some_and(|at| self.checks > at);
         if lost && !self.log.contains(&Event::Lost) {
             self.log.push(Event::Lost);
         }
-        let seen = lost && (self.thief != Thief::Field || depth == Depth::Full);
-        self.log.push(Event::Check(!seen, depth));
+        self.log.push(Event::Check(!lost));
+        if self.blip_after == Some(self.checks) {
+            self.messages.extend([json!({"kind": FOCUS_LOST}), json!({"kind": "focus_gained"})]);
+            self.log.push(Event::Lost);
+        }
         let held_by =
-            |thief: Thief, ours: &str| if seen && self.thief == thief { "another".into() } else { ours.into() };
+            |thief: Thief, ours: &str| if lost && self.thief == thief { "another".into() } else { ours.into() };
         Focus {
             window: held_by(Thief::Window, "ours"),
             control: held_by(Thief::Control, "field"),
             document: held_by(Thief::Document, "document"),
-            problem: seen.then(|| format!("another {:?}", self.thief)),
+            problem: lost.then(|| format!("another {:?}", self.thief)),
         }
     }
     fn press(&mut self, scan: u16) -> u32 {
-        self.now = self.now.after(50);
+        self.now = self.now.after(self.press_us.max(50));
         self.log.push(Event::Press(scan));
         // Only the probe is late; the baseline was typed before the switch.
         let probing = self.log.iter().any(|event| matches!(event, Event::Switch(_)));
@@ -238,6 +246,7 @@ impl Desk for Mock {
         (state, Some(json!(1)))
     }
     fn read(&mut self) -> Result<String, Unread> {
+        self.now = self.now.after(self.read_us);
         self.catch_up();
         self.ask()?;
         if self.restless && self.log.iter().any(|event| matches!(event, Event::Switch(_))) {

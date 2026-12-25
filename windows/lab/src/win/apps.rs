@@ -25,7 +25,7 @@ use super::{handle, input, registry, say, sink};
 use crate::batch::Blocked;
 use crate::care::{Held, RUN, RunFolder, added_at_the_end};
 use crate::clock::Stamp;
-use crate::engine::{Depth, Focus, Unread};
+use crate::engine::{Focus, Unread};
 use crate::protocol::OWN;
 
 /// What the window that takes the focus away contains, before and after.
@@ -286,7 +286,7 @@ impl Document {
     /// Which pattern reads the text the file was written with, and what it adds at the end. Nothing is
     /// read before it is clear that the element belongs to this window.
     fn find_text(&self, text: &str, uia: &Uia) -> Option<Reader> {
-        if !self.shows_it() {
+        if !self.shows_it(uia) {
             return None;
         }
         let element = self.focused_element(uia)?;
@@ -300,20 +300,14 @@ impl Document {
     /// Where the next key would go. Of a window that is not ours only the handles are recorded. The own
     /// window has a single field, which its handle tells from everything else; in the other programs
     /// one control may hold many fields.
-    pub fn focus(&self, uia: &Uia, depth: Depth) -> Focus {
-        let seen = self.glance(None);
-        if depth == Depth::Quick || self.element.is_none() || seen.problem.is_some() {
-            return seen;
-        }
-        // The other program takes milliseconds to answer, so what can be seen at once is seen after it.
-        let field = self.field(uia).is_some();
-        self.glance(Some(field))
-    }
-
-    fn glance(&self, field: Option<bool>) -> Focus {
+    pub fn focus(&self, uia: &Uia) -> Focus {
+        // The other program takes milliseconds to answer, so what can be seen at once is seen after it. While
+        // another window is in front, nothing is asked.
+        let in_front = foreground() == self.top;
+        let field = (in_front && self.element.is_some()).then(|| self.field(uia).is_some());
+        let shows_it = in_front && self.shows_it(uia);
         let window = foreground();
         let control = focused_control(window);
-        let shows_it = window == self.top && self.shows_it();
         let held =
             Held { window: window == self.top, control: control == Some(self.control), document: shows_it, field };
         let problem = held.problem();
@@ -326,20 +320,26 @@ impl Document {
         }
     }
 
-    /// The window shows this document and not another tab.
-    fn shows_it(&self) -> bool {
+    /// The window shows this document and not another tab. A window of Notepad may hold a document of the user
+    /// as well, so its title is compared by the system and never read. The other windows hold only ours.
+    fn shows_it(&self, uia: &Uia) -> bool {
+        if self.host == "notepad" {
+            return uia.is_named(self.top, &self.mark);
+        }
         title_of(self.top).contains(&self.mark)
     }
 
     /// The keys would go into this document.
     fn focused(&self, uia: &Uia) -> Result<(), Blocked> {
-        self.focus(uia, Depth::Full).problem.map_or(Ok(()), |why| Err(Blocked::Focus(why)))
+        self.focus(uia).problem.map_or(Ok(()), |why| Err(Blocked::Focus(why)))
     }
 
     /// Ctrl and another key. Like every key, only when nobody is there and this document has the focus.
     fn shortcut(&self, guard: &mut Guard, key: u16) -> Result<(), Blocked> {
         guard.alone()?;
         self.focused(guard.uia)?;
+        // The other program may have taken its time to answer.
+        guard.alone()?;
         input::chord(&[LEFT_CONTROL, key]);
         Ok(())
     }
@@ -410,27 +410,29 @@ impl Document {
     }
 
     /// Asks the window to close, as long as it shows this document. Shortcuts are used in Notepad only,
-    /// where a tab would come back otherwise, and only after a run that nothing disturbed.
-    pub fn close(self, guard: &mut Guard, undisturbed: bool) -> Result<(), String> {
+    /// where a tab would come back otherwise, and only after a run that nothing disturbed. What disturbs them is
+    /// returned even when the window closes after all.
+    pub fn close(self, guard: &mut Guard, undisturbed: bool) -> Result<(), Blocked> {
         if let Reader::Own(_) | Reader::Edit(_) = self.reader {
             return Ok(());
         }
         if let Reader::Sink(path) = &self.reader {
             fs::write(sink::stop_file(path), "").map_err(|error| error.to_string())?;
-            return self.wait_until_gone(guard.uia);
+            return Ok(self.wait_until_gone(guard.uia)?);
         }
         let saved = if undisturbed && self.host == "notepad" && self.role == Role::Main {
             self.save_and_close(guard)
         } else {
             Ok(())
         };
-        if self.is_open() && self.shows_it() {
+        if self.is_open() && self.shows_it(guard.uia) {
             close(self.top);
         }
-        self.wait_until_gone(guard.uia).map_err(|left| match saved {
-            Ok(()) => left,
-            Err(why) => format!("{left}: {why}"),
-        })
+        let gone = self.wait_until_gone(guard.uia);
+        if let (Err(_), Err(left)) = (&saved, &gone) {
+            say(left);
+        }
+        saved.and(gone.map_err(Blocked::from))
     }
 
     fn save_and_close(&self, guard: &mut Guard) -> Result<(), Blocked> {
@@ -446,7 +448,7 @@ impl Document {
 
     fn wait_until_gone(&self, uia: &Uia) -> Result<(), String> {
         let gone = || {
-            let gone = !self.is_open() || !self.shows_it();
+            let gone = !self.is_open() || !self.shows_it(uia);
             if !gone && self.host == "notepad" {
                 // What was typed is in the record; the file goes with the folder.
                 let window = dialog_of(self.top).unwrap_or(self.top);

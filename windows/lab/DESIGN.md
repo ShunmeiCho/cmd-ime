@@ -83,17 +83,20 @@ Before every key the controller compares what has the focus with the one documen
 1. the [window in front][front] is the one it opened, by handle;
 2. the [focused control][gui] of its thread is the one it remembers, by handle;
 3. the window's title still shows the name of the test document. Every document has a name that nothing
-   else on the machine has, so another tab of the same window does not pass;
+   else on the machine has, so another tab of the same window does not pass. A window of Notepad may hold a
+   document of the user as well, so there the system compares the title and answers yes or no; the other
+   windows hold only documents of the tool, and their titles are read;
 4. the [focused element][uiafocus] has the [runtime id][uiaid] it had at the start. This tells two fields
    inside one control apart, which steps 1 to 3 cannot do in a browser or an editor. A program that
    builds its accessibility tree only when asked replaces its first answers, so the id is taken once it has
    stayed the same for two seconds (`apps.rs` `lasting_field`). The test window has a single field with a
    handle of its own, so step 2 already answers this there and step 4 is left out.
 
-Every key goes through all of them, the first one of the probe included. Step 4 asks another program and
-takes milliseconds, so while waiting only steps 1 to 3 are repeated, and before a key they are done once
-more after it. One difference ends the batch before another key is sent, and so does an application that
-does not come to the front between two attempts (`batch.rs` `Blocked`). While a program is being opened its
+Every key goes through all of them, the first one of the probe included, and so does every look while
+waiting, 10 ms apart. Step 4 and the title of Notepad ask another program and take milliseconds, so steps 1 and
+2 come after them. Whether somebody is at the machine is asked before all this and once more after it. One
+difference ends the batch before another key is sent, and so does an application that does not come to the
+front between two attempts (`batch.rs` `Blocked`). While a program is being opened its
 new window has to stay in front all the time (`apps.rs` `Guard::wait_for`), and from then on the tool never
 fetches it back between two attempts: it looks first whether it is still there (`bench.rs` `in_front`). A
 read asks for the focused field too. When that is another one, or the browser's window shows another page,
@@ -102,16 +105,30 @@ the batch ends there and then, although the next check might find everything in 
 that gives no answer, says nothing about the focus; that read has failed, and the next key has a check of
 its own. The down and up of a key are one injection, so no key stays down.
 
+The test window also notes by itself when its field loses the focus (`own.rs` `edit_procedure`). The tool
+reads these notes before every key, before the switch, at the end and between two attempts, and one of them
+ends the batch even when everything is in its place again (`engine.rs` `check`, `bench.rs` `in_front`); an
+attempt that holds one is invalid (`judge.rs` `lost_focus`). What the tool does to that field itself, a new
+field or bringing the window to the front, is taken out where it happens. The four other programs tell
+nobody. A focus that leaves one of them between two looks, or during the call that switches, and is back for
+the next one is not seen.
+
 **What is left between the look and the key** cannot be taken away from outside, because Windows has no call
-that types only if a certain window is in front. In each of the rehearsals of versions 4 to 6 half of the
-looks had ended 1 µs or less before the key was sent, and none more than 0.2 ms; for the 4230 keys of the
-probes that was 2.4 ms or less altogether. The answer of step 4 is older, about 4 ms as a rule and some
-tenths of a second when the other program is busy, but in that time only the field inside the same window
-can go unnoticed. A window that comes to the front in such a moment gets one key, whichever is next: a
-letter, Space, Enter, Esc, Shift, or one of the shortcuts below. Enter may press a button there, and Ctrl
-and W may close a tab. It is one key and no more, since the next one has its own look, which ends the batch
-and says so in the record. What keeps it from happening is that nobody uses the machine, that nothing is
-typed for longer than an hour, and that the first run with keys on a machine is watched by its owner.
+that types only if a certain window is in front. A window that comes to the front in that moment gets what is
+injected next: a letter, Space, Enter, Esc, Shift, or one of the shortcuts below. Enter may press a button
+there, and Ctrl and W may close a tab. Every look lets one injection through at most, one key or one
+shortcut, and the next one has a look of its own. That look ends the batch if the window is still there. If the
+key itself has closed it, a message whose button took the Enter for example, everything is in its place again,
+and outside the test window no look will say that anything happened.
+
+How long the moment is can only be measured in part. In each of the rehearsals of versions 4 to 6 half of the
+looks had ended 1 µs or less before the injection was called, and none more than 0.2 ms; for the 4230 keys of
+the probes that was 2.4 ms or less altogether. Neither the rest of a look after it has asked for the window in
+front nor the time inside the injection is in these numbers, and since version 7 the question about a person
+comes in between as well. The answer of step 4 is older, about 4 ms as a rule and some tenths of a second when
+the other program is busy, but in that time only the field inside the same window can go unnoticed. What keeps
+all this from happening is that nobody uses the machine, that nothing is typed for longer than an hour, and
+that the first run with keys on a machine is watched by its owner.
 
 **Whose window it is** is settled before anything in it is read (`windows_on_screen.rs`). Every document has
 a name that nothing else on the machine has. The tool looks at the windows that were not there before and
@@ -134,7 +151,7 @@ begun and then waits; the first process looks once more and only then lets it go
 **Shortcuts** are two. Ctrl and End puts the cursor behind the first text of a document in Notepad and the
 editor. Ctrl and S, then W, ends a test document in Notepad after a run that nothing disturbed, because a
 tab that is not closed comes back the next time. They go the same way as every key: nobody at the
-machine, then all four steps (`apps.rs` `shortcut`).
+machine, then all four steps, then nobody at the machine still (`apps.rs` `shortcut`).
 
 ## Reading the text
 
@@ -184,9 +201,11 @@ Which source is active holds for the whole session, but an internal mode belongs
 window][comp]. In the rehearsal a window that is in front when Microsoft Pinyin is left has forgotten its
 English mode when Pinyin comes back, with this tool or without it, and a window that is behind keeps it. A run
 that began while Pinyin was active took the mode from the window that had been in front, and nobody could put
-it back there. So nothing begins while an input method is active (`record_source`). After a run that began
-with a layout, the window that had been in front was as it is without a run, and one behind it still had its
-mode. The job `trial` asks both, and tries the refusal.
+it back there. So nothing begins while an input method is active (`record_source`). In the rehearsals of version
+6, after a run that began with a layout, the window that had been in front was as it is without a run. They did
+not show that a window behind it keeps its mode through a run, because the run that should have shown it found
+nothing left to do. The job `trial` now types a whole run for either window, tries the refusal, and fails when
+one of the three comes out otherwise.
 
 In the tool's own window every input method of the protocol is selected for a moment and its mode read
 (`record_modes`), and put back at the end, for the sake of one that remembers its mode. An input method
@@ -210,7 +229,9 @@ over. If that window cannot come to the front, only the source is put back, and 
 Test documents and profiles lie in one new temporary folder. Only the process that made it deletes it; the
 one that is interrupted in the self test is a guest there (`care.rs` `RunFolder`). A window is asked to
 close only while it shows its test document (`apps.rs` `close`); otherwise it stays, and the tool says so.
-When Notepad asks whether to save such a document, the tool presses "Don't save" through UI Automation.
+When Notepad asks whether to save such a document, the tool presses "Don't save" through UI Automation. A
+person who comes, or a focus that is lost, while the windows are being closed ends the shortcuts there, and a
+run that would have ended with exit code 0 ends with the one for that (`run.rs` `leave`).
 The user's windows, files and profiles are not touched. Nothing is injected into another process, no
 registry value is written, and no right is asked for. `registry.rs` can only read.
 

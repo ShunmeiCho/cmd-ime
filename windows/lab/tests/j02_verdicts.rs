@@ -4,6 +4,7 @@ use common::protocol;
 use lab::clock::Stamp;
 use lab::ingest::{Counts, NoReboot};
 use lab::model::{CallResult, Judged, OffTarget, StateResult, TextResult};
+use lab::protocol::Protocol;
 use lab::report::{CellSummary, Collected, Outcome, summarise};
 
 use CallResult::{None as NoCall, Ok as CallOk, Rejected};
@@ -42,9 +43,12 @@ fn rows(count: usize, text: TextResult, call: CallResult, state: StateResult) ->
 
 /// The cell of the test protocol that the first round is enough for, with these attempts.
 fn summary_of(counts: Counts, outcomes: &[Outcome], notes: &[String]) -> CellSummary {
-    let protocol = protocol();
+    summary_under(&protocol(), counts, outcomes, notes)
+}
+
+fn summary_under(protocol: &Protocol, counts: Counts, outcomes: &[Outcome], notes: &[String]) -> CellSummary {
     let collected = Collected { counts, outcomes, notes, ..Collected::default() };
-    summarise(&protocol, protocol.cell("A-lab").unwrap(), collected).expect("it adds up")
+    summarise(protocol, protocol.cell("A-lab").unwrap(), collected).expect("it adds up")
 }
 
 fn cell(groups: &[Vec<Outcome>], interrupted: u32, bad: u32) -> CellSummary {
@@ -262,6 +266,10 @@ fn j06_the_longest_run_may_be_the_one_that_crosses_two_batches() {
 }
 
 fn over_boots(per_boot: &[usize], text: TextResult) -> CellSummary {
+    over_boots_under(&protocol(), per_boot, text)
+}
+
+fn over_boots_under(protocol: &Protocol, per_boot: &[usize], text: TextResult) -> CellSummary {
     let mut outcomes = Vec::new();
     for (boot, count) in per_boot.iter().enumerate() {
         for mut row in rows(*count, text, CallOk, Target) {
@@ -273,7 +281,34 @@ fn over_boots(per_boot: &[usize], text: TextResult) -> CellSummary {
         }
     }
     let ended = outcomes.len() as u32;
-    summary_of(Counts { started: ended, ended, ..Counts::default() }, &outcomes, &[])
+    summary_under(protocol, Counts { started: ended, ended, ..Counts::default() }, &outcomes, &[])
+}
+
+/// With the document that is going to be used. Its numbers are others than those of the test protocol.
+#[test]
+fn j07_the_upper_bound_of_the_document_needs_90_attempts_and_27_in_each_of_two_boots() {
+    let document = Protocol::parse(include_str!("../PROTOCOL.md")).unwrap();
+    let given = |per_boot: &[usize]| {
+        let cell = over_boots_under(&document, per_boot, Correct);
+        let percent = |bound: Option<lab::report::UpperBound>| {
+            bound.map(|bound| {
+                assert_eq!(bound.note, "assumes that attempts are independent of each other");
+                bound.percent
+            })
+        };
+        let wide = percent(cell.wide_upper_bound);
+        assert_eq!(wide, percent(cell.strict_upper_bound));
+        wide
+    };
+    // 1 - 0.05^(1/90) = 0.032738, rounded up.
+    assert_eq!(given(&[63, 27]).as_deref(), Some("3.28"));
+    assert_eq!(given(&[27, 63]).as_deref(), Some("3.28"));
+    assert_eq!(given(&[27, 27, 36]).as_deref(), Some("3.28"), "three boots");
+    assert_eq!(given(&[70, 30]).as_deref(), Some("2.96"), "from the attempts that are there");
+    assert_eq!(given(&[62, 27]), None, "89 attempts");
+    assert_eq!(given(&[64, 26]), None, "26 in the second boot");
+    assert_eq!(given(&[74, 26]), None, "26 in the second boot, of 100");
+    assert_eq!(given(&[90]), None, "one boot");
 }
 
 #[test]

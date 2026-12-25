@@ -96,8 +96,8 @@ fn session(
     let mut snapshot = match recorded {
         Ok(snapshot) => snapshot,
         Err(blocked) => {
-            // Nothing has been switched yet.
-            machine.close(false);
+            // Nothing has been switched yet, and there is a reason for the exit code already.
+            let _ = machine.close(false);
             return (stopped(&blocked), Ok(()));
         }
     };
@@ -112,7 +112,7 @@ fn session(
     leave(machine, &snapshot, &kept, undisturbed, code)
 }
 
-/// Puts the input source back and closes what was opened.
+/// Puts the input source back and closes what was opened. Whoever comes meanwhile shows in the exit code.
 fn leave(
     mut machine: Machine,
     snapshot: &Snapshot,
@@ -121,12 +121,15 @@ fn leave(
     code: i32,
 ) -> (i32, Result<(), String>) {
     let restored = machine.restore(snapshot).and_then(|()| kept.done());
-    machine.close(undisturbed);
+    let closed = machine.close(undisturbed);
     if let Err(why) = &restored {
         say(format!("not put back, lab restore tries again: {why}"));
         return (EXIT_NOT_RESTORED, restored);
     }
-    (code, restored)
+    match closed {
+        Err(disturbed) if code == 0 => (stopped(&disturbed), restored),
+        _ => (code, restored),
+    }
 }
 
 pub struct SelfTestOptions {

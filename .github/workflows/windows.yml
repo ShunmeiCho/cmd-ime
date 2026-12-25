@@ -151,10 +151,17 @@ jobs:
             if ((Look $window) -notlike '*closed') { Shift }
             Look $window
           }
-          function Run {
-            $words = -split 'run --machine runner --minutes 1 --cell A-lab --protocol windows/lab/PROTOCOL.md --selftests trial --attempts trial/other-window'
+          # With a folder of its own every time, or the second run would find nothing left to do. The answer is
+          # the exit code, whether anything was typed, and whether the log says that the state was put back.
+          function Run($name) {
+            $folder = "trial/other-window/$name"
+            $words = -split "run --machine runner --minutes 1 --cell A-lab --protocol windows/lab/PROTOCOL.md --selftests trial --attempts $folder"
             ./lab.exe @words *> $null
-            $LASTEXITCODE
+            $code = $LASTEXITCODE
+            $rows = @(Get-Content "$folder/*.jsonl" -ErrorAction Ignore).Count
+            $typed = if ($rows -ge 20) { 'typed' } else { "$rows rows" }
+            $back = [bool](Get-Content "$folder/*.log" -Tail 1 | Select-String '"restored":true')
+            "exit $code, $typed, put back $back"
           }
           ./lab.exe selftest --machine runner --protocol windows/lab/PROTOCOL.md --folder trial --host lab --pair 'latin>zh'
           $us, $pinyin = 0x04090409, 0x08040804
@@ -171,28 +178,29 @@ jobs:
           "in front, no run               $layout / $without"
 
           $first = Set-English $theirs
-          $refused = Run
+          $refused = Run refused
           $kept = Look $theirs
-          "a run that refuses, exit $refused     $first / $kept"
+          "a run that refuses             $refused     $first / $kept"
 
           $null = Switch-To $theirs $us
-          $ran = Run
+          $ran = Run front
           $with = Switch-To $theirs $pinyin
-          "in front, a run, exit $ran        $with"
+          "in front, a run                $ran     $with"
 
           $second = Set-English $theirs
           $null = Switch-To $other $us
-          $ran_too = Run
+          $ran_too = Run behind
           $null = Switch-To $other $pinyin
           $behind = Look $theirs
-          "behind, a run, exit $ran_too          $second / $behind"
+          "behind, a run                  $ran_too     $second / $behind"
 
           $null = Switch-To $other $us
           $theirs, $other | ForEach-Object { $_.StandardInput.WriteLine('{"ask":"quit"}') }
           $right = $new -like 'front*open,native' -and $english -like 'front*closed' -and $back -eq $english
-          $right = $right -and $refused -eq 1 -and $first -eq $english -and $kept -eq $english
-          $right = $right -and $ran -eq 0 -and $with -eq $without
-          $right = $right -and $ran_too -eq 0 -and $second -eq $english -and $behind -eq $english
+          $whole = 'exit 0, typed, put back True'
+          $right = $right -and $refused -eq 'exit 1, 0 rows, put back True' -and $first -eq $english -and $kept -eq $english
+          $right = $right -and $ran -eq $whole -and $with -eq $without
+          $right = $right -and $ran_too -eq $whole -and $second -eq $english -and $behind -eq $english
           exit [int](-not $right)
 
       - name: Self test
@@ -213,19 +221,37 @@ jobs:
           "exit codes $first and $LASTEXITCODE"
           exit $first + $LASTEXITCODE
 
-      # Exit code 4: it noticed, stopped and put the input source back.
+      # Exit code 4: it noticed, stopped and put the input source back. The second time everything is typed and
+      # put back already, and only Notepad is still to be closed.
       - name: Somebody moves the mouse
         if: ${{ !cancelled() }}
         run: |
           Add-Type -AssemblyName System.Windows.Forms, System.Drawing
-          $words = -split 'run --machine runner --minutes 5 --group state --cell C-lab-english-mode --protocol windows/lab/PROTOCOL.md --selftests trial --attempts trial/stopped'
-          $run = Start-Process ./lab.exe -ArgumentList $words -NoNewWindow -PassThru
-          $null = $run.Handle
+          function Start-Run($what, $folder) {
+            $words = -split "run --machine runner $what --protocol windows/lab/PROTOCOL.md --selftests trial --attempts trial/$folder"
+            $run = Start-Process ./lab.exe -ArgumentList $words -NoNewWindow -PassThru
+            $null = $run.Handle
+            $run
+          }
+          function Move-Mouse($run, $x, $folder) {
+            [Windows.Forms.Cursor]::Position = [Drawing.Point]::new($x, 300)
+            $run.WaitForExit()
+            $end = Get-Content "trial/$folder/*.log" -Tail 1 | ConvertFrom-Json
+            $how = if ($end.ended -like 'Human*') { 'stopped' } else { 'typed to its end' }
+            "exit $($run.ExitCode), $how, put back $($end.restored)"
+          }
+          $run = Start-Run '--minutes 5 --group state --cell C-lab-english-mode' stopped
           Start-Sleep 30
-          [Windows.Forms.Cursor]::Position = [Drawing.Point]::new(300, 300)
-          $run.WaitForExit()
-          "exit code $($run.ExitCode)"
-          exit [int]($run.ExitCode -ne 4)
+          $early = Move-Mouse $run 300 stopped
+          $kept = "$env:TEMP/cmdime-before-run.json"
+          $run = Start-Run '--minutes 1 --cell A-notepad' closing
+          while (-not $run.HasExited -and -not (Test-Path $kept)) { Start-Sleep -Milliseconds 100 }
+          while (-not $run.HasExited -and (Test-Path $kept)) { Start-Sleep -Milliseconds 20 }
+          $late = Move-Mouse $run 400 closing
+          $early
+          $late
+          $right = $early -eq 'exit 4, stopped, put back True' -and $late -eq 'exit 4, typed to its end, put back True'
+          exit [int](-not $right)
 
       - name: Nothing is left behind
         if: ${{ !cancelled() }}

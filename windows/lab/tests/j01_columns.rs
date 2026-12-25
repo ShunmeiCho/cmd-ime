@@ -34,6 +34,14 @@ fn j01_text_invalid_when_the_focus_changed() {
 }
 
 #[test]
+fn j01_text_invalid_when_the_window_noted_that_it_lost_the_focus() {
+    let noted = |kind: &str| text_of(with(raw_json("你好"), "composition", json!([{"kind": "char"}, {"kind": kind}])));
+    assert_eq!(noted("focus_lost"), TextResult::Invalid, "every check found it in its place");
+    assert_eq!(noted("composition_end"), TextResult::Correct);
+    assert_eq!(text_of(without(raw_json("你好"), "composition")), TextResult::Correct, "other programs note nothing");
+}
+
+#[test]
 fn j01_text_invalid_when_the_baseline_failed() {
     for text in ["\n啊不错", "\nab", ""] {
         assert_eq!(text_of(with(raw_json("你好"), "baseline_text", json!(text))), TextResult::Invalid, "{text}");
@@ -153,6 +161,23 @@ fn j01_text_undecided_when_it_never_settled() {
     let mut early = raw_json("nihao ");
     early["reads"][0] = read_at(-1, "nihao ");
     assert_eq!(text_of(early), TextResult::Undecided, "a read before the commit key");
+}
+
+#[test]
+fn j01_text_the_first_read_when_the_time_is_up_is_the_last_one_that_counts() {
+    let read = |times: &[i64], text: &str| times.iter().map(|ms| read_at(*ms, text)).collect::<Vec<_>>();
+    let judged = |reads: Vec<Value>| text_of(with(raw_json("你好"), "reads", json!(reads)));
+    // 300 ms are not enough, and the read that would make it 400 comes too late.
+    let late = read(&[2700, 2800, 2900, 3000], "你好");
+    assert_eq!(judged(late.clone()), TextResult::Undecided);
+    assert_eq!(judged([late.clone(), read(&[3100, 3200], "你好")].concat()), TextResult::Undecided);
+    // One that lies just before the end is not the last one.
+    let mut early = late;
+    early[3] = json!({"time": lab::clock::Stamp(1_798_765_200_000_000 + 2_999_999), "ok": true, "text": "你好"});
+    assert_eq!(judged([early, read(&[3100], "你好")].concat()), TextResult::Correct);
+    // What was settled by then stays so, whatever came after it.
+    let settled = read(&[2600, 2800, 3050], "你好");
+    assert_eq!(judged([settled, read(&[3100], "nihao ")].concat()), TextResult::Correct);
 }
 
 #[test]

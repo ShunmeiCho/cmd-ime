@@ -4,9 +4,11 @@
 
 use std::ops::RangeInclusive;
 
+use serde_json::Value;
+
 use crate::model::{
-    CallResult, FocusCheck, Judged, OffTarget, PERMISSION_NOT_ABOVE, PERMISSION_TARGET_ABOVE, Path, Raw, ReadBack,
-    Reading, SourceKind, Start, StateResult, TextResult, known,
+    CallResult, FOCUS_LOST, FocusCheck, Judged, OffTarget, PERMISSION_NOT_ABOVE, PERMISSION_TARGET_ABOVE, Path, Raw,
+    ReadBack, Reading, SourceKind, Start, StateResult, TextResult, known,
 };
 use crate::protocol::{Pair, Protocol, Settle, says_committed};
 
@@ -98,7 +100,8 @@ fn text_result(raw: &Raw, expect: &Expect) -> TextResult {
 /// The attempt says nothing about switching. Checked on whatever fields are there, before asking
 /// whether any is missing.
 fn is_invalid(raw: &Raw, expect: &Expect) -> bool {
-    let focus_lost = raw.focus.iter().flatten().any(|check| check.ok == Some(false));
+    let focus_lost = raw.focus.iter().flatten().any(|check| check.ok == Some(false))
+        || raw.composition.as_deref().is_some_and(lost_focus);
     let target_above = raw.permission.as_deref() == Some(PERMISSION_TARGET_ABOVE);
     let not_injected = match (raw.expected_events, raw.injected_events) {
         (Some(expected), Some(injected)) => injected < expected,
@@ -189,12 +192,26 @@ pub fn waits_for_commit(raw: &Raw, expect: &Expect) -> bool {
         && (says_committed(expect.host) || keeps_enter(raw, expect.settle))
 }
 
+/// Whether the test window noted that it lost the focus. Only the own one tells.
+pub fn lost_focus(noted: &[Value]) -> bool {
+    noted.iter().any(|event| event["kind"] == FOCUS_LOST)
+}
+
+/// The reads up to the first one that came when the time for reading was over. That is the last one that
+/// counts, whatever was read after it.
+fn reads_in_time<'a>(raw: &'a Raw, settle: &Settle) -> Option<&'a [ReadBack]> {
+    let (submitted, reads) = (raw.submit_time?, raw.reads.as_deref()?);
+    let limit = u64::from(settle.timeout_ms) * 1000;
+    let last = reads.iter().position(|read| read.time.since(submitted) >= limit);
+    Some(&reads[..last.map_or(reads.len(), |last| last + 1)])
+}
+
 /// The text once it stopped changing: the same in enough reads at the end, over enough time. None
 /// while it still changed, or when the last read failed. No text at all may still be on its way until
 /// the time for reading is over.
 pub fn settled_text(raw: &Raw, settle: &Settle) -> Option<String> {
     let submitted = raw.submit_time?;
-    let reads = raw.reads.as_ref()?;
+    let reads = reads_in_time(raw, settle)?;
     let read_text = |read: &ReadBack| (read.ok && read.time >= submitted).then(|| normalise(&read.text));
     let last = reads.last()?;
     let text = read_text(last)?;

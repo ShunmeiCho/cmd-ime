@@ -167,6 +167,26 @@ fn j01_text_that_never_stands_still_ends_with_the_time() {
     }
 }
 
+/// The time runs from the commit key in the record, however long it took to inject and to read.
+#[test]
+fn j01_reading_ends_with_the_first_read_when_the_time_is_up() {
+    let protocol = protocol();
+    let speeds = [(5_000, 3_300), (100_000, 0)];
+    for (late_us, (press_us, read_us)) in
+        (2_400_000..3_200_000).step_by(20_000).flat_map(|late_us| speeds.map(|speed| (late_us, speed)))
+    {
+        let mut desk = Mock { late_us, press_us, read_us, ..Mock::default() };
+        let (raw, text) = run(&mut desk, &protocol, pinyin_pair(&protocol));
+        let since = |at: &lab::model::ReadBack| at.time.since(raw.submit_time.unwrap());
+        let reads = raw.reads.as_ref().unwrap();
+        assert!(reads[..reads.len() - 1].iter().all(|read| since(read) < 3_000_000), "{late_us}");
+        assert!(read_us > 0 || since(reads.last().unwrap()) <= 3_000_000, "one read comes just when the time is up");
+        let shown = reads.iter().find(|read| read.text == "你好").map(since);
+        let in_time = shown.is_some_and(|first| since(reads.last().unwrap()) - first >= 400_000);
+        assert_eq!(text == TextResult::Correct, in_time, "{late_us}: {text:?}");
+    }
+}
+
 #[test]
 fn only_hosts_that_answer_are_asked() {
     assert_eq!(HOSTS.map(says_committed), [true, false, true, false, true]);

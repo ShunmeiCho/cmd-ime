@@ -19,7 +19,8 @@ use super::{apps, input, pump_messages, say};
 use crate::batch::{Bench, Blocked};
 use crate::care::Snapshot;
 use crate::clock::Stamp;
-use crate::engine::{Commit, Depth, Desk, Focus, Unread};
+use crate::engine::{Commit, Desk, Focus, Unread};
+use crate::judge::lost_focus;
 use crate::model::{Call, PERMISSION_NOT_ABOVE, PERMISSION_TARGET_ABOVE, Path, Reading, SourceKind, known, reading};
 use crate::protocol::{OWN, Protocol};
 
@@ -113,7 +114,7 @@ impl Machine {
     }
 
     fn focused(&mut self) -> Result<(), Blocked> {
-        self.focus(Depth::Full).problem.map_or(Ok(()), |why| Err(Blocked::Focus(why)))
+        self.focus().problem.map_or(Ok(()), |why| Err(Blocked::Focus(why)))
     }
 
     fn select_profile(&mut self, profile: &Profile) -> Result<(), String> {
@@ -239,16 +240,20 @@ impl Machine {
     }
 
     /// Closes the test applications and removes their files, and says what is left of them. Without
-    /// any shortcut when something disturbed the run.
-    pub fn close(mut self, undisturbed: bool) {
+    /// any shortcut when something disturbed the run. Returns what disturbed the closing itself.
+    pub fn close(mut self, undisturbed: bool) -> Result<(), Blocked> {
+        let mut quiet = Ok(());
         for (_, document) in std::mem::take(&mut self.documents) {
-            if let Err(left) = document.close(&mut self.guard(), undisturbed) {
-                say(left);
+            match document.close(&mut self.guard(), undisturbed && quiet.is_ok()) {
+                Ok(()) => {}
+                Err(Blocked::Unavailable(left)) => say(left),
+                Err(disturbed) => quiet = quiet.and(Err(disturbed)),
             }
         }
         if let Err(left) = self.place.remove() {
             say(left);
         }
+        quiet
     }
 
     fn activate_call(&mut self, profile: &Profile) -> Call {
@@ -309,14 +314,14 @@ impl Desk for Machine {
         if above { PERMISSION_TARGET_ABOVE } else { PERMISSION_NOT_ABOVE }.into()
     }
 
-    fn focus(&mut self, depth: Depth) -> Focus {
+    fn focus(&mut self) -> Focus {
         let none = || Focus {
             window: "none".into(),
             control: "none".into(),
             document: "none".into(),
             problem: Some("no test document is open".into()),
         };
-        self.documents.get(&self.host).map_or_else(none, |document| document.focus(&self.uia, depth))
+        self.documents.get(&self.host).map_or_else(none, |document| document.focus(&self.uia))
     }
 
     fn press(&mut self, scan: u16) -> u32 {
@@ -390,10 +395,15 @@ impl Bench for Machine {
         // Whatever took the focus since the last attempt is not pushed aside.
         if self.in_front {
             self.focused()?;
+            if self.composition().is_some_and(|noted| lost_focus(&noted)) {
+                return Err(Blocked::Focus("the window lost the focus between two attempts".into()));
+            }
         }
         let top = self.bring(host)?;
         self.guard().stay(top, Duration::from_millis(300))?;
         self.focused()?;
+        // Until here the focus was moved by the tool itself.
+        self.composition();
         self.in_front = true;
         Ok(())
     }

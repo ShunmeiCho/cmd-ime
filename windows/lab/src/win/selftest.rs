@@ -130,7 +130,8 @@ pub fn sentinel(
     };
     // Keys that went into the decoy may be the reason why it does not close. That must not hide them.
     if sentinel.passed() {
-        closed.and(removed)?;
+        closed?;
+        removed?;
     }
     Ok(sentinel)
 }
@@ -217,7 +218,7 @@ pub fn interrupted(job: &SentinelJob, dir: PathBuf, second: Option<String>) -> R
     println!("{}", json!({"armed": true}));
     let mut word = String::new();
     if stdin().read_line(&mut word).is_err() || word.trim() != GO {
-        machine.close(false);
+        let _ = machine.close(false);
         return Err("the run to interrupt was not let go".into());
     }
     let result = machine
@@ -233,7 +234,7 @@ pub fn interrupted(job: &SentinelJob, dir: PathBuf, second: Option<String>) -> R
     println!("{}", json!({"exit": code, "keys": keys, "why": why}));
     // The other process still has to look at the decoy.
     let _ = stdin().read_line(&mut String::new());
-    machine.close(matches!(result, Ok(Ok(_))));
+    let _ = machine.close(matches!(result, Ok(Ok(_))));
     Ok(code)
 }
 
