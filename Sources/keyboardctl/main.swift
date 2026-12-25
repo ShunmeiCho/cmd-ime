@@ -13,6 +13,7 @@ enum CLIError: Error, LocalizedError {
     case unknownSlot(String, available: [String])
     case invalidArgument(String)
     case unsupportedPlatform
+    case ownFileUnknown
 
     var errorDescription: String? {
         switch self {
@@ -28,6 +29,8 @@ enum CLIError: Error, LocalizedError {
             message
         case .unsupportedPlatform:
             "keyboardctl currently supports macOS only."
+        case .ownFileUnknown:
+            "keyboardctl did not find its own file, which the shell hook has to name. Nothing was changed."
         }
     }
 }
