@@ -77,11 +77,9 @@ public struct LabSlotResult: Sendable {
 
     /// Whether the slot counts in the report's total: an attempt the app had no part in is no result of the app's.
     public var isJudged: Bool {
-        verdicts.contains { verdict in
-            switch verdict {
-            case .unjudged, .notThroughApp: false
-            case .pass, .fail, .void: true
-            }
+        plan.route == .app && verdicts.contains { verdict in
+            if case .unjudged = verdict { return false }
+            return true
         }
     }
 }
