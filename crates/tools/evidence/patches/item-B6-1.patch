@@ -1,0 +1,30 @@
+diff --git a/Sources/KeyboardSwitcherCore/EventTapMonitor.swift b/Sources/KeyboardSwitcherCore/EventTapMonitor.swift
+index a7f1306..f9f9ec4 100644
+--- a/Sources/KeyboardSwitcherCore/EventTapMonitor.swift
++++ b/Sources/KeyboardSwitcherCore/EventTapMonitor.swift
+@@ -117,7 +117,7 @@ public final class EventTapMonitor: @unchecked Sendable {
+         }
+         // The first ones come before anybody listens to `onMessage`, and without them no trigger does anything.
+         if let bindingsFault { throw bindingsFault }
+-        switcher.refreshResolvedSources()
++        switcher.listSourcesAnew()
+         arbiter.seedCapsLock(isOn: access.isCapsLockOn())
+         let keys = access.makeTap(Self.keyEvents, false) { [weak self] type, event in
+             guard let self else { return Unmanaged.passUnretained(event) }
+diff --git a/Sources/KeyboardSwitcherCore/InputSourceSwitcher.swift b/Sources/KeyboardSwitcherCore/InputSourceSwitcher.swift
+index 53d51e2..a1ceb54 100644
+--- a/Sources/KeyboardSwitcherCore/InputSourceSwitcher.swift
++++ b/Sources/KeyboardSwitcherCore/InputSourceSwitcher.swift
+@@ -107,6 +107,12 @@ public final class InputSourceSwitcher: @unchecked Sendable {
+         try sourceSnapshot ?? inputSources.listInputSources()
+     }
+ 
++    /// A new listener starts from what this process lists.
++    func listSourcesAnew() {
++        sourceSnapshot = nil
++        refreshResolvedSources()
++    }
++
+     func refreshResolvedSources() {
+         do {
+             resolvedSources = InputSourceMatcher.bestMatches(sources: try currentSources(), config: config)

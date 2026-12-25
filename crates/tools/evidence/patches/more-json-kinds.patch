@@ -1,0 +1,12 @@
+diff --git a/Sources/KeyboardSwitcherCore/LabAttempt.swift b/Sources/KeyboardSwitcherCore/LabAttempt.swift
+index 40b69dd..82d55a3 100644
+--- a/Sources/KeyboardSwitcherCore/LabAttempt.swift
++++ b/Sources/KeyboardSwitcherCore/LabAttempt.swift
+@@ -328,7 +328,6 @@ public struct LabReport {
+                 line(LabAttemptLine(slot: slot, record: record, attempt: attempt, client: client, macOS: macOS))
+             }
+             guard let result else { continue }
+-            line(LabSlotLine(result))
+             results.append(result)
+         }
+     }

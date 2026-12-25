@@ -1,0 +1,13 @@
+diff --git a/crates/cmdime-core/src/json.rs b/crates/cmdime-core/src/json.rs
+index b9f5bab..6154449 100644
+--- a/crates/cmdime-core/src/json.rs
++++ b/crates/cmdime-core/src/json.rs
+@@ -101,7 +101,7 @@ impl Json for i64 {
+         }
+         match number.as_f64() {
+             Some(n) if n.fract() == 0.0 && (-9.2e18..9.2e18).contains(&n) => Ok(n as i64),
+-            _ => Err(ReadError::new("expected a whole number, found another number")),
++            _ => Err(ReadError::new(format!("{number} is not a whole number"))),
+         }
+     }
+     fn write(&self) -> Value {
