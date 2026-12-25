@@ -492,6 +492,10 @@ final class LabAttemptTests: XCTestCase {
                 }
             }
         }
+        let down = mac.events.reduce(into: Set<Int>()) { down, key in
+            if key.isDown { down.insert(key.keyCode) } else { down.remove(key.keyCode) }
+        }
+        XCTAssertEqual(down, [], "\(question.name): a key is still down")
         return (mac.events.count, atTheCrash)
     }
 
