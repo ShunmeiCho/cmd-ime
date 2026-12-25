@@ -103,14 +103,14 @@ public struct LabSession {
     }
 
     /// Nil when no installed source stands for the slot. `each` hears of every attempt once it is over, counting from 1.
-    public func run(_ slot: SwitchSlot, each: (Int, LabRecord) -> Void = { _, _ in }) throws -> LabSlotResult? {
+    public func run(_ slot: SwitchSlot, each: (Int, LabRecord) throws -> Void = { _, _ in }) throws -> LabSlotResult? {
         let plan = LabPlan.forSlot(
             slot.id, config: config, sources: sources, selectsItself: options.forcesDirect, selectsAgain: options.reselectMs > 0
         )
         guard let plan else { return nil }
         let records = try (0..<options.attempts).map { index in
             let record = try attempt(plan)
-            each(index + 1, record)
+            try each(index + 1, record)
             return record
         }
         return LabSlotResult(slot: slot, plan: plan, records: records)
@@ -311,17 +311,19 @@ public struct LabReport {
         self.print = print
         do {
             try run(&self)
+            try line(LabRunLine(report: self, stopped: nil))
         } catch {
+            // What went wrong after the core failed may have come of that.
+            let error = CoreFault.first ?? error
             let why = switch error {
             case let stop as LabStop: stop.message(client: client)
             // The fault's own words are for the app.
             case let fault as CoreFault: "CmdIME ran into an internal error (\(fault.cause))."
             default: error.localizedDescription
             }
-            line(LabRunLine(report: self, stopped: why))
+            print(Self.text(of: LabRunLine(report: self, stopped: why)))
             throw error
         }
-        line(LabRunLine(report: self, stopped: nil))
     }
 
     public var judged: Int { results.filter(\.isJudged).count }
@@ -331,21 +333,26 @@ public struct LabReport {
     public mutating func measure(_ slots: [SwitchSlot], in session: LabSession) throws {
         for slot in slots {
             let result = try session.run(slot) { attempt, record in
-                line(LabAttemptLine(slot: slot, record: record, attempt: attempt, client: client, macOS: macOS))
+                try line(LabAttemptLine(slot: slot, record: record, attempt: attempt, client: client, macOS: macOS))
             }
-            // What was measured on a core that failed does not count, and no plan from it says nothing about the slot.
-            if let fault = CoreFault.first { throw fault }
             guard let result else { continue }
-            line(LabSlotLine(result))
+            try line(LabSlotLine(result))
             results.append(result)
         }
     }
 
-    private func line(_ value: some Encodable) {
+    /// Prints nothing once the core has failed, be it while the line was worked out: what was measured then does not count.
+    private func line(_ value: some Encodable) throws {
+        let text = Self.text(of: value)
+        if let fault = CoreFault.first { throw fault }
+        print(text)
+    }
+
+    private static func text(of value: some Encodable) -> String {
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.sortedKeys, .withoutEscapingSlashes]
         // Only strings, numbers and booleans: there is nothing in it that cannot be written.
-        print((try? encoder.encode(value)).map { String(decoding: $0, as: UTF8.self) } ?? "")
+        return (try? encoder.encode(value)).map { String(decoding: $0, as: UTF8.self) } ?? ""
     }
 }
 

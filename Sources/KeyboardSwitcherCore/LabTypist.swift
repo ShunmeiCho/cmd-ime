@@ -120,8 +120,10 @@ public final class LabTypist {
         return document.resolvingSymlinksInPath().path == draft.resolvingSymlinksInPath().path
     }
 
-    /// The draft's element, provided it has the focus right now.
+    /// The draft's element, provided it has the focus right now. Every key and every look at the draft comes through
+    /// here first, so none follows once the core has failed: what is left to do may rest on an answer it never gave.
     private func focusedDraft() throws -> AnyObject {
+        if let fault = CoreFault.first { throw fault }
         guard let focus = desktop.focus() else { throw LabStop.focusUnreadable }
         guard focus.processID == processID, Self.shows(draft, focus) else { throw LabStop.focusMoved }
         return focus.element

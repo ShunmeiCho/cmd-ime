@@ -60,7 +60,7 @@ struct LabRunner {
         let line: (String) -> Void = json ? { print($0); fflush(stdout) } : { _ in }
         do {
             let report = try LabReport(attemptsPerSlot: options.attempts, client: clientName, macOS: macOS, print: line, of: measure)
-            if !json { show(report) }
+            if !json { try show(report) }
         } catch let stop as LabStop {
             Self.end(on: stop, client: clientName)
         }
@@ -140,25 +140,30 @@ struct LabRunner {
 
     // MARK: - Report
 
-    private func show(_ report: LabReport) {
-        print("\(report.passed) of \(report.judged) slots produce the right language in \(report.client)")
-        print("macOS \(report.macOS), \(report.attemptsPerSlot) attempts per slot\n")
+    private func show(_ report: LabReport) throws {
+        var lines = [
+            "\(report.passed) of \(report.judged) slots produce the right language in \(report.client)",
+            "macOS \(report.macOS), \(report.attemptsPerSlot) attempts per slot\n",
+        ]
         for result in report.results {
             let shape = LabRunShape(verdicts: result.verdicts)
-            print("  \(result.slot.name)  [\(result.plan.target.localizedName)]  via \(result.plan.trigger)")
-            print("    \(result.marks)")
-            print("    \(shape.summary)")
+            lines.append("  \(result.slot.name)  [\(result.plan.target.localizedName)]  via \(result.plan.trigger)")
+            lines.append("    \(result.marks)")
+            lines.append("    \(shape.summary)")
             for case let .notThroughApp(reason) in result.verdicts.prefix(1) {
-                print("      not through the app: \(reason)")
+                lines.append("      not through the app: \(reason)")
             }
             for (index, record) in result.records.enumerated() where record.verdict != .pass {
-                print("      attempt \(index + 1): \(record.note)")
+                lines.append("      attempt \(index + 1): \(record.note)")
             }
             if case let .fail(failure) = result.verdicts.first(where: { if case .fail = $0 { return true } else { return false } }),
                let known = LabKnownIssue.note(sourceID: result.plan.target.id, failure: failure) {
-                print("      \(known)")
+                lines.append("      \(known)")
             }
         }
+        // The core had a part in these too. When it failed at one, none is printed, and the command says why.
+        if let fault = CoreFault.first { throw fault }
+        lines.forEach { print($0) }
     }
 }
 #endif

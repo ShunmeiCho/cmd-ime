@@ -1,3 +1,4 @@
+import CmdimeCore
 import XCTest
 @testable import KeyboardSwitcherCore
 
@@ -414,23 +415,126 @@ final class LabAttemptTests: XCTestCase {
     }
 
     #if DEBUG
-    func testARunOnACoreThatFailsStopsAndSaysWhy() throws {
-        // No plan, so nothing is typed; no verdict, so the one attempt at the first slot is the last.
-        for (function, kinds) in [("lab.plan", ["run"]), ("lab.outcome", ["attempt", "run"])] {
-            let mac = mac(.default)
-            let typedBefore = mac.events.count
-            let fault = CoreFault(function: function, reason: "crashed")
-            try whileTheCoreCrashes(on: function) {
-                XCTAssertThrowsError(try report { try $0.measure([slot(.chinese), slot(.japanese)], in: session(on: mac)) }) {
-                    XCTAssertEqual($0 as? CoreFault, fault, function)
+    /// A question the lab has for the core, and how a run comes to ask it.
+    private struct Question {
+        let name: String
+        /// Runs do not ask it, or only the first one of a process does: the test asks it where its slot begins.
+        var isAskedByTheTest = false
+        /// Nothing is left to type in its slot once it is asked, or cannot be answered.
+        var endsItsSlot = false
+        var appSwitches = true
+        var options: (inout LabOptions) -> Void = { _ in }
+    }
+
+    private let questions = [
+        Question(name: "lab.plan", endsItsSlot: true),
+        Question(name: "lab.outcome"),
+        Question(name: "lab.modifierFlags") { $0.warmupModifierKeyCode = 56 },
+        Question(name: "lab.latinMode") { $0.leavesLatinMode = true },
+        Question(name: "lab.isLatinMode") { $0.leavesLatinMode = true },
+        Question(name: "lab.failureMessage", appSwitches: false),
+        Question(name: "lab.runShape", endsItsSlot: true),
+        Question(name: "lab.clusteringSummary", endsItsSlot: true),
+        Question(name: "lab.tables", isAskedByTheTest: true),
+        Question(name: "lab.expectation", isAskedByTheTest: true),
+        Question(name: "lab.accepts", isAskedByTheTest: true),
+        Question(name: "lab.judge", isAskedByTheTest: true),
+        Question(name: "lab.knownIssue", isAskedByTheTest: true),
+    ]
+
+    /// Has the core crash once, at the next question of that name, and answer every one after it.
+    private final class OneCrash: @unchecked Sendable {
+        var name: String?
+        var onCrash: () -> Void = {}
+
+        func answer(to question: String) -> Data? {
+            guard question == name else { return nil }
+            name = nil
+            onCrash()
+            return CoreFaults.crash
+        }
+    }
+
+    /// Two attempts at each of two slots. The question fails in the one after `slotsBefore`, or not at all.
+    private func run(_ question: Question, failingAfter slotsBefore: Int?) throws -> (all: Int, atTheCrash: (keys: Int, lines: Int)?) {
+        let mac = mac(.default)
+        mac.appSwitches = question.appSwitches
+        let crash = OneCrash()
+        var atTheCrash: (Int, Int)?
+        crash.onCrash = { atTheCrash = (mac.events.count, self.printed.count) }
+        var slotsOver = 0
+        func slotBegins() {
+            guard slotsOver == slotsBefore else { return }
+            crash.name = question.name
+            if question.isAskedByTheTest { _ = try? Core.askOrThrow(question.name, as: Bool.self) }
+        }
+
+        printed = []
+        try inAProcessOfItsOwn {
+            try CoreFaults.$standIn.withValue({ crash.answer(to: $0) }) {
+                let run = {
+                    try LabReport(attemptsPerSlot: 2, client: "TextEdit", macOS: "15", print: {
+                        self.printed.append($0)
+                        guard $0.contains(#""kind":"slot""#) else { return }
+                        slotsOver += 1
+                        slotBegins()
+                    }) {
+                        slotBegins()
+                        try $0.measure([self.slot(.chinese), self.slot(.japanese)], in: self.session(on: mac) {
+                            $0.attempts = 2
+                            question.options(&$0)
+                        })
+                    }
+                }
+                guard slotsBefore != nil else { return _ = try run() }
+                XCTAssertThrowsError(try run(), question.name) {
+                    XCTAssertEqual($0 as? CoreFault, CoreFault(function: question.name, reason: "crashed"))
                 }
             }
+        }
+        return (mac.events.count, atTheCrash)
+    }
 
-            let lines = try printedLines()
-            XCTAssertEqual(lines.map { $0["kind"] as? String }, kinds, function)
-            XCTAssertEqual(lines.last?["stopped"] as? String, "CmdIME ran into an internal error (\(function): crashed).")
-            XCTAssertEqual(lines.last?["judged"] as? Int, 0, function)
-            if function == "lab.plan" { XCTAssertEqual(mac.events.count, typedBefore) }
+    func testARunOnACoreThatFailsStopsAndSaysWhy() throws {
+        XCTAssertEqual(try questionsInTheSource(), Set(questions.map(\.name)), "every question the lab has is in the table")
+        for question in questions {
+            let keysOfAWholeRun = try run(question, failingAfter: nil).all
+            for slotsBefore in [0, 1] {
+                let what = "\(question.name) in slot \(slotsBefore + 1)"
+                let (keys, crash) = try run(question, failingAfter: slotsBefore)
+                let atTheCrash = try XCTUnwrap(crash, what)
+                XCTAssertEqual(keys, atTheCrash.keys, "\(what): no key after it")
+                if slotsBefore == 0 || !question.endsItsSlot {
+                    XCTAssertLessThan(atTheCrash.keys, keysOfAWholeRun, "\(what): there were keys left to send")
+                }
+
+                let lines = try printedLines()
+                XCTAssertEqual(lines.count, atTheCrash.lines + 1, "\(what): only the last line comes after it")
+                XCTAssertEqual(lines.last?["kind"] as? String, "run", what)
+                XCTAssertEqual(lines.last?["stopped"] as? String, "CmdIME ran into an internal error (\(question.name): crashed).", what)
+                XCTAssertEqual(lines.last?["judged"] as? Int, slotsBefore, "\(what): the slot it failed in does not count")
+            }
+        }
+    }
+
+    func testWhatTheCoreFailedAtIsWhyARunStoppedWhateverCameAfterIt() throws {
+        let mac = mac(.default)
+        mac.selectionsBeforeFailure = 0
+        let fault = CoreFault(function: "recipe.plan", reason: "crashed")
+        try whileTheCoreCrashes(on: fault.function) {
+            XCTAssertThrowsError(try report { try $0.measure([slot(.chinese)], in: session(on: mac)) }) {
+                XCTAssertEqual($0 as? CoreFault, fault)
+            }
+        }
+        XCTAssertEqual(try printedLines().map { $0["stopped"] as? String }, ["CmdIME ran into an internal error (\(fault.cause))."])
+    }
+
+    /// Every name of a question about the lab in the source, so that a new one is missed in the table above.
+    private func questionsInTheSource() throws -> Set<String> {
+        let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+        let files = try XCTUnwrap(FileManager.default.enumerator(at: root.appendingPathComponent("Sources"), includingPropertiesForKeys: nil))
+        return try files.compactMap { $0 as? URL }.filter { $0.pathExtension == "swift" }.reduce(into: []) { names, file in
+            names.formUnion(try String(contentsOf: file, encoding: .utf8).split(separator: "\"").filter { $0.hasPrefix("lab.") }.map(String.init))
         }
     }
     #endif
