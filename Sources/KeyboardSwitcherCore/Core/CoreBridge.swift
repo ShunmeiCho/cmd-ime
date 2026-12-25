@@ -69,18 +69,35 @@ public struct CoreFault: Error, Equatable, LocalizedError, Sendable {
     let function: String
     let reason: String
 
+    /// The first fault of this process. A command that met one did not do what it was asked to.
+    public static var first: CoreFault? { CoreFaults.first }
+
     public var errorDescription: String? {
         CoreLocalization.text("CmdIME ran into an internal error (%@). Nothing was changed.", "\(function): \(reason)")
     }
 }
 
 enum CoreFaults {
+    private static let lock = NSLock()
+    nonisolated(unsafe) private static var noted: CoreFault?
+
+    fileprivate static var first: CoreFault? { lock.withLock { noted } }
+
     #if DEBUG
     /// Answers in the core's place, in a test of what happens when that fails.
     @TaskLocal static var standIn: (@Sendable (_ function: String) -> Data?)?
+
+    static let crash = Data(#"{"error":"crashed","about":null}"#.utf8)
+
+    /// The call that crashes in this process, for a test that starts keyboardctl.
+    fileprivate static let crashing = ProcessInfo.processInfo.environment["CMDIME_CRASHING_CORE_CALL"]
+
+    /// Only in a test that asked for no fault does one stop the process, so that none hides behind the answer
+    /// that stands in. The app and keyboardctl go on in every build.
+    private static let isUnderTest = NSClassFromString("XCTestCase") != nil
     #endif
 
-    /// Notes a fault. A build for development stops at it, so that none hides behind the answer that stands in.
+    /// Notes a fault, wherever it comes from.
     @discardableResult
     static func report(_ function: String, _ reason: String) -> CoreFault {
         let fault = CoreFault(function: function, reason: reason)
@@ -88,8 +105,9 @@ enum CoreFaults {
         Logger(subsystem: Bundle.main.bundleIdentifier ?? "keyboardctl", category: "core")
             .fault("the core did not answer \(function, privacy: .public): \(reason, privacy: .public)")
         #endif
+        lock.withLock { noted = noted ?? fault }
         #if DEBUG
-        assert(standIn != nil, "the core did not answer \(function): \(reason)")
+        assert(!isUnderTest || standIn != nil, "the core did not answer \(function): \(reason)")
         #endif
         return fault
     }
@@ -121,6 +139,7 @@ extension Core {
     static func reply(to name: String, _ input: Data, file: Data? = nil) -> Data {
         #if DEBUG
         if let answer = CoreFaults.standIn?(name) { return answer }
+        if name == CoreFaults.crashing { return CoreFaults.crash }
         #endif
         return answer(to: name, input: input, file: file)
     }
@@ -186,9 +205,19 @@ extension SwitcherConfig {
         try Core.ask(name, input.with("config", self), orThrow: refusal)
     }
 
-    /// The settings as they were when the core fails.
+    /// The settings as they were, and not to be saved, when the core fails.
     func changed(by name: String, _ input: CoreInput = [:]) -> SwitcherConfig {
-        taking(ask(name, input, otherwise: ChangedSettings(config: Settings(config: self))).config)
+        do {
+            return taking(try Core.askOrThrow(name, input.with("config", self), as: ChangedSettings.self).config)
+        } catch {
+            return failing(with: error)
+        }
+    }
+
+    func failing(with fault: CoreFault) -> SwitcherConfig {
+        var result = self
+        result.coreFault = coreFault ?? fault
+        return result
     }
 
     func changed<Refusal: CoreRefusal>(
@@ -197,10 +226,12 @@ extension SwitcherConfig {
         taking(try ask(name, input, orThrow: refusal, as: ChangedSettings.self).config)
     }
 
-    /// The changed settings. How many bindings of the file did not read is no setting, so it stays.
+    /// The changed settings. How many bindings of the file did not read is no setting, so it stays, and so does
+    /// an earlier fault.
     func taking(_ settings: Settings) -> SwitcherConfig {
         var result = settings.config
         result.unreadableBindingCount = unreadableBindingCount
+        result.coreFault = coreFault
         return result
     }
 }

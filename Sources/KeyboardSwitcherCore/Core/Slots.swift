@@ -105,14 +105,24 @@ extension InputSourceInfo {
 }
 
 extension SwitcherConfig {
-    public static let `default`: SwitcherConfig = Core.ask(
-        "config.default", otherwise: Settings(config: SwitcherConfig(slots: [], bindings: [], inputSources: [:]))
-    ).config
+    public static let `default` = askedDefault()
+
+    private static func askedDefault() -> SwitcherConfig {
+        do {
+            return try Core.askOrThrow("config.default", as: Settings.self).config
+        } catch {
+            return SwitcherConfig(slots: [], bindings: [], inputSources: [:]).failing(with: error)
+        }
+    }
 
     /// Builds one slot per primary language, keeping the first eligible source in system order.
     /// If no slots can be detected, retains the legacy default configuration.
     public static func detected(from sources: [InputSourceInfo]) -> SwitcherConfig {
-        Core.ask("slots.detected", ["sources": sources], otherwise: ChangedSettings(config: Settings(config: .default))).config.config
+        do {
+            return try Core.askOrThrow("slots.detected", ["sources": sources], as: ChangedSettings.self).config.config
+        } catch {
+            return SwitcherConfig.default.failing(with: error)
+        }
     }
 
     /// Replaces all slot-owned data, including remaps and custom slot colors,

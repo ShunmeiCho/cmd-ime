@@ -51,12 +51,19 @@ public enum InputSourceMatcher {
     /// Keeps the first source for each id, in order. TIS can list one source twice
     /// (seen with Sogou and Doubao, ISP #116), and every list keyed by id breaks on that.
     public static func uniqueByID(_ sources: [InputSourceInfo]) -> [InputSourceInfo] {
-        Core.ask("match.onePerID", ["sources": sources])
+        Core.ask("match.onePerID", ["sources": sources], otherwise: sources)
     }
 
     /// Returns the first slot whose resolved source is selected, including fallback matches.
     public static func slotID(forSelectedSourceID selectedID: String?, sources: [InputSourceInfo], config: SwitcherConfig) -> InputRole? {
-        config.ask("match.slotOf", ["source": selectedID, "sources": sources])
+        try? slot(ofSelectedSourceID: selectedID, sources: sources, config: config)
+    }
+
+    /// The same for what goes on to select a source, which has to tell "no slot" from a core that failed.
+    static func slot(
+        ofSelectedSourceID selectedID: String?, sources: [InputSourceInfo], config: SwitcherConfig
+    ) throws(CoreFault) -> InputRole? {
+        try Core.askOrThrow("match.slotOf", ["source": selectedID, "sources": sources, "config": config])
     }
 
     public static func bestMatch(for role: InputRole, sources: [InputSourceInfo], config: SwitcherConfig) -> InputSourceInfo? {

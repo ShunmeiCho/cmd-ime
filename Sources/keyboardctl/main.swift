@@ -377,6 +377,8 @@ struct CLI {
     }
 
     func save(_ config: SwitcherConfig, to store: ConfigStore) throws {
+        // What was asked on the way here may have gone unanswered, and then this is not what the user meant.
+        if let fault = CoreFault.first { throw fault }
         if let backupURL = try store.save(config) {
             fputs("note: config upgraded to version \(config.version) (customizable slots); backup: \(backupURL.path); slot ids english/chinese/japanese unchanged. Run \"keyboardctl slots\".\n", stderr)
         }
@@ -810,6 +812,7 @@ struct CLI {
 
 do {
     try CLI(args: Array(CommandLine.arguments.dropFirst())).run()
+    if let fault = CoreFault.first { throw fault }
 } catch {
     fputs("error: \(error.localizedDescription)\n", stderr)
     exit(1)

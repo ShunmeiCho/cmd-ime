@@ -13,7 +13,7 @@ struct CoreFaultTests {
     /// Other calls, those of a test that runs at the same time included, get their real answers.
     private func whileTheCoreCrashes<Result>(on function: String, _ body: () throws -> Result) rethrows -> Result {
         try CoreFaults.$standIn.withValue({ name in
-            name == function ? Data(#"{"error":"crashed","about":null}"#.utf8) : nil
+            name == function ? CoreFaults.crash : nil
         }, operation: body)
     }
 
@@ -90,12 +90,62 @@ struct CoreFaultTests {
         }
     }
 
-    @Test("a change that the core fails leaves the settings as they are")
+    @Test("a change that the core fails leaves the settings as they are, and no save takes them")
     func change() throws {
-        let config = SwitcherConfig.default
-        let moved = whileTheCoreCrashes(on: "slots.moveTo") { config.movingSlot(from: 0, to: 2) }
-        #expect(moved == config)
-        #expect(config.movingSlot(from: 0, to: 2) != config, "the core does move one")
+        let before = try writtenSettings()
+        let config = try store.load()
+        let abc = InputSourceInfo(id: "com.apple.keylayout.ABC", localizedName: "ABC", languages: ["en"], isSelectCapable: true)
+        let key = try ShortcutParser.parse("option+p")
+        func edited(_ edit: (inout SwitcherConfig) -> Void) -> SwitcherConfig {
+            var copy = config
+            edit(&copy)
+            return copy
+        }
+        let changes: [(function: String, change: () -> SwitcherConfig)] = [
+            ("slots.moveTo", { config.movingSlot(from: 0, to: 2) }),
+            ("slots.moveBy", { config.movingSlot(.english, by: 1) }),
+            ("slots.rebuild", { config.rebuildingSlots(from: [abc]) }),
+            ("config.migrated", { config.migrated() }),
+            ("rules.setApp", { config.setting(AppRule(appID: "com.example.app", target: .slot(.english))) }),
+            ("rules.removeApp", { config.removingAppRule(for: "com.example.app") }),
+            ("rules.setWebsite", { config.setting(WebsiteRule(domain: "example.com", target: .slot(.english))) }),
+            ("rules.removeWebsite", { config.removingWebsiteRule(for: "example.com") }),
+            ("rules.setProgram", { config.setting(ProgramRule(name: "vim", target: .slot(.english))) }),
+            ("rules.removeProgram", { config.removingProgramRule(for: "vim") }),
+            ("match.pin", { edited { $0.pinInputSourceID(abc.id, for: .english) } }),
+            ("match.sanitize", { edited { $0.sanitizePreferredIDs(using: [abc]) } }),
+            ("triggers.bindSlot", { edited { $0.upsertSwitchBinding(trigger: key, role: .english) } }),
+            ("triggers.unbindSlot", { config.removingSwitchBindings(for: .english) }),
+            ("triggers.remap", { edited { $0.upsertRemapBinding(trigger: key, output: key) } }),
+            ("triggers.bindPeek", { edited { _ = $0.upsertPeekBinding(trigger: key) } }),
+        ]
+        for (function, change) in changes {
+            var result = whileTheCoreCrashes(on: function, change)
+            #expect(result.coreFault == crash(on: function), "\(function)")
+            // One that comes after it and works does not make up for it.
+            result = result.settingProgramRulesPaused(true).movingSlot(from: 0, to: 1)
+            #expect(throws: crash(on: function), "\(function)") { try store.save(result) }
+            #expect(try Data(contentsOf: store.url) == before, "\(function)")
+            result = whileTheCoreCrashes(on: function, change)
+            result.coreFault = nil
+            #expect(result == config, "\(function)")
+            #expect(change().coreFault == nil, "\(function): the core does answer it")
+        }
+
+        let detected = whileTheCoreCrashes(on: "slots.detected") { SwitcherConfig.detected(from: [abc]) }
+        #expect(throws: crash(on: "slots.detected")) { try store.save(detected) }
+        #expect(try Data(contentsOf: store.url) == before)
+        #expect(try FileManager.default.contentsOfDirectory(atPath: root.path) == ["config.json"])
+    }
+
+    @Test("lists that the core fails to go through are not taken for empty")
+    func lists() {
+        let sources = [InputSourceInfo(id: "com.apple.keylayout.ABC", localizedName: "ABC", languages: ["en"], isSelectCapable: true)]
+        let websites = [WebsiteRule(domain: "example.com", target: .slot(.english))]
+        let programs = [ProgramRule(name: "vim", target: .slot(.english))]
+        #expect(whileTheCoreCrashes(on: "match.onePerID") { InputSourceMatcher.uniqueByID(sources) } == sources)
+        #expect(whileTheCoreCrashes(on: "rules.onePerDomain") { websites.uniquedByDomain() } == websites)
+        #expect(whileTheCoreCrashes(on: "rules.onePerName") { programs.uniquedByName() } == programs)
     }
 
     @Test("a change that can be refused throws the fault, not a refusal")

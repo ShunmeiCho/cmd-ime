@@ -76,6 +76,42 @@ final class InputSourceSwitcherTests: XCTestCase {
         XCTAssertFalse(switcher.isSwitchPending)
     }
 
+    // MARK: - The Toggle
+
+    #if DEBUG
+    /// Without the core's answer there is no telling which of the two slots is meant, so neither is taken.
+    func testAToggleTheCoreCannotDecideSelectsNothing() throws {
+        for function in ["triggers.toggleTarget", "match.slotOf"] {
+            let sources = RememberingSources()
+            let switcher = switcher(sources)
+            switcher.updateConfig(try switcher.config.replacingToggleBinding(
+                with: ShortcutParser.parse("left-command"), slots: .english, .chinese
+            ))
+            let listener = listener(switcher)
+            var outcomes: [SwitchOutcome] = []
+            for slot in [InputRole.chinese, .japanese] {
+                switcher.requestSwitch(toSlot: slot)
+                runMainLoop()
+            }
+            let before = [RememberingSources.pinyin.id, RememberingSources.kana.id]
+            XCTAssertEqual(sources.selectedIDs, before)
+            switcher.onSwitchOutcome = { outcomes.append($0) }
+
+            CoreFaults.$standIn.withValue({ $0 == function ? CoreFaults.crash : nil }) {
+                tapLeftCommand(listener)
+                runMainLoop()
+            }
+            XCTAssertEqual(sources.selectedIDs, before, function)
+            XCTAssertEqual(outcomes, [.failed(CoreFault(function: function, reason: "crashed").localizedDescription)], function)
+            XCTAssertFalse(switcher.isSwitchPending, function)
+
+            tapLeftCommand(listener)
+            runMainLoop()
+            XCTAssertEqual(sources.selectedIDs, before + [RememberingSources.pinyin.id], "\(function): the one of the two used last")
+        }
+    }
+    #endif
+
     // MARK: - The list of sources (B6)
 
     func testANewListenerKeepsTheNewestListOfSources() throws {
