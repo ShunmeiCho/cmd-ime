@@ -1,3 +1,4 @@
+import KeyboardSwitcherCore
 import SwiftUI
 
 struct SlotBoardNoticeBar: View {

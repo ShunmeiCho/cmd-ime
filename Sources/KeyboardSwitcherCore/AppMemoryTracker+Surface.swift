@@ -171,7 +171,8 @@ extension AppMemoryTracker {
         if let hold {
             return websiteRestore(page: page, appID: appID, arrivalSourceID: hold.arrivalSourceID ?? currentSourceID,
                                   currentSourceID: currentSourceID, isRestorePending: context.isRestorePending,
-                                  fallsBackToApp: hold.fallsBackToApp, slotOfSource: slotOfSource)
+                                  fallsBackToApp: hold.fallsBackToApp, sourceBeforePanel: hold.sourceBeforePanel,
+                                  slotOfSource: slotOfSource)
         }
         // An unread page that turns out to have no rule changes nothing: the hold already chose.
         guard page != .unknown, page != previous, !(previous == nil && page == .noRule) else { return .none }
@@ -234,7 +235,8 @@ extension AppMemoryTracker {
         guard !context.isTriggerPending else { return .none }
         return websiteRestore(page: .unknown, appID: appID, arrivalSourceID: hold.arrivalSourceID ?? currentSourceID,
                               currentSourceID: currentSourceID, isRestorePending: context.isRestorePending,
-                              fallsBackToApp: hold.fallsBackToApp, slotOfSource: slotOfSource)
+                              fallsBackToApp: hold.fallsBackToApp, sourceBeforePanel: hold.sourceBeforePanel,
+                              slotOfSource: slotOfSource)
     }
 
     /// What the website rule of the page in front selects, nil when the page has no rule.
@@ -292,6 +294,7 @@ extension AppMemoryTracker {
         currentSourceID: String?,
         isRestorePending: Bool,
         fallsBackToApp: Bool,
+        sourceBeforePanel: String? = nil,
         slotOfSource: (String) -> InputRole?
     ) -> Restore {
         // The source to put back belongs to the restore still on its way; one kept from an earlier,
@@ -306,7 +309,7 @@ extension AppMemoryTracker {
             guard case .rule(let key) = page else { return nil }
             return ruleTarget(for: key)
         }()
-        let ownTarget = fallsBackToApp ? settings.target(for: appID, rememberedSourceID: remembered[appID]) : .none
+        let ownTarget = fallsBackToApp ? target(for: appID, sourceBeforePanel: sourceBeforePanel) : .none
         let target = pageRuleTarget ?? ownTarget
         switch target {
         case .source(let sourceID) where sourceID != arrivalSourceID:

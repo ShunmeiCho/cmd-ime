@@ -39,8 +39,8 @@ final class AppMemoryController {
     )
     private var programTarget: ProgramTarget?
     /// Notices a launcher panel taking the keyboard, on its own thread.
-    private lazy var launchers = LauncherWatcher { [weak self] pid in
-        MainActor.assumeIsolated { self?.launcherDidChange(pid: pid) }
+    private lazy var launchers = LauncherWatcher { [weak self] pid, changedAfter in
+        MainActor.assumeIsolated { self?.launcherDidChange(pid: pid, changedAfter: changedAfter) }
     }
     /// The launcher whose panel has the keyboard, as the watcher last said; it counts as the app in front.
     private var launcherInFront: NSRunningApplication?
@@ -101,6 +101,12 @@ final class AppMemoryController {
         } else if isActive {
             stop()
         }
+    }
+
+    /// A trigger was just pressed; the switch it asks for comes later.
+    func triggerDidPress() {
+        guard isActive else { return }
+        launchers.look()
     }
 
     /// The selected input source changed, by any route.
@@ -184,7 +190,7 @@ final class AppMemoryController {
         afterTrackerChange()
     }
 
-    private func appDidActivate(_ app: NSRunningApplication?) {
+    private func appDidActivate(_ app: NSRunningApplication?, panelChangedAfter: TimeInterval? = nil) {
         guard isActive, let app, let noticedID = Self.appID(of: app) else { return }
         guard isPermitted else {
             // Nothing is read once permission is gone, a browser's pages included.
@@ -202,6 +208,7 @@ final class AppMemoryController {
             actualFrontmostAppID: Self.appID(of: actual),
             browserPID: Self.browserPID(of: actual),
             terminalPID: Self.terminalPID(of: actual),
+            panelChangedAfter: panelChangedAfter,
             slotOfSource: slotForSourceID
         )
         let targetBefore = websiteTarget
@@ -220,10 +227,14 @@ final class AppMemoryController {
 
     /// A launcher panel took the keyboard (`pid`) or gave it back (nil). macOS posts no activation
     /// for either, so this is one: of the launcher, or of the app underneath when the panel hides.
-    private func launcherDidChange(pid: pid_t?) {
+    /// It comes up to a poll late; `changedAfter` is the last time the watcher saw no change yet.
+    private func launcherDidChange(pid: pid_t?, changedAfter: TimeInterval?) {
         guard isActive else { return }
+        if pid == nil, let changedAfter, let openedAfter = tracker.panelOpenedAfter {
+            monitor()?.dropWaitingTap(madeSince: openedAfter, before: changedAfter)
+        }
         launcherInFront = pid.flatMap { NSRunningApplication(processIdentifier: $0) }
-        appDidActivate(actualFrontmostApp())
+        appDidActivate(actualFrontmostApp(), panelChangedAfter: changedAfter)
     }
 
     /// A read of the program in the terminal's focused pane came back from the watcher thread:
@@ -425,7 +436,8 @@ final class AppMemoryController {
         return AppMemoryContext(
             isOwnSwitchPending: monitor?.isSwitchPending ?? false,
             isRestorePending: monitor?.isSourceSwitchPending ?? false,
-            isSecureInputInFrontmostApp: Self.isSecureInputHeld(byPID: frontmostPID)
+            isSecureInputInFrontmostApp: Self.isSecureInputHeld(byPID: frontmostPID),
+            triggerPressedAt: monitor?.pendingTriggerAt
         )
     }
 

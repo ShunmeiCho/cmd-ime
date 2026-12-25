@@ -84,6 +84,12 @@ public struct OneShotModifierState: Equatable, Sendable {
         pendingSingleTap = nil
     }
 
+    /// Forgets a tap that waits for a second one. A modifier that is down is not part of it, and still acts
+    /// when it is released.
+    public mutating func dropPendingSingleTap() {
+        pendingSingleTap = nil
+    }
+
     public mutating func flushPendingSingleTap() -> KeyTrigger? {
         defer {
             pendingSingleTap = nil
