@@ -69,3 +69,130 @@ jobs:
 
       - name: App tests
         run: swift test
+
+  # Side branch only, from here on: every step of the change on its own, and a trial of the evidence.
+  step:
+    runs-on: macos-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        rev: [ecf55ddb6f39a06f28763437c606c7174e7ac994, b8cc2900eca0dc3b3546f2a831a2a0a66bb2c433, 7746238b7691c2ac047ed1940e46171ce6982df8, 43ae310be54c3587df7182078cbd2549d006dd83]
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v6
+        with:
+          fetch-depth: 0
+
+      - name: Toolchains
+        run: |
+          rustup toolchain install stable --profile minimal --target aarch64-apple-darwin
+          rustup default stable
+          swift --version
+
+      - name: Build
+        run: |
+          git worktree add --detach "$RUNNER_TEMP/step" ${{ matrix.rev }}
+          cd "$RUNNER_TEMP/step"
+          script/build_rust_core.sh
+          swift build --build-tests 2>&1 | grep -E "error|warning: (var|imm|unused|value)|Compiling|Build complete" | tail -40
+          swift build --build-tests
+
+      - name: Test
+        run: |
+          cd "$RUNNER_TEMP/step"
+          swift test > log.txt 2>&1 || true
+          grep -E "error:|Executed [0-9]+ tests|Test run with|recorded an issue|fatal" log.txt | cut -c1-300 | sort | uniq | head -80
+
+  proof:
+    runs-on: macos-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        only: ["^item-B", "^item-[CET]", "^area-"]
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v6
+        with:
+          fetch-depth: 0
+
+      - name: Toolchains
+        run: |
+          rustup toolchain install stable --profile minimal --target aarch64-apple-darwin
+          rustup default stable
+          swift --version
+
+      - name: Before, with, undone
+        run: /usr/bin/python3 crates/tools/evidence/evidence.py items --repo . --commit b86bc6270d62b10785e1021177fa32a6100aaa3c --work "$RUNNER_TEMP/work" --out "$RUNNER_TEMP/out" --only "${{ matrix.only }}"
+
+  rest:
+    runs-on: macos-latest
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v6
+        with:
+          fetch-depth: 0
+
+      - name: Toolchains
+        run: |
+          rustup toolchain install stable --profile minimal --target aarch64-apple-darwin
+          rustup default stable
+          swift --version
+
+      - name: Whole run
+        if: ${{ !cancelled() }}
+        run: /usr/bin/python3 crates/tools/evidence/evidence.py full --repo . --commit b86bc6270d62b10785e1021177fa32a6100aaa3c --work "$RUNNER_TEMP/work" --out "$RUNNER_TEMP/out"
+
+      - name: Thread sanitizer
+        if: ${{ !cancelled() }}
+        run: /usr/bin/python3 crates/tools/evidence/evidence.py tsan --repo . --commit b86bc6270d62b10785e1021177fa32a6100aaa3c --work "$RUNNER_TEMP/work" --out "$RUNNER_TEMP/out"
+
+      - name: Old build reads new settings
+        if: ${{ !cancelled() }}
+        run: /usr/bin/python3 crates/tools/evidence/evidence.py reads --repo . --commit b86bc6270d62b10785e1021177fa32a6100aaa3c --work "$RUNNER_TEMP/work" --out "$RUNNER_TEMP/out" --old 4dd4035
+
+  clean:
+    runs-on: macos-latest
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v6
+        with:
+          fetch-depth: 0
+
+      - name: Toolchains
+        run: |
+          rustup toolchain install stable --profile minimal --target aarch64-apple-darwin
+          rustup default stable
+          swift --version
+
+      - name: New clone, as crates/BUILDING.md says
+        run: |
+          git branch trial b86bc6270d62b10785e1021177fa32a6100aaa3c
+          /usr/bin/python3 crates/tools/evidence/evidence.py clean --repo . --commit b86bc6270d62b10785e1021177fa32a6100aaa3c --work "$RUNNER_TEMP/work" --out "$RUNNER_TEMP/out" --from "$PWD" --branch trial
+
+  stall:
+    runs-on: macos-latest
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v6
+        with:
+          fetch-depth: 0
+
+      - name: Toolchains
+        run: |
+          rustup toolchain install stable --profile minimal --target aarch64-apple-darwin
+          rustup default stable
+          swift --version
+
+      - name: Old and new
+        run: |
+          git worktree add --detach "$RUNNER_TEMP/new" b86bc6270d62b10785e1021177fa32a6100aaa3c
+          git worktree add --detach "$RUNNER_TEMP/old" 4dd4035
+          cp crates/tap-stall/TapStallTests.swift "$RUNNER_TEMP/new/Tests/KeyboardSwitcherCoreTests/"
+          git show db9783b:crates/tap-stall/TapStallTests.swift > "$RUNNER_TEMP/old/Tests/KeyboardSwitcherCoreTests/TapStallTests.swift"
+          (cd "$RUNNER_TEMP/new" && script/build_rust_core.sh)
+          for i in 1 2 3; do for t in old new; do echo "== $t $i"; (cd "$RUNNER_TEMP/$t" && swift test --filter TapStall 2>&1 | grep -E "error:|^stall-check|^tap-stall|Executed 1" | cut -c1-600); done; done

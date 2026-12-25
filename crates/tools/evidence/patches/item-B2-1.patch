@@ -1,0 +1,15 @@
+diff --git a/crates/cmdime-core/src/gesture.rs b/crates/cmdime-core/src/gesture.rs
+index ceefda4..f5b3237 100644
+--- a/crates/cmdime-core/src/gesture.rs
++++ b/crates/cmdime-core/src/gesture.rs
+@@ -636,9 +636,7 @@ impl Arbiter {
+         self.auto_space.cancel();
+         // Holding the chord asks for one switch or one look at the indicator. A remapped key repeats
+         // like the key it stands for.
+-        if !event.is_repeat || self.bindings[binding].action.kind == ActionType::SendKey {
+-            self.fire_now(Some(Fired { binding, epoch: Some(self.epoch), pressed_at: now }), &mut verdict);
+-        }
++        self.fire_now(Some(Fired { binding, epoch: Some(self.epoch), pressed_at: now }), &mut verdict);
+         verdict.fate = Fate::Swallow;
+         // A repeat that is the first to match (the modifier came while the key was held) follows a
+         // press the app received, so the app gets the release too.

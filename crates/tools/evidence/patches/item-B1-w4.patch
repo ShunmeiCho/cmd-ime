@@ -1,0 +1,35 @@
+diff --git a/Sources/KeyboardSwitcherCore/EventTapMonitor.swift b/Sources/KeyboardSwitcherCore/EventTapMonitor.swift
+index a9df842..9862813 100644
+--- a/Sources/KeyboardSwitcherCore/EventTapMonitor.swift
++++ b/Sources/KeyboardSwitcherCore/EventTapMonitor.swift
+@@ -239,13 +239,29 @@ public final class EventTapMonitor: @unchecked Sendable {
+         return Unmanaged.passUnretained(event)
+     }
+ 
++    /// The modifier keys whose press was seen and whose release was not.
++    private var seenDown: Set<Int64> = []
++
++    /// The flags with the moving key as its last event left it, turned over.
++    private func flagsAsSeen(_ event: CGEvent) -> UInt64 {
++        let key = event.getIntegerValueField(.keyboardEventKeycode)
++        let masks: [Int64: CGEventFlags] = [
++            54: .maskCommand, 55: .maskCommand, 56: .maskShift, 60: .maskShift,
++            58: .maskAlternate, 61: .maskAlternate, 59: .maskControl, 62: .maskControl,
++        ]
++        guard let mask = masks[key] else { return event.flags.rawValue }
++        if seenDown.remove(key) != nil { return event.flags.subtracting(mask).rawValue }
++        seenDown.insert(key)
++        return event.flags.union(mask).rawValue
++    }
++
+     private func handleKey(_ kind: KeyEvent.Kind, _ event: CGEvent) -> Unmanaged<CGEvent>? {
+         let arrivedAt = now()
+         let isOwn = Self.isOwnSyntheticEvent(event)
+         let key = KeyEvent(
+             kind: kind,
+             keyCode: event.getIntegerValueField(.keyboardEventKeycode),
+-            flags: event.flags.rawValue,
++            flags: kind == .flagsChanged ? flagsAsSeen(event) : event.flags.rawValue,
+             isRepeat: event.getIntegerValueField(.keyboardEventAutorepeat) != 0,
+             isOwn: isOwn,
+             typed: kind == .keyDown && arbiter.wantsText ? Self.character(of: event) : nil,

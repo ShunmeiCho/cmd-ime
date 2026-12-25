@@ -1,0 +1,13 @@
+diff --git a/Sources/KeyboardSwitcherCore/InputSourceSwitcher.swift b/Sources/KeyboardSwitcherCore/InputSourceSwitcher.swift
+index 7831601..595e1a5 100644
+--- a/Sources/KeyboardSwitcherCore/InputSourceSwitcher.swift
++++ b/Sources/KeyboardSwitcherCore/InputSourceSwitcher.swift
+@@ -399,7 +399,7 @@ final class SwitchQueue: @unchecked Sendable {
+     private var deadline: Date?
+     private var lastAskedAt: TimeInterval?
+ 
+-    init(patience: TimeInterval = 0.015, patienceWhileSelecting: TimeInterval = 0.05) {
++    init(patience: TimeInterval = 6, patienceWhileSelecting: TimeInterval = 0.05) {
+         self.patience = patience
+         self.patienceWhileSelecting = patienceWhileSelecting
+         alarm.setEventHandler { [weak self] in

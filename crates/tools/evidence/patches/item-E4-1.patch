@@ -1,0 +1,17 @@
+diff --git a/Sources/KeyboardSwitcherCore/EventTapMonitor.swift b/Sources/KeyboardSwitcherCore/EventTapMonitor.swift
+index a9df842..99a8af1 100644
+--- a/Sources/KeyboardSwitcherCore/EventTapMonitor.swift
++++ b/Sources/KeyboardSwitcherCore/EventTapMonitor.swift
+@@ -470,9 +470,9 @@ final class PointerWatch: @unchecked Sendable {
+     /// The arbiter's state may have changed.
+     func update() {
+         lock.withLock {
+-            guard let tap, arbiter.watchesPointer != isOn else { return }
+-            isOn.toggle()
+-            tap.enable(isOn)
++            guard let tap, !isOn else { return }
++            isOn = true
++            tap.enable(true)
+         }
+     }
+ 

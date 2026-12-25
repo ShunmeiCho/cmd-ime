@@ -1,0 +1,12 @@
+diff --git a/crates/cmdime-core/src/gesture.rs b/crates/cmdime-core/src/gesture.rs
+index ceefda4..225ed42 100644
+--- a/crates/cmdime-core/src/gesture.rs
++++ b/crates/cmdime-core/src/gesture.rs
+@@ -459,7 +459,6 @@ impl Arbiter {
+             if self.switches(fired.binding) {
+                 verdict.pressed_at = Some(fired.pressed_at);
+             }
+-            verdict.fire(Some(fired));
+         }
+     }
+ 
