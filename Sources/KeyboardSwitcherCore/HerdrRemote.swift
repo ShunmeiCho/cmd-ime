@@ -1,7 +1,7 @@
 import Foundation
 
 /// A saved SSH machine from `herdr machine list --json`.
-public struct HerdrMachine: Equatable, Sendable {
+public struct HerdrMachine: Equatable, Encodable, Sendable {
     public let id: String
     public let label: String
     /// The ssh target as saved: `venus`, `user@venus.lan`, `venus:2222`.
@@ -40,30 +40,6 @@ public enum HerdrRemote {
     public static func agentProgram(of pane: HerdrReplyParser.FocusedPane) -> String? {
         guard let agent = pane.agent, !agent.isEmpty else { return nil }
         return agent
-    }
-
-    /// The machine a Herdr window title names, when it is not this Mac. Herdr writes the host name
-    /// of the server the panes run on (`{hostname}: ...`), which is not always a machine's label:
-    /// the label or the host part of the ssh target is matched first, and when neither does, the one
-    /// machine the client has selected (Herdr updates that about a second after the view changes).
-    /// Disabled machines are never asked.
-    public static func machine(titleMachine: String, localMachine: String?, machines: [HerdrMachine]) -> HerdrMachine? {
-        guard titleMachine != localMachine else { return nil }
-        let enabled = machines.filter(\.isEnabled)
-        let named = enabled.filter { $0.label == titleMachine || shortHost(ofTarget: $0.target) == titleMachine }
-        if named.count == 1 { return named.first }
-        guard named.isEmpty else { return nil }
-        let selected = enabled.filter(\.isSelected)
-        return selected.count == 1 ? selected.first : nil
-    }
-
-    /// The host of an ssh target up to its first dot, without user or port.
-    static func shortHost(ofTarget target: String) -> String {
-        var host = Substring(target)
-        if let at = host.lastIndex(of: "@") { host = host[host.index(after: at)...] }
-        if let colon = host.firstIndex(of: ":") { host = host[..<colon] }
-        if let dot = host.firstIndex(of: ".") { host = host[..<dot] }
-        return String(host)
     }
 
     /// A remote pane's id as the tracker sees it. Ids are scoped to one server, so `w1:p1` on

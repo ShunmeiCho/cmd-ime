@@ -304,8 +304,39 @@ struct AppMemoryTrackerWebsiteTests {
         tracker.appActivated(chrome, currentSourceID: abc, context: context, browserPID: chromePID, slotOfSource: slotOf)
     }
 
-    private func reading(_ tracker: AppMemoryTracker, _ sequence: Int, _ context: WebsiteContext) -> WebsiteReading {
-        WebsiteReading(pid: chromePID, generation: tracker.activationGeneration, sequence: sequence, context: context)
+    private func reading(
+        _ tracker: AppMemoryTracker, _ sequence: Int, _ context: WebsiteContext, isFocusOutsidePage: Bool = false
+    ) -> WebsiteReading {
+        WebsiteReading(
+            pid: chromePID, generation: tracker.activationGeneration, sequence: sequence, context: context, isFocusOutsidePage: isFocusOutsidePage
+        )
+    }
+
+    @Test("a time that is none is like no time at all", arguments: [Double.nan, .infinity, -.infinity])
+    func timesThatAreNone(time: Double) {
+        var (dated, undated) = (makeTracker(), makeTracker())
+        let badlyPressed = AppMemoryContext(isOwnSwitchPending: true, triggerPressedAt: time)
+        for (sourceID, badContext, context) in [(pinyin, quiet, quiet), (abc, badlyPressed, AppMemoryContext(isOwnSwitchPending: true))] {
+            dated.sourceChanged(to: sourceID, context: badContext, at: time)
+            undated.sourceChanged(to: sourceID, context: context)
+            dated.triggerConfirmed(sourceID: sourceID, actualFrontmostAppID: terminal, context: badContext, at: time)
+            undated.triggerConfirmed(sourceID: sourceID, actualFrontmostAppID: terminal, context: context)
+            let answers = [
+                dated.appActivated(wechat, currentSourceID: sourceID, context: badContext, panelChangedAfter: time),
+                undated.appActivated(wechat, currentSourceID: sourceID, context: context),
+            ]
+            #expect(answers[0] == answers[1])
+            #expect(dated == undated)
+        }
+
+        var presence = LauncherPresence()
+        let changes = [
+            presence.record(.other, at: time, endedAt: time),
+            presence.recordLook(.other, pressedAt: time, begunAt: time, endedAt: time),
+            presence.record(.launcher(1), at: 3),
+        ]
+        #expect(changes == [false, false, true])
+        #expect(presence.changedAfter == nil)
     }
 
     @Test("a browser with website rules waits for its page, then the page's rule decides once")

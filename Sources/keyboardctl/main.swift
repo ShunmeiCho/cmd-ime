@@ -221,10 +221,12 @@ struct CLI {
     private func listen() throws {
         #if os(macOS)
         let config = try loadConfig()
-        let monitor = EventTapMonitor(config: config)
+        let switcher = InputSourceSwitcher(config: config, postKana: EventTapMonitor.postKanaKeyEvent)
+        switcher.onMessage = { print($0) }
+        let monitor = EventTapMonitor(switcher: switcher)
         monitor.onMessage = { print($0) }
         try monitor.start()
-        RunLoop.main.run()
+        withExtendedLifetime(monitor) { RunLoop.main.run() }
         #else
         throw CLIError.unsupportedPlatform
         #endif
