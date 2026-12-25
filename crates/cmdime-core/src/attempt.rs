@@ -1,10 +1,11 @@
 //! One attempt of the reliability lab: which gesture it sends, which source it starts from, what it types, and
-//! what may be said once the text is read back.
+//! what may be said once the text is read back. A pass has to mean that the running app made the switch, so an
+//! attempt passes only where text that is right could not have come out without it.
 
 use crate::gesture::{flags, modifier_key};
 use crate::json::{Fields, Json, ReadResult, Writer};
 use crate::json_choice;
-use crate::lab::{self, Expectation, Observation, Verdict, expectation_for};
+use crate::lab::{self, Expectation, Failure, Observation, Verdict, expectation_for};
 use crate::matcher;
 use crate::model::{Config, Gesture, InputSource, KeyTrigger, Modifier, Side, SlotId, TriggerKind};
 use crate::text;
@@ -67,6 +68,10 @@ pub struct Plan {
 const PLAIN_LAYOUT: &str = "com.apple.keylayout.ABC";
 /// n, which every Latin layout gives one Latin letter for.
 const BASELINE_KEYS: [i64; 1] = [45];
+/// 1 picks the first candidate of an input method that is still composing, and is one more character in a plain
+/// layout. The letters alone would read the same in both.
+const DIGIT_ONE: i64 = 18;
+
 /// The timings of a tap and of the second tap, inside the window of a double tap.
 const TAP_MS: i64 = 60;
 const BETWEEN_TAPS_MS: i64 = 80;
@@ -130,10 +135,11 @@ pub fn gesture_for(trigger: &KeyTrigger) -> (String, Vec<Stroke>) {
     }
 }
 
-/// The slot's own trigger.
+/// The slot's own trigger: a modifier alone before a chord.
 fn trigger_of<'a>(slot: &SlotId, config: &'a Config) -> Option<&'a KeyTrigger> {
-    let mut triggers = config.bindings.iter().filter(|b| b.enabled && b.switches_to(slot)).map(|b| &b.trigger);
-    triggers.find(|t| t.kind == TriggerKind::OneShotModifier)
+    let own = |kind| move |t: &&'a KeyTrigger| t.kind == kind;
+    let triggers = || config.bindings.iter().filter(|b| b.enabled && b.switches_to(slot)).map(|b| &b.trigger);
+    triggers().find(own(TriggerKind::OneShotModifier)).or_else(|| triggers().find(own(TriggerKind::KeyPress)))
 }
 
 /// The lab's usual start, whether or not the system lists it.
@@ -148,6 +154,26 @@ fn plain_start(sources: &[InputSource]) -> Start {
     Start { source, key_codes: BASELINE_KEYS.to_vec(), commit_key: None, expectation: Some(Expectation::keyboard_layout()) }
 }
 
+/// Another slot's source to start from where the target types Latin letters: from ABC those letters would come out
+/// whether or not anything switched. An input method the lab knows comes first, then a layout of another script. An
+/// input method it does not know is left out, for nothing would tell that it had the client.
+fn other_start(slot: &SlotId, target: &InputSource, config: &Config, sources: &[InputSource]) -> Option<Start> {
+    let others = config.slots.iter().filter(|s| s.id != *slot).filter_map(|s| matcher::best(&s.id, sources, config));
+    let candidates = others.filter(|source| !text::same(&source.id, &target.id)).filter_map(|source| {
+        let expectation = expectation_for(&source.id);
+        let rank = match &expectation {
+            Some(e) if e.gives_latin() => return None,
+            Some(e) => i32::from(!e.is_verified),
+            None if lab::is_keyboard_layout(&source.id) => 2,
+            None => return None,
+        };
+        let (key_codes, commit_key) =
+            expectation.as_ref().map_or_else(|| (BASELINE_KEYS.to_vec(), None), |e| (e.key_codes.clone(), e.commit_key));
+        Some((rank, Start { source: source.clone(), key_codes, commit_key, expectation }))
+    });
+    candidates.min_by_key(|(rank, _)| *rank).map(|(_, start)| start)
+}
+
 impl Plan {
     /// None when no installed source stands for the slot. selects_itself is a run told to make the switch
     /// without the trigger, selects_again one told to select the source once more after it.
@@ -156,7 +182,12 @@ impl Plan {
         let trigger = trigger_of(slot, config).filter(|_| !selects_itself);
         let (gesture, strokes) = trigger.map(gesture_for).unzip();
         let expectation = expectation_for(&target.id);
-        let start = plain_start(sources);
+        let is_latin = expectation.as_ref().is_some_and(Expectation::gives_latin);
+        let other = if is_latin { other_start(slot, &target, config, sources) } else { None };
+        let is_telling = !is_latin || other.is_some();
+        let start = other.unwrap_or_else(|| plain_start(sources));
+        let mut key_codes = expectation.as_ref().map(|e| e.key_codes.clone()).unwrap_or_default();
+        key_codes.extend(is_latin.then_some(DIGIT_ONE));
         Some(Plan {
             route: if trigger.is_some() && !selects_again { Route::App } else { Route::Direct },
             trigger: trigger.map_or_else(|| "direct selection".to_owned(), KeyTrigger::display_name),
@@ -164,8 +195,8 @@ impl Plan {
             strokes: strokes.unwrap_or_default(),
             starts_from_target: text::same(&start.source.id, &target.id),
             start,
-            is_telling: true,
-            key_codes: expectation.as_ref().map(|e| e.key_codes.clone()).unwrap_or_default(),
+            is_telling,
+            key_codes,
             commit_key: expectation.as_ref().and_then(|e| e.commit_key),
             expected_text: expectation.as_ref().map(|e| e.example().to_owned()).unwrap_or_default(),
             expectation,
@@ -173,16 +204,61 @@ impl Plan {
         })
     }
 
+    /// Why the text is not what the target gives; none when it is.
+    fn text_problem(&self, expectation: &Expectation, typed: &str) -> Option<Failure> {
+        let typed = text::trim(typed);
+        let problem = expectation.problem(typed);
+        if problem.is_some() || !expectation.gives_latin() {
+            return problem;
+        }
+        if typed.chars().any(lab::is_letter_of_another_script) {
+            return Some(Failure::ProducedWrongScript);
+        }
+        // A plain layout gives one character for every key. Letters an input method is still composing are fewer,
+        // or spaced out.
+        let is_whole =
+            typed.chars().count() == self.key_codes.len() && !typed.chars().any(|c| text::is_space(c) || matches!(c, '\'' | '’'));
+        (!is_whole).then_some(Failure::LeftComposing)
+    }
+
     /// Whether the client holds what the target gives, whoever made the switch.
     pub fn matches(&self, typed: &str) -> bool {
-        self.expectation.as_ref().is_some_and(|expectation| expectation.problem(typed).is_none())
+        self.expectation.as_ref().is_some_and(|expectation| self.text_problem(expectation, typed).is_none())
+    }
+
+    /// Why the attempt says nothing: its start did not have the client.
+    fn start_problem(&self, baseline: &str) -> Option<&'static str> {
+        let typed = text::trim(baseline);
+        match &self.start.expectation {
+            Some(expectation) if expectation.gives_latin() => None,
+            _ if typed.is_empty() => Some("the source the attempt starts from produced nothing"),
+            Some(expectation) if expectation.accepts(typed) => None,
+            None if !typed.chars().any(|c| c.is_ascii_alphabetic()) => None,
+            _ => Some("the source the attempt starts from did not produce its own script"),
+        }
     }
 
     /// From the text before anything was typed, what the start gave (none when that was not looked at), and the
     /// text at the end.
     pub fn judge(&self, before: &str, baseline: Option<&str>, typed: &str) -> Verdict {
-        let seen = Observation { before: before.to_owned(), baseline: baseline.unwrap_or("n").to_owned(), text: typed.to_owned() };
-        lab::judge(&seen, self.expectation.as_ref())
+        if before.is_empty()
+            && let Some(problem) = baseline.and_then(|baseline| self.start_problem(baseline))
+        {
+            return Verdict::Void(problem);
+        }
+        // The check in lab::judge is for a start in a plain layout.
+        let is_plain = self.start.expectation.as_ref().is_some_and(Expectation::gives_latin);
+        let baseline = baseline.filter(|_| is_plain).unwrap_or("n");
+        let seen = Observation { before: before.to_owned(), baseline: baseline.to_owned(), text: typed.to_owned() };
+        match (lab::judge(&seen, self.expectation.as_ref()), &self.expectation) {
+            (Verdict::Void(reason), _) => Verdict::Void(reason),
+            _ if self.route == Route::Direct => Verdict::NotThroughApp("the lab selected the source itself"),
+            (Verdict::Pass | Verdict::Fail(_), _) if !self.is_telling => {
+                Verdict::Unjudged("no other slot has a source the lab can start from, so the same text comes out without a switch")
+            }
+            (Verdict::Pass, Some(expectation)) => self.text_problem(expectation, typed).map_or(Verdict::Pass, Verdict::Fail),
+            (verdict, _) => verdict,
+        }
     }
 }
 
