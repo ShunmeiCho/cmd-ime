@@ -227,6 +227,20 @@ fn a_moment_is_what_its_parts_say() {
 }
 
 #[test]
+fn a_pill_comes_with_its_corner_for_either_anchor() {
+    let sizes = json!({ "compact": { "width": 28.5, "height": 26.0 }, "expanded": { "width": 74.0, "height": 24.0 }, "progress": 0.5 });
+    let both = ok("layout.pill", sizes.clone());
+    assert_eq!(both, json!({ "width": 51.25, "height": 25.0, "x": 0.0, "bottomLeading": 0.0, "topLeading": 1.0 }));
+    let pill = ok("layout.pillSize", sizes.clone());
+    assert_eq!((&pill["width"], &pill["height"]), (&both["width"], &both["height"]));
+    let reserved = ok("layout.reservedSize", sizes);
+    for anchor in ["bottomLeading", "topLeading"] {
+        let corner = ok("layout.pillOrigin", json!({ "pill": pill, "reserved": reserved, "anchor": anchor }));
+        assert_eq!((&corner["x"], &corner["y"]), (&both["x"], &both[anchor]), "{anchor}");
+    }
+}
+
+#[test]
 fn the_pill_grows_between_two_sizes_from_the_corner_at_the_caret() {
     let (mark, row) = (Size { width: 28.0, height: 24.0 }, Size { width: 70.0, height: 22.0 });
     let reserved = reserved_size(mark, row);

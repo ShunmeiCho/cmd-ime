@@ -61,9 +61,12 @@ public enum AdaptiveExpansion {
             self.height = height
         }
 
-        fileprivate init(_ answer: PlainAnswer) {
-            let fields = answer.fields
+        fileprivate init(_ fields: PlainAnswer.Fields) {
             self.init(width: fields["width"].number, height: fields["height"].number)
+        }
+
+        fileprivate func isExactly(_ other: Size) -> Bool {
+            Exact(width) == Exact(other.width) && Exact(height) == Exact(other.height)
         }
 
         fileprivate var numbers: CoreNumbers {
@@ -98,17 +101,17 @@ public enum AdaptiveExpansion {
         }
     }
 
-    private final class LastMoment: @unchecked Sendable {
+    private final class Last<Value>: @unchecked Sendable {
         private let lock = NSLock()
-        private var moment: Moment?
+        private var last: Value?
 
-        var value: Moment? {
-            get { lock.withLock { moment } }
-            set { lock.withLock { moment = newValue } }
+        var value: Value? {
+            get { lock.withLock { last } }
+            set { lock.withLock { last = newValue } }
         }
     }
 
-    private static let lastMoment = LastMoment()
+    private static let lastMoment = Last<Moment>()
 
     private static func moment(at time: Double) -> Moment? {
         lastMoment.value.flatMap { $0.time == Exact(time) ? $0 : nil }
@@ -159,20 +162,41 @@ public enum AdaptiveExpansion {
     /// resizes or moves the panel.
     public static func reservedSize(compact: Size, expanded: Size) -> Size {
         reservedSizes.answer(to: Sizes(compact: compact, expanded: expanded)) {
-            Size(Core.plain("layout.reservedSize", ["compact": compact.numbers, "expanded": expanded.numbers]))
+            Size(Core.plain("layout.reservedSize", ["compact": compact.numbers, "expanded": expanded.numbers]).fields)
         }
     }
 
+    /// A pill the core gave, with where its corner stands for either anchor: a frame asks for the corner right
+    /// after the size.
+    private struct Pill {
+        let sizes: Sizes
+        let size: Size
+        let x: Double
+        let y: [BubblePlacement.Anchor: Double]
+    }
+
+    private static let lastPill = Last<Pill>()
+
     /// The pill at `progress`, between the Mark's size and the row's.
     public static func pillSize(compact: Size, expanded: Size, progress: Double) -> Size {
-        Size(Core.plain("layout.pillSize", [
+        let fields = Core.plain("layout.pill", [
             "compact": compact.numbers, "expanded": expanded.numbers, "progress": progress,
-        ]))
+        ]).fields
+        let size = Size(fields)
+        lastPill.value = Pill(
+            sizes: Sizes(compact: compact, expanded: expanded), size: size, x: fields["x"].number,
+            y: [.bottomLeading: fields["bottomLeading"].number, .topLeading: fields["topLeading"].number]
+        )
+        return size
     }
 
     /// The pill's bottom-left corner inside the reserved area, y growing upward. It keeps
     /// the leading edge and the edge nearest the caret: above the caret that is the bottom.
     public static func pillOrigin(pill: Size, reserved: Size, anchor: BubblePlacement.Anchor) -> (x: Double, y: Double) {
+        if let last = lastPill.value, last.size.isExactly(pill), let y = last.y[anchor],
+           reservedSize(compact: last.sizes.compact, expanded: last.sizes.expanded).isExactly(reserved) {
+            return (last.x, y)
+        }
         let origin = Core.plain("layout.pillOrigin", [
             "pill": pill.numbers, "reserved": reserved.numbers, "anchor": anchor,
         ]).fields
