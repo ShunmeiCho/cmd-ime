@@ -401,42 +401,108 @@ mod launcher_presence_tests {
 
     fn showing() -> LauncherPresence {
         let mut presence = LauncherPresence::default();
-        presence.record(LauncherRead::Launcher(29));
+        presence.record(LauncherRead::Launcher(29), 0.0, None);
         presence
     }
 
     #[test]
     fn shows_and_hides() {
         let mut presence = LauncherPresence::default();
-        assert!(presence.record(LauncherRead::Launcher(29)));
-        assert!(!presence.record(LauncherRead::Launcher(29)));
+        assert!(presence.record(LauncherRead::Launcher(29), 0.0, None));
+        assert!(!presence.record(LauncherRead::Launcher(29), 1.0, None));
         assert_eq!(presence.launcher, Some(29));
-        assert!(presence.record(LauncherRead::Other));
+        assert!(presence.record(LauncherRead::Other, 2.0, None));
         assert_eq!(presence.launcher, None);
     }
 
     #[test]
     fn one_failure_does_not_flap() {
         let mut presence = showing();
-        assert!(!presence.record(LauncherRead::Failed));
+        assert!(!presence.record(LauncherRead::Failed, 0.0, None));
         assert_eq!(presence.launcher, Some(29));
-        assert!(presence.record(LauncherRead::Failed));
+        assert!(presence.record(LauncherRead::Failed, 1.0, None));
         assert_eq!(presence.launcher, None);
     }
 
     #[test]
     fn good_read_resets_failures() {
         let mut presence = showing();
-        presence.record(LauncherRead::Failed);
-        presence.record(LauncherRead::Launcher(29));
-        assert!(!presence.record(LauncherRead::Failed));
+        presence.record(LauncherRead::Failed, 0.0, None);
+        presence.record(LauncherRead::Launcher(29), 1.0, None);
+        assert!(!presence.record(LauncherRead::Failed, 2.0, None));
         assert_eq!(presence.launcher, Some(29));
+    }
+
+    #[test]
+    fn dates_a_change() {
+        let mut presence = LauncherPresence::default();
+        presence.record(LauncherRead::Other, 1.0, None);
+        presence.record(LauncherRead::Other, 2.0, None);
+        presence.record(LauncherRead::Failed, 3.0, None);
+        presence.record(LauncherRead::Launcher(29), 4.0, None);
+        assert_eq!(presence.changed_after, Some(2.0));
+
+        presence.record(LauncherRead::Launcher(29), 5.0, None);
+        assert_eq!(presence.changed_after, Some(2.0), "nothing changed");
+        presence.record(LauncherRead::Failed, 6.0, None);
+        presence.record(LauncherRead::Failed, 7.0, None);
+        assert_eq!(presence.launcher, None);
+        assert_eq!(presence.changed_after, Some(5.0));
+    }
+
+    #[test]
+    fn looks_at_a_press() {
+        let after_a_look =
+            [(LauncherRead::Other, 1.055, Some(1.051)), (LauncherRead::Failed, 1.055, None), (LauncherRead::Other, 1.075, Some(1.051))];
+        for (read, ended_at, expected) in after_a_look {
+            let mut presence = LauncherPresence::default();
+            presence.record(LauncherRead::Other, 1.0, None);
+            assert!(!presence.record_look(read, 1.05, 1.051, ended_at));
+            presence.record(LauncherRead::Launcher(29), 1.1, None);
+            assert_eq!(presence.launcher, Some(29));
+            assert_eq!(presence.changed_after, expected, "{read:?} that ended at {ended_at}");
+        }
+
+        for (ended_at, expected) in [(1.055, Some(1.0)), (1.075, None)] {
+            let mut presence = LauncherPresence::default();
+            presence.record(LauncherRead::Other, 1.0, None);
+            assert!(presence.record_look(LauncherRead::Launcher(29), 1.05, 1.051, ended_at));
+            assert_eq!(presence.changed_after, expected, "the look itself saw the change");
+        }
+    }
+
+    #[test]
+    fn slow_reads() {
+        let mut presence = LauncherPresence::default();
+        presence.record(LauncherRead::Other, 1.0, Some(1.001));
+        presence.record(LauncherRead::Launcher(29), 1.1, Some(1.19));
+        assert_eq!(presence.launcher, Some(29));
+        assert_eq!(presence.changed_after, None);
+        presence.record(LauncherRead::Other, 1.2, Some(1.201));
+        assert_eq!(presence.changed_after, Some(1.1));
+    }
+
+    #[test]
+    fn failed_looks_hide_nothing() {
+        let mut presence = LauncherPresence::default();
+        presence.record(LauncherRead::Launcher(29), 1.0, None);
+        for time in [1.01, 1.02, 1.03] {
+            presence.record_look(LauncherRead::Failed, time, time, time);
+        }
+        assert_eq!(presence.launcher, Some(29));
+    }
+
+    #[test]
+    fn first_read_has_no_earlier_one() {
+        let mut presence = LauncherPresence::default();
+        presence.record(LauncherRead::Launcher(29), 1.0, None);
+        assert_eq!(presence.changed_after, None);
     }
 
     #[test]
     fn switches_launchers() {
         let mut presence = showing();
-        assert!(presence.record(LauncherRead::Launcher(719)));
+        assert!(presence.record(LauncherRead::Launcher(719), 0.0, None));
         assert_eq!(presence.launcher, Some(719));
     }
 }

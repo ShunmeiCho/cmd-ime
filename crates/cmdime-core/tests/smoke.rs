@@ -37,8 +37,8 @@ fn a_tap_switches_and_a_chord_is_swallowed() {
         ] }),
     );
     let fired: Vec<Value> = answers.as_array().unwrap().iter().map(|a| a["fired"].clone()).collect();
-    let first = json!([{ "binding": 0, "epoch": 0 }]);
-    let third = json!([{ "binding": 2, "epoch": 0 }]);
+    let first = json!([{ "binding": 0, "epoch": 0, "pressedAt": 1.05 }]);
+    let third = json!([{ "binding": 2, "epoch": 0, "pressedAt": 2.1 }]);
     assert_eq!(fired, [json!([]), first, json!([]), third, json!([]), json!([])]);
     assert_eq!(answers[3]["fate"], "swallow");
     assert_eq!(answers[4]["fate"], "swallow");
@@ -82,4 +82,41 @@ fn a_tap_that_switches_ends_the_chance_of_a_space_the_last_switch_left() {
     };
     assert_eq!(fate(&[after.clone(), letter.clone()]), "spaceFirst");
     assert_eq!(fate(&[after, tap[0].clone(), tap[1].clone(), letter]), "pass");
+}
+
+/// Only what a trigger can lead to matters: its binding, the slots there are and the sources they stand for.
+#[test]
+fn settings_that_lead_triggers_elsewhere_start_an_epoch() {
+    let config = ok("config.default", json!({}));
+    let starts = |change: &dyn Fn(&mut Value)| {
+        let mut next = config.clone();
+        change(&mut next);
+        ok("triggers.startsEpoch", json!({ "config": config, "next": next })) == json!(true)
+    };
+    assert!(!starts(&|_| {}));
+    assert!(!starts(&|c| c["slots"][0]["tint"] = json!("#123456")));
+    assert!(!starts(&|c| c["slots"].as_array_mut().unwrap().reverse()));
+    assert!(!starts(&|c| c["showSwitchIndicator"] = json!(false)));
+    assert!(starts(&|c| c["bindings"][0]["enabled"] = json!(false)));
+    assert!(starts(&|c| c["inputSources"]["english"]["preferredIDs"] = json!(["another"])));
+    assert!(starts(&|c| drop(c["slots"].as_array_mut().unwrap().pop())));
+}
+
+#[test]
+fn only_a_remap_posts_a_key() {
+    let key = |name: &str, modifiers: Value, sides: Value| json!({ "kind": "keyPress", "keyCode": 96, "keyName": name, "modifiers": modifiers, "modifierSides": sides });
+    let from = key("f5", json!([]), json!({}));
+    let bindings = json!([
+        { "trigger": from, "action": { "type": "sendKey", "output": key("f5", json!(["command", "shift"]), json!({ "command": "right" })) }, "enabled": true },
+        { "trigger": from, "action": { "type": "disable" }, "enabled": true },
+        { "trigger": from, "action": { "type": "sendKey", "output": { "kind": "oneShotModifier", "keyCode": 55, "keyName": "left-command", "modifiers": [] } }, "enabled": true },
+    ]);
+    let posted = ok("gesture.postedKeys", json!({ "bindings": bindings }));
+    assert_eq!(posted, json!([{ "keyCode": 96, "flags": 0x12_0010 }, null, null]));
+}
+
+#[test]
+fn the_platform_learns_the_timings() {
+    let timings = ok("gesture.timings", json!({}));
+    assert_eq!(timings, json!({ "doubleTapWindow": 0.22, "doubleTapOnlyWindow": 0.35, "maximumTapHold": 0.8 }));
 }

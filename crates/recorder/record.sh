@@ -64,7 +64,7 @@ CMD_IME_NEW_TREE="$new_tree" \
 CMD_IME_OLD_TREE="$old_tree" \
 CMD_IME_OLD_COMMIT="$commit" \
 CMD_IME_EVIDENCE_DIR="$evidence" \
-    swift test --package-path "$old_tree" --filter "^KeyboardSwitcherCoreTests\\.Record($filter)/"
+    swift test --jobs 6 --package-path "$old_tree" --filter "^KeyboardSwitcherCoreTests\\.Record($filter)/"
 
 # constants.tsv: every recorded table entry, class by class.
 {

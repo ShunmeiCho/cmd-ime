@@ -3,7 +3,7 @@
 //! stays with the platform.
 
 use cmdime_core::auto_space::{self, AutoSpace, Before, Direction, Phase};
-use cmdime_core::gesture::{self, Arbiter, CapsLock, EventKind, Fate, KeyEvent, TapOutcome, TapState, flags};
+use cmdime_core::gesture::{self, Arbiter, CapsLock, EventKind, Fate, Fired, KeyEvent, TapOutcome, TapState, flags};
 use cmdime_core::json::{self, Json};
 use cmdime_core::matcher;
 use cmdime_core::model::{Action, ActionType, Binding, Config, Gesture, InputSource, KeyTrigger, Modifier, Side, Slot, TriggerKind};
@@ -62,6 +62,10 @@ mod event_tap_monitor_tests {
         sources: Vec<InputSource>,
         now: f64,
         asked: Vec<(Binding, Option<u64>)>,
+        /// When the triggers of everything asked for were pressed.
+        pressed_at: Vec<f64>,
+        /// When the arbiter told of a press, and what the clock said then.
+        told: Vec<(f64, f64)>,
         caps_lock: Vec<bool>,
     }
 
@@ -73,6 +77,8 @@ mod event_tap_monitor_tests {
                 sources: switch_sources(),
                 now: 100.0,
                 asked: Vec::new(),
+                pressed_at: Vec::new(),
+                told: Vec::new(),
                 caps_lock: Vec::new(),
             }
         }
@@ -84,8 +90,9 @@ mod event_tap_monitor_tests {
         fn send(&mut self, event: KeyEvent) -> Fate {
             let verdict = self.arbiter.handle(&event);
             for fired in verdict.fired() {
-                self.asked.push((self.arbiter.bindings()[fired.binding].clone(), fired.epoch));
+                self.ask(fired);
             }
+            self.told.extend(verdict.pressed_at.map(|at| (at, self.now)));
             self.caps_lock.extend(verdict.caps_lock);
             verdict.fate
         }
@@ -128,12 +135,17 @@ mod event_tap_monitor_tests {
             let Some(deadline) = self.arbiter.deadline() else { return };
             self.now = self.now.max(deadline);
             if let Some(fired) = self.arbiter.wait_over(self.now) {
-                self.asked.push((self.arbiter.bindings()[fired.binding].clone(), fired.epoch));
+                self.ask(fired);
             }
         }
 
-        fn update(&mut self, config: Config, starts_epoch: bool) {
-            self.arbiter.set_bindings(config.bindings.clone(), starts_epoch);
+        fn ask(&mut self, fired: Fired) {
+            self.asked.push((self.arbiter.bindings()[fired.binding].clone(), fired.epoch));
+            self.pressed_at.push(fired.pressed_at);
+        }
+
+        fn update(&mut self, config: Config) {
+            self.arbiter.set_bindings(config.bindings.clone(), self.config.starts_epoch(&config));
             self.config = config;
         }
 
@@ -328,8 +340,8 @@ mod event_tap_monitor_tests {
         let config = default_and("double-left-command", "english");
         let mut keys = Keyboard::new(config.clone());
         keys.tap_left_command();
-        keys.update(without_english(&config), true);
-        keys.update(config, true);
+        keys.update(without_english(&config));
+        keys.update(config);
         keys.settle();
         assert_eq!(keys.slots(), ["english"]);
         assert_eq!(keys.deliver(), (1, 0));
@@ -343,8 +355,8 @@ mod event_tap_monitor_tests {
         let config = Config::default();
         let mut keys = Keyboard::new(config.clone());
         keys.modifier(LEFT_COMMAND, flags::COMMAND);
-        keys.update(without_english(&config), true);
-        keys.update(config, true);
+        keys.update(without_english(&config));
+        keys.update(config);
         keys.modifier(LEFT_COMMAND, 0);
         assert_eq!(keys.slots(), ["english"]);
         assert_eq!(keys.deliver(), (1, 0));
@@ -357,8 +369,8 @@ mod event_tap_monitor_tests {
         let config = Config::default();
         let mut keys = Keyboard::new(config.clone());
         keys.tap_left_command();
-        keys.update(without_english(&config), true);
-        keys.update(config.clone(), true);
+        keys.update(without_english(&config));
+        keys.update(config.clone());
         assert_eq!(keys.slots(), ["english"]);
         assert_eq!(keys.deliver(), (1, 0));
 
@@ -366,7 +378,7 @@ mod event_tap_monitor_tests {
         let mut restyled = config;
         restyled.slots[0].tint = "#123456".into();
         restyled.shows_indicator = !restyled.shows_indicator;
-        keys.update(restyled, false);
+        keys.update(restyled);
         assert_eq!(keys.slots(), ["english"]);
         assert_eq!(keys.deliver(), (1, 1));
     }
@@ -673,6 +685,83 @@ mod event_tap_monitor_tests {
         config
     }
 
+    /// A restore is no trigger: the platform asks for it itself, and it has no time of its own.
+    #[test]
+    fn a_triggers_switch_says_when_it_was_pressed_and_a_restore_does_not() {
+        let mut keys = Keyboard::new(Config::default());
+        keys.modifier(LEFT_COMMAND, flags::COMMAND);
+        keys.now = 100.1;
+        keys.modifier(LEFT_COMMAND, 0);
+        assert_eq!((keys.slots(), &keys.pressed_at), (vec!["english"], &vec![100.1]));
+    }
+
+    /// Whoever looks at what is in front when a trigger is pressed looks at the press, not at the
+    /// switch, which a tap that waits for a second one asks for only later.
+    #[test]
+    fn a_press_is_told_at_once_and_dates_the_switch_that_follows() {
+        let mut keys = Keyboard::new(default_and("double-left-command", "japanese"));
+        // Right Command has no double tap: its switch is asked for at the press.
+        for (key_code, time) in [(RIGHT_COMMAND, 100.1), (LEFT_COMMAND, 200.1)] {
+            keys.now = time - 0.1;
+            keys.modifier(key_code, flags::COMMAND);
+            keys.now = time;
+            keys.modifier(key_code, 0);
+            assert_eq!(keys.told.last(), Some(&(time, time)));
+            keys.settle();
+        }
+        assert_eq!(keys.told, [(100.1, 100.1), (200.1, 200.1)]);
+        assert_eq!((keys.slots(), &keys.pressed_at), (vec!["chinese", "english"], &vec![100.1, 200.1]));
+    }
+
+    /// The panel a tap was made in closed before the wait for a second tap ended.
+    #[test]
+    fn a_waiting_tap_is_dropped_only_when_it_was_made_in_the_panel_that_closed() {
+        for (opened_after, closed_after, is_dropped) in [(99.9, 100.2, true), (99.9, 100.1, false), (100.2, 100.3, false)] {
+            let mut keys = Keyboard::new(default_and("double-left-command", "japanese"));
+            keys.modifier(LEFT_COMMAND, flags::COMMAND);
+            keys.now = 100.1;
+            keys.modifier(LEFT_COMMAND, 0);
+            keys.arbiter.drop_waiting_tap(opened_after, closed_after);
+            keys.settle();
+            let expected = if is_dropped { vec![] } else { vec!["english"] };
+            assert_eq!(keys.slots(), expected, "{opened_after} to {closed_after}");
+        }
+    }
+
+    /// Left Command, which has a single and a double tap, is tapped in a launcher panel. The panel
+    /// closes, this key goes down in the app underneath, and only then does the panel's closing drop the
+    /// tap. Answers with the slots switched to and when their triggers were pressed.
+    fn switches_when_a_tap_is_dropped_while_holding(key_code: i64) -> Vec<(String, f64)> {
+        let mut keys = Keyboard::new(default_and("double-left-command", "japanese"));
+        keys.now = 99.95;
+        keys.modifier(LEFT_COMMAND, flags::COMMAND);
+        keys.now = 100.0;
+        keys.modifier(LEFT_COMMAND, 0);
+        keys.now = 100.13;
+        keys.modifier(key_code, flags::COMMAND);
+        keys.now = 100.2;
+        keys.arbiter.drop_waiting_tap(99.9, 100.12);
+        keys.now = 100.21;
+        keys.modifier(key_code, 0);
+        keys.settle();
+        keys.slots().into_iter().map(String::from).zip(keys.pressed_at.clone()).collect()
+    }
+
+    /// Only the tap made in the panel goes when the panel closes. A modifier pressed since then belongs
+    /// to the app underneath, and acts when it is released. That press also says that the tap was a
+    /// single one, before anyone knows that the panel is gone: the switch it asks for carries the time
+    /// of the tap, and App Memory takes it back when it hears of the panel.
+    #[test]
+    fn a_modifier_held_as_a_waiting_tap_is_dropped_still_acts_once() {
+        let expected = [("english".to_owned(), 100.0), ("chinese".to_owned(), 100.21)];
+        assert_eq!(switches_when_a_tap_is_dropped_while_holding(RIGHT_COMMAND), expected);
+    }
+
+    #[test]
+    fn the_key_of_a_dropped_tap_starts_over_with_a_single_tap() {
+        assert_eq!(switches_when_a_tap_is_dropped_while_holding(LEFT_COMMAND), [("english".to_owned(), 100.21)]);
+    }
+
     #[test]
     fn double_tap_only_key_waits_longer_for_the_second_tap_than_a_shared_key() {
         let shared = default_and("double-left-command", "japanese");
@@ -783,6 +872,78 @@ mod event_tap_monitor_tests {
         assert_eq!(keys.down(35, flags::OPTION), Fate::Swallow);
         assert_eq!(keys.peeks(), 1);
         assert_eq!(keys.slots(), [""; 0]);
+    }
+
+    #[test]
+    fn a_held_switch_chord_switches_once() {
+        let mut keys = Keyboard::new(Config::default());
+        assert_eq!(keys.down(J, flags::OPTION), Fate::Swallow);
+        for _ in 0..5 {
+            assert_eq!(keys.repeat(J, flags::OPTION), Fate::Swallow);
+        }
+        assert_eq!(keys.slots(), ["japanese"]);
+    }
+
+    #[test]
+    fn a_held_toggle_chord_switches_once() {
+        let mut keys = Keyboard::new(toggle_of_english_and_chinese());
+        assert_eq!(keys.down(T, flags::OPTION), Fate::Swallow);
+        for _ in 0..5 {
+            assert_eq!(keys.repeat(T, flags::OPTION), Fate::Swallow);
+        }
+        assert_eq!(keys.asked.len(), 1);
+        assert_eq!(keys.asked[0].0.action.kind, ActionType::ToggleSlots);
+    }
+
+    #[test]
+    fn a_held_peek_chord_peeks_once() {
+        let mut keys = Keyboard::new(Config::default().replacing_peek(Some(&key("option+p")), &mac_chords()).unwrap());
+        assert_eq!(keys.down(35, flags::OPTION), Fate::Swallow);
+        for _ in 0..5 {
+            assert_eq!(keys.repeat(35, flags::OPTION), Fate::Swallow);
+        }
+        assert_eq!(keys.peeks(), 1);
+    }
+
+    /// The letter went to the app before the modifier made it a trigger, so its release must too.
+    #[test]
+    fn adding_the_modifier_to_a_held_letter_neither_switches_nor_keeps_the_release() {
+        let mut keys = Keyboard::new(Config::default());
+        assert_eq!(keys.down(J, 0), Fate::Pass);
+        for _ in 0..3 {
+            assert_eq!(keys.repeat(J, flags::OPTION), Fate::Swallow);
+        }
+        assert_eq!(keys.asked, []);
+        assert_eq!(keys.up(J, 0), Fate::Pass);
+    }
+
+    #[test]
+    fn a_held_remapped_key_keeps_repeating() {
+        let escape = key("escape");
+        let mut keys = Keyboard::with_bindings([&Binding::new(key("option+j"), Action::send_key(escape.clone()))]);
+        assert_eq!(keys.down(J, flags::OPTION), Fate::Swallow);
+        for _ in 0..5 {
+            assert_eq!(keys.repeat(J, flags::OPTION), Fate::Swallow);
+        }
+        let sent: Vec<&KeyTrigger> = keys.asked.iter().map(|(b, _)| b.action.output.as_ref().unwrap()).collect();
+        assert_eq!(sent, [&escape; 6]);
+        assert_eq!(keys.up(J, 0), Fate::Swallow);
+    }
+
+    #[test]
+    fn a_chord_fires_again_after_its_release() {
+        let mut keys = Keyboard::new(toggle_of_english_and_chinese());
+        let mut in_front: Option<String> = None;
+        let mut slots: Vec<SlotId> = Vec::new();
+        for _ in 0..2 {
+            let slot = toggle(&mut keys, in_front.as_deref(), &slots);
+            assert_eq!(keys.repeat(T, flags::OPTION), Fate::Swallow);
+            assert_eq!(keys.up(T, flags::OPTION), Fate::Swallow);
+            assert_eq!(keys.asked, [], "the repeat asks for nothing");
+            in_front = Some(matcher::best(&slot, &keys.sources, &keys.config).unwrap().id.clone());
+            slots.insert(0, slot);
+        }
+        assert_eq!(slots, ["chinese".into(), "english".into()], "the last one first");
     }
 
     fn toggle_of_english_and_chinese() -> Config {

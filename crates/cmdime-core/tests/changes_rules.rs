@@ -468,3 +468,14 @@ fn a_file_that_cannot_be_used_says_where() {
         }
     }
 }
+
+/// A file holds one rule per domain, but a platform may ask about settings it put together itself. The
+/// settings page of the Swift code took the first of two.
+#[test]
+fn of_two_rules_for_one_domain_the_settings_name_the_first() {
+    let mut config = ok("config.default", json!({}));
+    let rule = |slot: &str| json!({ "domain": SITE, "kind": "slot", "slot": slot });
+    config["websiteRules"] = json!([{ "domain": OTHER_SITE, "kind": "keepAsIs" }, rule("english"), rule("japanese")]);
+    let found = ok("rules.website", json!({ "config": config, "domain": SITE }));
+    assert_eq!(found["slot"], "english");
+}

@@ -3,6 +3,7 @@
 pub mod api;
 pub mod auto_space;
 pub mod catalog;
+pub mod clock;
 pub mod gesture;
 pub mod herdr;
 pub mod json;

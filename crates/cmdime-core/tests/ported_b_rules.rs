@@ -17,7 +17,7 @@ const RDP: &str = "com.microsoft.rdc.macos";
 const ABC: &str = "com.apple.keylayout.ABC";
 const PINYIN: &str = "com.apple.inputmethod.SCIM.ITABC";
 
-const QUIET: Moment = Moment { is_own_switch_pending: false, is_restore_pending: false, is_secure_input: false };
+const QUIET: Moment = Moment { is_own_switch_pending: false, is_restore_pending: false, is_secure_input: false, trigger_pressed_at: None };
 const OWN_PENDING: Moment = Moment { is_own_switch_pending: true, ..QUIET };
 const RESTORE_PENDING: Moment = Moment { is_own_switch_pending: true, is_restore_pending: true, ..QUIET };
 const SECURE: Moment = Moment { is_secure_input: true, ..QUIET };
@@ -82,7 +82,7 @@ fn put_back(source: &str) -> Restore {
 }
 
 fn to(app: &str) -> Activation {
-    Activation { app: app.into(), is_regular: true, actual: None, surface: None }
+    Activation { app: app.into(), is_regular: true, actual: None, surface: None, panel_changed_after: None }
 }
 
 fn tracker(front: &str, settings: ActivationSettings) -> Tracker {

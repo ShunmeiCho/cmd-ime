@@ -193,7 +193,7 @@ pub fn website_rule_for<'a>(host: &str, rules: &'a [WebsiteRule]) -> Option<&'a 
 pub fn program_name(input: &str) -> Option<String> {
     let name = text::trim(input);
     let is_valid =
-        !name.is_empty() && text::visible_characters(name) <= 64 && !name.contains('/') && !name.chars().any(char::is_whitespace);
+        !name.is_empty() && text::visible_characters(name) <= 64 && !text::contains(name, "/") && !name.chars().any(char::is_whitespace);
     is_valid.then(|| name.to_owned())
 }
 

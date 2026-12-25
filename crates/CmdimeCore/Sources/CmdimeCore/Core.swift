@@ -26,7 +26,17 @@ public enum Core {
         file: Data? = nil,
         as output: Output.Type = Output.self
     ) throws -> Output {
-        let answer = answer(to: name, input: try JSONEncoder().encode(input), file: file)
+        try call(name, json: try JSONEncoder().encode(input), file: file)
+    }
+
+    /// The same with the input as JSON already.
+    public static func call<Output: Decodable>(
+        _ name: String,
+        json input: Data,
+        file: Data? = nil,
+        as output: Output.Type = Output.self
+    ) throws -> Output {
+        let answer = answer(to: name, input: input, file: file)
         do {
             return try JSONDecoder().decode(Answer<Output>.self, from: answer).value
         } catch let failure as Failure {

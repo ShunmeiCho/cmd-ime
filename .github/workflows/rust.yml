@@ -32,6 +32,10 @@ jobs:
       - name: cargo test
         run: cargo test --workspace --locked
 
+      # Sums that go too far stop only the first of the two builds.
+      - name: cargo test, optimised
+        run: cargo test --release --locked -p cmdime-core --test config
+
       - name: Windows check
         run: cargo check --workspace --locked --exclude "*ffi*" --exclude "*mac*" --target x86_64-pc-windows-msvc
 
