@@ -47,12 +47,12 @@ class NothingToLookAt(unittest.TestCase):
                               env=dict(os.environ, PATH=path), stdout=subprocess.PIPE, stderr=subprocess.STDOUT, universal_newlines=True)
         return done.returncode, done.stdout
 
-    def old_reads_new(self, samples, *more):
-        ctl = self.program("ctl", "echo '{}'")
+    def old_reads_new(self, samples, *more, shows=('{"slots":[]}', '{"slots":[]}')):
+        old, new = (self.program("ctl-%d" % number, "echo '%s'" % text) for number, text in enumerate(shows))
         written = {str(number): {"status": status, "written": "{}"} for number, status in enumerate(samples)}
         number = len(os.listdir(self.folder))
         log = os.path.join(self.folder, "log-%d" % number)
-        code, _ = self.run_tool("old_reads_new.py", "--old-ctl", ctl, "--new-ctl", ctl, "--old-commit", COMMIT, "--new-commit", COMMIT,
+        code, _ = self.run_tool("old_reads_new.py", "--old-ctl", old, "--new-ctl", new, "--old-commit", COMMIT, "--new-commit", COMMIT,
                                 "--actual", self.file("actual.json", json.dumps(written)), "--work", os.path.join(self.folder, "work-%d" % number),
                                 "--out", log, *more)
         with open(log, encoding="utf-8") as handle:
@@ -66,6 +66,14 @@ class NothingToLookAt(unittest.TestCase):
         self.assertEqual(self.old_reads_new(["ok", "refused"]), 0)
         self.assertEqual(self.old_reads_new(["ok"], "--expect", "1"), 0)
         self.assertNotEqual(self.old_reads_new(["ok"], "--expect", "2"), 0)
+
+    def test_two_answers_that_are_no_settings_are_not_the_same_settings(self):
+        for nothing in ("[]", "{}", '"slots"', "0", "null", '[{"slots":[]}]', ""):
+            self.assertNotEqual(self.old_reads_new(["ok"], shows=(nothing, nothing)), 0, nothing)
+        settings, others = '{"slots":[],"version":2}', '{"slots":[],"version":3}'
+        self.assertEqual(self.old_reads_new(["ok"], shows=(settings, settings)), 0)
+        self.assertNotEqual(self.old_reads_new(["ok"], shows=(settings, others)), 0)
+        self.assertNotEqual(self.old_reads_new(["ok"], shows=("[]", settings)), 0)
 
     def test_a_run_of_no_tests_has_no_results(self):
         full, empty = self.file("full.xml", CASES), self.file("empty.xml", NO_CASES)

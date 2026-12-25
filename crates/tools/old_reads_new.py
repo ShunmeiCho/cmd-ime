@@ -9,8 +9,8 @@ CMD_IME_EVIDENCE_DIR set; every sample with status "ok" carries the text the cor
 text goes, byte for byte, into two files of their own (DIR/<n>-<sample>/old/config.json and
 .../new/config.json, nothing else in either folder). Each keyboardctl runs `--config <its file> show`.
 One `record {...}` line per sample; the script fails (exit 1) when there is no such sample, either run
-exits non-zero, a file changes or gains a neighbour, a stderr says the config was unreadable, or the two
-`show` outputs differ. A warning about an unknown binding is expected from an older build and is only recorded.
+exits non-zero, prints no settings, a file changes or gains a neighbour, a stderr says the config was unreadable,
+or the two `show` outputs differ. A warning about an unknown binding is expected from an older build and is only recorded.
 """
 
 from __future__ import annotations
@@ -69,6 +69,11 @@ def show(ctl: str, folder: str, written: bytes) -> dict[str, Any]:
     }
 
 
+def has_settings(run: dict[str, Any]) -> bool:
+    """The settings are an object with something in it. Two answers of any other kind are equal and say nothing."""
+    return isinstance(run["show"], dict) and bool(run["show"])
+
+
 def problems(written_sha: str, old: dict[str, Any], new: dict[str, Any]) -> list[str]:
     found = []
     for side, run in (("old", old), ("new", new)):
@@ -80,9 +85,9 @@ def problems(written_sha: str, old: dict[str, Any], new: dict[str, Any]) -> list
             found.append("%s extra files %s" % (side, run["extra"]))
         if UNREADABLE in run["stderr"]:
             found.append("%s stderr says the config was unreadable" % side)
-        if run["show"] is None:
-            found.append("%s show printed no JSON: %r" % (side, run["stdout"][:200]))
-    if old["show"] is not None and new["show"] is not None:
+        if not has_settings(run):
+            found.append("%s show printed no settings: %r" % (side, run["stdout"][:200]))
+    if has_settings(old) and has_settings(new):
         keys = sorted(set(old["show"]) | set(new["show"]))
         for key in keys:
             sides = [
