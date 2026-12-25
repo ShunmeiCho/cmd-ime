@@ -1,0 +1,20 @@
+diff --git a/Sources/KeyboardSwitcherCore/EventTapMonitor.swift b/Sources/KeyboardSwitcherCore/EventTapMonitor.swift
+index 0883cf5..97637b3 100644
+--- a/Sources/KeyboardSwitcherCore/EventTapMonitor.swift
++++ b/Sources/KeyboardSwitcherCore/EventTapMonitor.swift
+@@ -424,6 +424,7 @@ public final class EventTapMonitor: @unchecked Sendable {
+ 
+     public static func postKanaKeyEvent() {
+         for event in ownEvents(for: PostedKey(keyCode: SwitchActivationPolicy.kanaKeyCode, flags: 0)) {
++            event.setIntegerValueField(.eventSourceUserData, value: syntheticEventMarker)
+             event.post(tap: .cghidEventTap)
+         }
+     }
+@@ -436,7 +437,6 @@ public final class EventTapMonitor: @unchecked Sendable {
+         [true, false].compactMap { isDown in
+             let event = CGEvent(keyboardEventSource: nil, virtualKey: CGKeyCode(key.keyCode), keyDown: isDown)
+             event?.flags = CGEventFlags(rawValue: key.flags)
+-            event?.setIntegerValueField(.eventSourceUserData, value: syntheticEventMarker)
+             return event
+         }
+     }

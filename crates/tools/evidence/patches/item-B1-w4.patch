@@ -1,0 +1,46 @@
+diff --git a/Sources/KeyboardSwitcherCore/EventTapMonitor.swift b/Sources/KeyboardSwitcherCore/EventTapMonitor.swift
+index 0883cf5..7204460 100644
+--- a/Sources/KeyboardSwitcherCore/EventTapMonitor.swift
++++ b/Sources/KeyboardSwitcherCore/EventTapMonitor.swift
+@@ -246,13 +246,40 @@ public final class EventTapMonitor: @unchecked Sendable {
+         return Unmanaged.passUnretained(event)
+     }
+ 
++    /// The modifier keys taken to be down: each event of a key turns it over, and one without the
++    /// modifier's flag clears both its keys. The bits that name the key are not looked at.
++    private var seenDown: Set<Int64> = []
++
++    /// The flags of a modifier event as those keys make them.
++    private func flagsAsSeen(_ event: CGEvent) -> UInt64 {
++        let modifiers: [(flag: CGEventFlags, keys: [(code: Int64, bit: UInt64)])] = [
++            (.maskCommand, [(55, 0x8), (54, 0x10)]), (.maskShift, [(56, 0x2), (60, 0x4)]),
++            (.maskAlternate, [(58, 0x20), (61, 0x40)]), (.maskControl, [(59, 0x1), (62, 0x2000)]),
++        ]
++        let key = event.getIntegerValueField(.keyboardEventKeycode)
++        if let moving = modifiers.first(where: { $0.keys.contains { $0.code == key } }) {
++            if !event.flags.contains(moving.flag) {
++                seenDown.subtract(moving.keys.map(\.code))
++            } else if seenDown.remove(key) == nil {
++                seenDown.insert(key)
++            }
++        }
++        var flags = event.flags.rawValue
++        for modifier in modifiers {
++            flags &= ~modifier.keys.reduce(modifier.flag.rawValue) { $0 | $1.bit }
++            let down = modifier.keys.filter { seenDown.contains($0.code) }
++            if !down.isEmpty { flags |= down.reduce(modifier.flag.rawValue) { $0 | $1.bit } }
++        }
++        return flags
++    }
++
+     private func handleKey(_ kind: KeyEvent.Kind, _ event: CGEvent) -> Unmanaged<CGEvent>? {
+         let arrivedAt = now()
+         let isOwn = Self.isOwnSyntheticEvent(event)
+         let key = KeyEvent(
+             kind: kind,
+             keyCode: event.getIntegerValueField(.keyboardEventKeycode),
+-            flags: event.flags.rawValue,
++            flags: kind == .flagsChanged ? flagsAsSeen(event) : event.flags.rawValue,
+             isRepeat: event.getIntegerValueField(.keyboardEventAutorepeat) != 0,
+             isOwn: isOwn,
+             typed: kind == .keyDown && arbiter.wantsText ? Self.character(of: event) : nil,

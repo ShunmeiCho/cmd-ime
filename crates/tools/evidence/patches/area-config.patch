@@ -1,0 +1,15 @@
+diff --git a/crates/cmdime-core/src/model.rs b/crates/cmdime-core/src/model.rs
+index 6e393f3..a3b42fa 100644
+--- a/crates/cmdime-core/src/model.rs
++++ b/crates/cmdime-core/src/model.rs
+@@ -709,8 +709,8 @@ impl Config {
+         if result.indicator_colour_style == ColourStyle::Custom {
+             for slot in &mut result.slots {
+                 let stored = self.indicator_custom_slot_colours.get(&slot.id.0);
+-                if let Some(colour) = stored.and_then(|c| normalized_colour(c)) {
+-                    slot.tint = colour;
++                if stored.and_then(|c| normalized_colour(c)).is_some() {
++                    continue;
+                 }
+             }
+             result.indicator_colour_style = ColourStyle::Role;

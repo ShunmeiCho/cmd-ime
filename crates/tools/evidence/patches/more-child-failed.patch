@@ -1,0 +1,13 @@
+diff --git a/Sources/keyboardctl/MacLabStage.swift b/Sources/keyboardctl/MacLabStage.swift
+index a10c866..8301004 100644
+--- a/Sources/keyboardctl/MacLabStage.swift
++++ b/Sources/keyboardctl/MacLabStage.swift
+@@ -37,7 +37,7 @@ enum LabChild {
+             throw stop("\(executable) did not start: \(error.localizedDescription)")
+         }
+         child.waitUntilExit()
+-        guard child.terminationReason == .exit, child.terminationStatus == 0 else {
++        guard child.terminationReason == .exit else {
+             throw stop("\(executable) ended with \(child.terminationReason == .exit ? "code" : "signal") \(child.terminationStatus).")
+         }
+     }

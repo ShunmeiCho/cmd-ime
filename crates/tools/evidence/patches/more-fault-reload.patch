@@ -1,0 +1,13 @@
+diff --git a/Sources/KeyboardSwitcherCore/Core/SettingsFile.swift b/Sources/KeyboardSwitcherCore/Core/SettingsFile.swift
+index 7e8568e..f6be5dd 100644
+--- a/Sources/KeyboardSwitcherCore/Core/SettingsFile.swift
++++ b/Sources/KeyboardSwitcherCore/Core/SettingsFile.swift
+@@ -112,7 +112,7 @@ public enum ConfigReload {
+             default: .unreadable(answer.reason ?? "")
+             }
+         } catch {
+-            return .unreadable(error.localizedDescription)
++            return .unchanged
+         }
+     }
+ }

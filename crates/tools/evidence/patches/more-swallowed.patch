@@ -1,0 +1,13 @@
+diff --git a/Sources/KeyboardSwitcherCore/LabAttempt.swift b/Sources/KeyboardSwitcherCore/LabAttempt.swift
+index dc72a01..691e3b3 100644
+--- a/Sources/KeyboardSwitcherCore/LabAttempt.swift
++++ b/Sources/KeyboardSwitcherCore/LabAttempt.swift
+@@ -216,7 +216,7 @@ public struct LabSession {
+ 
+     private func enter(_ source: InputSourceInfo) throws {
+         try typist.enter(
+-            source, current: stage.currentSource(), userRecipes: stage.recipes(), select: { try stage.select(source.id) }
++            source, current: stage.currentSource(), userRecipes: stage.recipes(), select: { try? stage.select(source.id) }
+         )
+     }
+ 
