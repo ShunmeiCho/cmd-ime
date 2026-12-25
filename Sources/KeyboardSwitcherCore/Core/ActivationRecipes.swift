@@ -2,14 +2,26 @@ import CmdimeCore
 import Foundation
 
 extension SwitchActivationPolicy {
-    private struct Plan: Decodable {
+    struct Plan: Decodable {
         let strategy: SwitchActivationStrategy
-        let delayMs: Int
         let needsKana: Bool
+        /// From the Kana key to the select.
+        let delay: TimeInterval
+
+        private enum CodingKeys: String, CodingKey {
+            case strategy, needsKana, delayMs
+        }
+
+        init(from decoder: any Decoder) throws {
+            let values = try decoder.container(keyedBy: CodingKeys.self)
+            strategy = try values.decode(SwitchActivationStrategy.self, forKey: .strategy)
+            needsKana = try values.decode(Bool.self, forKey: .needsKana)
+            delay = TimeInterval(try values.decode(Int.self, forKey: .delayMs)) / 1000
+        }
     }
 
     /// The user's recipes win over the built-in ones, so a `select` recipe can switch one off.
-    private static func plan(for target: InputSourceInfo, from current: InputSourceInfo? = nil, _ userRecipes: [ActivationRecipe]) -> Plan {
+    static func plan(for target: InputSourceInfo, from current: InputSourceInfo? = nil, _ userRecipes: [ActivationRecipe]) -> Plan {
         Core.ask("recipe.plan", ["target": target, "current": current, "recipes": userRecipes])
     }
 
@@ -21,7 +33,7 @@ extension SwitchActivationPolicy {
     }
 
     public static func kanaToSelectDelay(for target: InputSourceInfo, userRecipes: [ActivationRecipe] = []) -> TimeInterval {
-        TimeInterval(plan(for: target, userRecipes).delayMs) / 1000
+        plan(for: target, userRecipes).delay
     }
 
     /// Time the Kana switch needs before the slot's source is selected, where no recipe says otherwise.

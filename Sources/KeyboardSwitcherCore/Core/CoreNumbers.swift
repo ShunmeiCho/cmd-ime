@@ -204,14 +204,19 @@ extension Core {
 /// The last few answers: a view asks the same thing every time it is drawn.
 final class LastAnswers<Question: Equatable, Answer>: @unchecked Sendable {
     private let lock = NSLock()
+    private let most: Int
     private var kept: [(question: Question, answer: Answer)] = []
+
+    init(keeping most: Int = 8) {
+        self.most = most
+    }
 
     func answer(to question: Question, asking core: () -> Answer) -> Answer {
         lock.lock()
         defer { lock.unlock() }
         if let match = kept.first(where: { $0.question == question }) { return match.answer }
         let answer = core()
-        kept = [(question, answer)] + kept.prefix(7)
+        kept = [(question, answer)] + kept.prefix(most - 1)
         return answer
     }
 }

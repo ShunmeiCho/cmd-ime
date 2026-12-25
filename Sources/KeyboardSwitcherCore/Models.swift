@@ -75,22 +75,6 @@ public struct KeyTrigger: Codable, Equatable, Hashable, Sendable {
         sides.filter { kind == .keyPress && modifiers.contains($0.key) && !Modifier.latching.contains($0.key) }
     }
 
-    public var displayName: String {
-        if kind == .oneShotModifier {
-            return gesture == .doubleTap ? "double-\(keyName)" : keyName
-        }
-
-        let prefix = modifierKeyNames.joined(separator: "+")
-        return prefix.isEmpty ? keyName : "\(prefix)+\(keyName)"
-    }
-
-    /// The chord's modifiers as key names: `left-option` where a side is required, else `option`.
-    public var modifierKeyNames: [String] {
-        modifiers.map { modifier in
-            modifierSides[modifier].map { "\($0.rawValue)-\(modifier.rawValue)" } ?? modifier.rawValue
-        }
-    }
-
     /// The same chord requiring these sides (none for either side).
     public func requiringSides(_ sides: [Modifier: ModifierSide]) -> KeyTrigger {
         KeyTrigger(kind: kind, keyCode: keyCode, keyName: keyName, modifiers: modifiers,

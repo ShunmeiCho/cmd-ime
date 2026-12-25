@@ -357,6 +357,7 @@ const FUNCTIONS: &[(&str, Function)] = &[
     }),
     ("triggers.startsEpoch", |c| Ok(Value::Bool(c.config()?.starts_epoch(&c.need("next")?)))),
     ("triggers.ofSlots", |c| Ok(pairs(c.config()?.slot_triggers()))),
+    ("triggers.chords", |c| Ok(pairs(c.config()?.chord_triggers()))),
     ("triggers.reaching", |c| Ok(pairs(c.config()?.reaching_triggers()))),
     ("triggers.slotOnKey", |c| Ok(c.config()?.slot_on_key(&c.text("keyName")?).write())),
     // Rules

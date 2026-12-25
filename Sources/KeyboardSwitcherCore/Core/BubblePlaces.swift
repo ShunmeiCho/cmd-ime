@@ -102,21 +102,7 @@ public enum CaretNeighbor {
         public let side: Side
     }
 
-    public struct Rect: Equatable, Sendable {
-        public let x: Double, y: Double, width: Double, height: Double
-        public init(x: Double, y: Double, width: Double, height: Double) {
-            (self.x, self.y, self.width, self.height) = (x, y, width, height)
-        }
-
-        fileprivate init(_ answer: PlainAnswer) {
-            let fields = answer.fields
-            self.init(x: fields["x"].number, y: fields["y"].number, width: fields["width"].number, height: fields["height"].number)
-        }
-
-        fileprivate var numbers: CoreNumbers {
-            ["x": x, "y": y, "width": width, "height": height]
-        }
-    }
+    public typealias Rect = BubblePlacement.Rect
 
     /// One neighbor as the app reported it: its rect and the character itself.
     public struct Neighbor: Equatable, Sendable {
