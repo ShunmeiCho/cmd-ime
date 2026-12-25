@@ -7,11 +7,12 @@ final class Recorded<Value>: @unchecked Sendable {
     var values: [Value] = []
 }
 
-/// An event CmdIME posted.
+/// An event CmdIME posted; one without our mark is recorded as such, since the tap would take it for a key.
 struct PostedEvent: Equatable {
     var keyCode: Int64
     var isDown: Bool
     var flags: UInt64 = 0
+    var isMarked = true
 }
 
 /// Events go in here the way the tap hands them over, on the main run loop and without a tap, and the
@@ -92,7 +93,7 @@ private extension EventTapMonitor {
         post = {
             posted.values.append(PostedEvent(
                 keyCode: $0.getIntegerValueField(.keyboardEventKeycode), isDown: $0.type == .keyDown,
-                flags: $0.flags.rawValue
+                flags: $0.flags.rawValue, isMarked: EventTapMonitor.isOwnSyntheticEvent($0)
             ))
         }
         return posted
@@ -392,6 +393,25 @@ final class EventTapMonitorTests: XCTestCase {
                 PostedEvent(keyCode: 40, isDown: true, flags: flags), PostedEvent(keyCode: 40, isDown: false, flags: flags),
             ])
         }
+    }
+
+    /// Two remaps that stand for each other would otherwise go round for ever, and the key a remap
+    /// posts would set off the trigger bound to it.
+    func testAKeyARemapPostedIsNoTrigger() throws {
+        let bindings = [("f5", "f6"), ("f6", "f5")].map { from, to in
+            KeyBinding(trigger: try! ShortcutParser.parse(from), action: .sendKey(try! ShortcutParser.parse(to)))
+        }
+        let monitor = EventTapMonitor(config: SwitcherConfig(bindings: bindings, inputSources: [:]), inputSources: StubInputSourceService())
+        var posted: [CGEvent] = []
+        monitor.post = { posted.append($0) }
+
+        XCTAssertNil(monitor.handleKeyDownForTesting(makeKeyboardEvent(keyCode: 96)))
+        XCTAssertEqual(posted.count, 2)
+
+        for event in posted {
+            XCTAssertTrue(isPassedOn(event) { monitor.handle($0.type, $0) })
+        }
+        XCTAssertEqual(posted.count, 2, "nothing more is posted for them")
     }
 
     func testDisabledSidedBindingDoesNotBeatEitherSide() throws {
