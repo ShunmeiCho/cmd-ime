@@ -76,7 +76,7 @@ public struct AppActivationSettings: Equatable, Sendable {
 
     /// The program rules' targets by name.
     public var programTargets: [String: AppRuleTarget] {
-        Dictionary(uniqueKeysWithValues: programRules.uniquedByName().map { ($0.name, $0.target) })
+        Dictionary(programRules.uniquedByName().map { ($0.name, $0.target) }, uniquingKeysWith: { first, _ in first })
     }
 
     /// Whether anything needs to follow app activations at all.

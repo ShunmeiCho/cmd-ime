@@ -282,7 +282,8 @@ public struct SwitcherConfig: Equatable, Sendable {
     /// How many bindings in the file this build could not read, so the app can say so instead of
     /// letting them disappear quietly. Not persisted: it describes one load, not the config.
     public var unreadableBindingCount = 0
-    /// The core failed on a change to these settings. They are not what was asked for, so no save takes them.
+    /// The core failed on a change to these settings, so they are as they were. This alone tells them from those, for
+    /// whoever asks whether anything changed: it goes on to save them, and hears why it cannot.
     var coreFault: CoreFault?
     public var inputSources: [String: RoleInputSourcePreference]
 

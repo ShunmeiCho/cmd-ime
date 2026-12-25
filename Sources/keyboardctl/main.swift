@@ -380,8 +380,6 @@ struct CLI {
     }
 
     func save(_ config: SwitcherConfig, to store: ConfigStore) throws {
-        // What was asked on the way here may have gone unanswered, and then this is not what the user meant.
-        if let fault = CoreFault.first { throw fault }
         if let backupURL = try store.save(config) {
             fputs("note: config upgraded to version \(config.version) (customizable slots); backup: \(backupURL.path); slot ids english/chinese/japanese unchanged. Run \"keyboardctl slots\".\n", stderr)
         }
@@ -817,6 +815,8 @@ do {
     try CLI(args: Array(CommandLine.arguments.dropFirst())).run()
     if let fault = CoreFault.first { throw fault }
 } catch {
-    fputs("error: \(error.localizedDescription)\n", stderr)
+    // After a fault of the core whatever else went wrong may come from that. The fault's own words are for the app.
+    let internalError = CoreFault.first.map { "CmdIME ran into an internal error (\($0.cause)). Nothing was changed." }
+    fputs("error: \(internalError ?? error.localizedDescription)\n", stderr)
     exit(1)
 }

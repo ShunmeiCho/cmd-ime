@@ -97,7 +97,7 @@ final class InputSourceSwitcherTests: XCTestCase {
             XCTAssertEqual(sources.selectedIDs, before)
             switcher.onSwitchOutcome = { outcomes.append($0) }
 
-            CoreFaults.$standIn.withValue({ $0 == function ? CoreFaults.crash : nil }) {
+            whileTheCoreCrashes(on: function) {
                 tapLeftCommand(listener)
                 runMainLoop()
             }

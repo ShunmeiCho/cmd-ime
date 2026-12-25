@@ -46,6 +46,8 @@ final class CoreFaultCommandTests: XCTestCase {
             // Asked before the change, to say which slots it leaves without a trigger.
             ("triggers.leftWithout", ["bind", "left-control", "english"]),
             ("triggers.bindPeek", ["bind", "left-control", "peek"]),
+            // Asked before the change too, whether macOS has the key.
+            ("triggers.reserved", ["bind", "left-control", "peek"]),
             ("triggers.remap", ["remap", "right-control", "escape"]),
             ("rules.setApp", ["app-rule", "set", "com.example.app", "english"]),
             ("rules.setWebsite", ["website-rule", "set", "example.com", "english"]),

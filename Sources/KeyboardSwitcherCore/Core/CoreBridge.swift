@@ -64,26 +64,45 @@ struct CoreInput: ExpressibleByDictionaryLiteral {
 }
 
 /// The core gave no answer where it always has one, because this build has a fault. Whoever asked changes
-/// nothing, and the app goes on.
+/// nothing, and the app goes on, but it writes no settings any more.
 public struct CoreFault: Error, Equatable, LocalizedError, Sendable {
     let function: String
     let reason: String
 
-    /// The first fault of this process. A command that met one did not do what it was asked to.
-    public static var first: CoreFault? { CoreFaults.first }
+    /// The first fault of this process. What came after it may rest on an answer that was only stood in for: the
+    /// settings the app holds may be the defaults it went on with when it could not read the file. So it is never
+    /// taken back, and `ConfigStore` writes nothing from then on.
+    public static var first: CoreFault? { CoreFaults.record.first }
+
+    /// Which call it was and how it failed.
+    public var cause: String { "\(function): \(reason)" }
 
     public var errorDescription: String? {
-        CoreLocalization.text("CmdIME ran into an internal error (%@). Nothing was changed.", "\(function): \(reason)")
+        CoreLocalization.text(
+            "CmdIME ran into an internal error (%@). Nothing was changed, and no settings are saved until you quit CmdIME and open it again.",
+            cause
+        )
     }
 }
 
 enum CoreFaults {
-    private static let lock = NSLock()
-    nonisolated(unsafe) private static var noted: CoreFault?
+    final class Record: @unchecked Sendable {
+        private let lock = NSLock()
+        private var fault: CoreFault?
 
-    fileprivate static var first: CoreFault? { lock.withLock { noted } }
+        var first: CoreFault? { lock.withLock { fault } }
 
-    #if DEBUG
+        func note(_ next: CoreFault) { lock.withLock { fault = fault ?? next } }
+    }
+
+    static let ofThisProcess = Record()
+
+    #if !DEBUG
+    static var record: Record { ofThisProcess }
+    #else
+    /// A test that has the core fail keeps a record of its own, so that the tests beside it go on saving.
+    @TaskLocal static var record = ofThisProcess
+
     /// Answers in the core's place, in a test of what happens when that fails.
     @TaskLocal static var standIn: (@Sendable (_ function: String) -> Data?)?
 
@@ -92,8 +111,8 @@ enum CoreFaults {
     /// The call that crashes in this process, for a test that starts keyboardctl.
     fileprivate static let crashing = ProcessInfo.processInfo.environment["CMDIME_CRASHING_CORE_CALL"]
 
-    /// Only in a test that asked for no fault does one stop the process, so that none hides behind the answer
-    /// that stands in. The app and keyboardctl go on in every build.
+    /// A test that asked for no fault stops at one, so that none hides behind the answer that stands in. The app
+    /// and keyboardctl go on in every build.
     private static let isUnderTest = NSClassFromString("XCTestCase") != nil
     #endif
 
@@ -105,9 +124,9 @@ enum CoreFaults {
         Logger(subsystem: Bundle.main.bundleIdentifier ?? "keyboardctl", category: "core")
             .fault("the core did not answer \(function, privacy: .public): \(reason, privacy: .public)")
         #endif
-        lock.withLock { noted = noted ?? fault }
+        record.note(fault)
         #if DEBUG
-        assert(!isUnderTest || standIn != nil, "the core did not answer \(function): \(reason)")
+        assert(!isUnderTest || record !== ofThisProcess, "the core did not answer \(function): \(reason)")
         #endif
         return fault
     }
@@ -205,7 +224,7 @@ extension SwitcherConfig {
         try Core.ask(name, input.with("config", self), orThrow: refusal)
     }
 
-    /// The settings as they were, and not to be saved, when the core fails.
+    /// The settings as they were when the core fails, and yet not equal to them: see `coreFault`.
     func changed(by name: String, _ input: CoreInput = [:]) -> SwitcherConfig {
         do {
             return taking(try Core.askOrThrow(name, input.with("config", self), as: ChangedSettings.self).config)

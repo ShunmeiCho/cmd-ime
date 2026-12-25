@@ -144,6 +144,7 @@ public struct SettingsTransfer: Sendable {
     /// writes the imported ones.
     public func importSettings(from folder: URL, now: Date = Date()) throws -> SettingsImportResult {
         let plan = try inspect(folder)
+        try store.refuseOnceTheCoreFailed()
         let backupURL = try backUpBeforeImport(plan, now: now)
         do {
             try store.save(plan.config, as: plan.configText)

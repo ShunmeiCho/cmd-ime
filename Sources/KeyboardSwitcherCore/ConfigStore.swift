@@ -80,22 +80,16 @@ public struct ConfigStore: Sendable {
     ///   `<name>.corrupt.<uuid>` backup,
     ///   returns `.default`, and reports the backup URL so the caller can surface it.
     ///   A file existed, so this is no first run: the setup guide stays finished.
-    /// - The core fails, which says nothing about the file: throws and leaves the file, with a copy beside it
-    ///   in case the caller goes on with other settings and saves those.
+    /// - The core fails, which says nothing about the file: throws and leaves the file. What the caller goes on with
+    ///   instead is not saved over it: see `refuseOnceTheCoreFailed`.
     public func loadOrRecover() throws -> ConfigLoadResult {
-        let opened: SettingsFile.Opened
-        do {
-            opened = try SettingsFile.open(fileData)
-        } catch {
-            _ = try backUpBeforeReset()
-            throw error
-        }
-        switch opened {
+        switch try SettingsFile.open(fileData) {
         case let .firstRun(config):
             return ConfigLoadResult(config: config, recoveredBackupURL: nil, isFirstRun: true)
         case let .loaded(config, migratedFrom):
             return ConfigLoadResult(config: config, recoveredBackupURL: nil, migratedFromVersion: migratedFrom)
         case let .unreadable(_, replacement):
+            try refuseOnceTheCoreFailed()
             let backupURL = url.appendingPathExtension("corrupt.\(UUID().uuidString)")
             try FileManager.default.moveItem(at: url, to: backupURL)
             // Write the replacement out now. Moving the unreadable file aside and returning a
@@ -161,10 +155,17 @@ public struct ConfigStore: Sendable {
 
     /// Returns the replacement only after both backup and persistence succeed.
     public func resettingSlots(in config: SwitcherConfig, from sources: [InputSourceInfo]) throws -> SwitcherConfig {
-        _ = try backUpBeforeReset()
         let replacement = config.rebuildingSlots(from: sources)
+        try refuseOnceTheCoreFailed()
+        _ = try backUpBeforeReset()
         try save(replacement)
         return replacement
+    }
+
+    /// Everything that writes settings asks this first. The settings in hand after a fault of the core may not be the
+    /// user's, whatever they went through since, and which call failed does not matter: the file is the better one.
+    func refuseOnceTheCoreFailed() throws(CoreFault) {
+        if let fault = CoreFault.first { throw fault }
     }
 
     /// Returns the newly created migration backup, or nil when no migration was needed.
@@ -177,7 +178,7 @@ public struct ConfigStore: Sendable {
     /// their own (an import's) in their place.
     @discardableResult
     func save(_ config: SwitcherConfig, as importedText: String?) throws -> URL? {
-        if let fault = config.coreFault { throw fault }
+        try refuseOnceTheCoreFailed()
         try FileManager.default.createDirectory(
             at: url.deletingLastPathComponent(),
             withIntermediateDirectories: true

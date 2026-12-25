@@ -10,13 +10,6 @@ struct CoreFaultTests {
 
     private var store: ConfigStore { ConfigStore(url: root.appendingPathComponent("config.json")) }
 
-    /// Other calls, those of a test that runs at the same time included, get their real answers.
-    private func whileTheCoreCrashes<Result>(on function: String, _ body: () throws -> Result) rethrows -> Result {
-        try CoreFaults.$standIn.withValue({ name in
-            name == function ? CoreFaults.crash : nil
-        }, operation: body)
-    }
-
     private func crash(on function: String) -> CoreFault {
         CoreFault(function: function, reason: "crashed")
     }
@@ -40,18 +33,81 @@ struct CoreFaultTests {
         #expect(try FileManager.default.contentsOfDirectory(atPath: root.path) == ["config.json"])
     }
 
-    @Test("a launch that the core fails says so, and the file and a copy of it stay")
+    @Test("a launch that the core fails says so, and what the app goes on with is not saved over the file")
     func launch() throws {
         let before = try writtenSettings()
 
-        #expect(throws: crash(on: "config.open")) {
-            try whileTheCoreCrashes(on: "config.open") { try store.loadOrRecover() }
+        try inAProcessOfItsOwn {
+            #expect(throws: crash(on: "config.open")) {
+                try whileTheCoreCrashes(on: "config.open") { try store.loadOrRecover() }
+            }
+            // The user turns something on in the defaults, and everything the core is asked from here on works.
+            let standIn = SwitcherConfig.default.completingSetup().settingProgramRulesPaused(true)
+            #expect(throws: crash(on: "config.open")) { try store.save(standIn) }
         }
 
-        // The app goes on with other settings, and its next save writes those over the file.
         #expect(try Data(contentsOf: store.url) == before)
-        #expect(try FileManager.default.contentsOfDirectory(atPath: root.path).sorted() == ["config.json", "config.json.before-reset.bak"])
-        #expect(try Data(contentsOf: store.url.appendingPathExtension("before-reset.bak")) == before)
+        #expect(try FileManager.default.contentsOfDirectory(atPath: root.path) == ["config.json"])
+        // Opened again, the app has the user's settings and saves them.
+        var config = try store.loadOrRecover().config
+        #expect(config.rememberInputSourcePerApp)
+        config.rememberInputSourcePerApp = false
+        try store.save(config)
+        #expect(try store.load() == config)
+    }
+
+    @Test("a trigger is not saved when the core did not say whether it is free")
+    func triggerQuestions() throws {
+        let before = try writtenSettings()
+        let config = try store.load()
+        let key = try ShortcutParser.parse("option+p")
+        let taken = SystemChord(keyCode: key.keyCode, modifiers: Set(key.modifiers))
+        // Each would say no if it were asked: the slot in front has the key, or macOS does.
+        var bound = config
+        bound.upsertSwitchBinding(trigger: key, role: .chinese)
+        let oneShot = try #require(config.bindings.first { $0.action.role == .chinese }?.trigger)
+        let questions: [(function: String, trigger: KeyTrigger, isFree: () -> Bool)] = [
+            ("triggers.reserved", key, { !key.isReserved(by: [taken]) }),
+            ("triggers.oneShotConflict", oneShot, { config.oneShotModifierConflict(for: oneShot, excluding: .english) == nil }),
+            ("triggers.conflict", key, { bound.conflictingBinding(for: key, excluding: .english) == nil }),
+        ]
+        for (function, trigger, isFree) in questions {
+            #expect(!isFree(), "\(function)")
+            try inAProcessOfItsOwn {
+                #expect(whileTheCoreCrashes(on: function, isFree), "\(function): nothing says it is taken")
+                var next = config
+                next.upsertSwitchBinding(trigger: trigger, role: .english)
+                #expect(throws: crash(on: function), "\(function)") { try store.save(next) }
+            }
+            #expect(try Data(contentsOf: store.url) == before, "\(function)")
+        }
+    }
+
+    @Test("nothing that writes settings does once the core has failed at anything")
+    func everyWriter() throws {
+        let before = try writtenSettings()
+        let sources = [InputSourceInfo(id: "com.apple.keylayout.ABC", localizedName: "ABC", languages: ["en"], isSelectCapable: true)]
+        let transfer = SettingsTransfer(store: store, recipesURL: root.appendingPathComponent("activation-recipes.json"))
+        let export = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        _ = try transfer.export(to: export)
+        let broken = ConfigStore(url: root.appendingPathComponent("broken/config.json"))
+        try FileManager.default.createDirectory(at: broken.url.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try Data("not settings".utf8).write(to: broken.url)
+
+        try inAProcessOfItsOwn {
+            // It marks no settings: the list just stays as it was.
+            _ = whileTheCoreCrashes(on: "match.onePerID") { InputSourceMatcher.uniqueByID(sources) }
+            let fault = crash(on: "match.onePerID")
+            #expect(throws: fault) { try store.save(.default) }
+            #expect(throws: fault) { try store.resettingSlots(in: .default, from: sources) }
+            #expect(throws: fault) { try transfer.importSettings(from: export) }
+            #expect(throws: fault) { try broken.loadOrRecover() }
+        }
+
+        #expect(try Data(contentsOf: store.url) == before)
+        #expect(try FileManager.default.contentsOfDirectory(atPath: root.path).sorted() == ["broken", "config.json"])
+        #expect(try FileManager.default.contentsOfDirectory(atPath: broken.url.deletingLastPathComponent().path) == ["config.json"])
+        #expect(try Data(contentsOf: broken.url) == Data("not settings".utf8))
     }
 
     @Test("a command that the core fails says so and writes nothing")
@@ -120,20 +176,24 @@ struct CoreFaultTests {
             ("triggers.bindPeek", { edited { _ = $0.upsertPeekBinding(trigger: key) } }),
         ]
         for (function, change) in changes {
-            var result = whileTheCoreCrashes(on: function, change)
-            #expect(result.coreFault == crash(on: function), "\(function)")
-            // One that comes after it and works does not make up for it.
-            result = result.settingProgramRulesPaused(true).movingSlot(from: 0, to: 1)
-            #expect(throws: crash(on: function), "\(function)") { try store.save(result) }
+            try inAProcessOfItsOwn {
+                var result = whileTheCoreCrashes(on: function, change)
+                #expect(result.coreFault == crash(on: function), "\(function)")
+                #expect(result != config, "\(function): whoever asks goes on to save it, and hears")
+                result.coreFault = nil
+                #expect(result == config, "\(function)")
+                // One that comes after it and works does not make up for it.
+                result = result.settingProgramRulesPaused(true).movingSlot(from: 0, to: 1)
+                #expect(throws: crash(on: function), "\(function)") { try store.save(result) }
+            }
             #expect(try Data(contentsOf: store.url) == before, "\(function)")
-            result = whileTheCoreCrashes(on: function, change)
-            result.coreFault = nil
-            #expect(result == config, "\(function)")
             #expect(change().coreFault == nil, "\(function): the core does answer it")
         }
 
-        let detected = whileTheCoreCrashes(on: "slots.detected") { SwitcherConfig.detected(from: [abc]) }
-        #expect(throws: crash(on: "slots.detected")) { try store.save(detected) }
+        try inAProcessOfItsOwn {
+            let detected = whileTheCoreCrashes(on: "slots.detected") { SwitcherConfig.detected(from: [abc]) }
+            #expect(throws: crash(on: "slots.detected")) { try store.save(detected) }
+        }
         #expect(try Data(contentsOf: store.url) == before)
         #expect(try FileManager.default.contentsOfDirectory(atPath: root.path) == ["config.json"])
     }
@@ -146,6 +206,9 @@ struct CoreFaultTests {
         #expect(whileTheCoreCrashes(on: "match.onePerID") { InputSourceMatcher.uniqueByID(sources) } == sources)
         #expect(whileTheCoreCrashes(on: "rules.onePerDomain") { websites.uniquedByDomain() } == websites)
         #expect(whileTheCoreCrashes(on: "rules.onePerName") { programs.uniquedByName() } == programs)
+        // They may then hold one name twice.
+        let twice = AppActivationSettings(programRules: programs + [ProgramRule(name: "vim", target: .slot(.chinese))])
+        #expect(whileTheCoreCrashes(on: "rules.onePerName") { twice.programTargets } == ["vim": .slot(.english)])
     }
 
     @Test("a change that can be refused throws the fault, not a refusal")
@@ -183,9 +246,12 @@ struct CoreFaultTests {
         #expect(match == nil)
     }
 
-    @Test("a fault names the function and says that nothing was changed")
+    @Test("a fault names the function and says what the user has to do")
     func wording() {
-        #expect(crash(on: "config.save").errorDescription?.contains("config.save: crashed") == true)
+        #expect(crash(on: "config.save").errorDescription == """
+            CmdIME ran into an internal error (config.save: crashed). Nothing was changed, and no settings are saved \
+            until you quit CmdIME and open it again.
+            """)
     }
 }
 #endif
