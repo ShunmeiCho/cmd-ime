@@ -1,0 +1,11 @@
+diff --git a/Sources/KeyboardSwitcherCore/InputSourceSwitcher.swift b/Sources/KeyboardSwitcherCore/InputSourceSwitcher.swift
+--- a/Sources/KeyboardSwitcherCore/InputSourceSwitcher.swift
++++ b/Sources/KeyboardSwitcherCore/InputSourceSwitcher.swift
+@@ -114,7 +114,6 @@
+     /// did then, though the scan did not find it, stays out: that was removed.
+     func listenerWillStart() {
+         if let scan, let before = scan.listedBefore {
+-            sourceSnapshot = scan.sources
+             do {
+                 let listed = try inputSources.listInputSources()
+                 let now = Set(listed.map(\.id)), known = before.union(scan.sources.map(\.id))

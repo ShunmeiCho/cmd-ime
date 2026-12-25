@@ -1,0 +1,13 @@
+diff --git a/Sources/KeyboardSwitcherCore/EventTapMonitor.swift b/Sources/KeyboardSwitcherCore/EventTapMonitor.swift
+--- a/Sources/KeyboardSwitcherCore/EventTapMonitor.swift
++++ b/Sources/KeyboardSwitcherCore/EventTapMonitor.swift
+@@ -384,9 +384,6 @@
+     /// Scroll momentum keeps arriving after the fingers lift, and a touch that does not move posts
+     /// events without a distance; only a scroll the user is making counts.
+     static func isScrolling(_ event: CGEvent) -> Bool {
+-        guard event.getIntegerValueField(.scrollWheelEventMomentumPhase) == 0 else {
+-            return false
+-        }
+         let distances: [CGEventField] = [
+             .scrollWheelEventDeltaAxis1, .scrollWheelEventDeltaAxis2,
+             .scrollWheelEventPointDeltaAxis1, .scrollWheelEventPointDeltaAxis2,

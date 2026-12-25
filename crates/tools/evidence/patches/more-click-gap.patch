@@ -1,0 +1,12 @@
+diff --git a/Sources/KeyboardSwitcherCore/EventTapMonitor.swift b/Sources/KeyboardSwitcherCore/EventTapMonitor.swift
+--- a/Sources/KeyboardSwitcherCore/EventTapMonitor.swift
++++ b/Sources/KeyboardSwitcherCore/EventTapMonitor.swift
+@@ -369,8 +369,6 @@
+     func handlePointer(_ type: CGEventType, _ event: CGEvent) {
+         switch type {
+         case .tapDisabledByTimeout, .tapDisabledByUserInput:
+-            // A click may have gone by unseen.
+-            carryOut { arbiter.pointerUsed(isClick: true) }
+             pointer.renew()
+         case .scrollWheel:
+             guard Self.isScrolling(event) else { return }

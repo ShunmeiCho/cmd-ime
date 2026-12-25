@@ -1,0 +1,12 @@
+diff --git a/Sources/KeyboardSwitcherCore/InputSourceSwitcher.swift b/Sources/KeyboardSwitcherCore/InputSourceSwitcher.swift
+--- a/Sources/KeyboardSwitcherCore/InputSourceSwitcher.swift
++++ b/Sources/KeyboardSwitcherCore/InputSourceSwitcher.swift
+@@ -106,7 +106,7 @@
+             self.scan = scan
+             sourceSnapshot = scan.sources
+         }
+-        updateConfig(config)
++        self.config = config
+     }
+ 
+     /// The scan may be older than the last change, and the app may not have heard of that yet. So what this process

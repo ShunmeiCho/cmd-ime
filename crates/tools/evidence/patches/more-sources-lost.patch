@@ -1,0 +1,12 @@
+diff --git a/Sources/KeyboardSwitcherCore/InputSourceSwitcher.swift b/Sources/KeyboardSwitcherCore/InputSourceSwitcher.swift
+--- a/Sources/KeyboardSwitcherCore/InputSourceSwitcher.swift
++++ b/Sources/KeyboardSwitcherCore/InputSourceSwitcher.swift
+@@ -105,6 +105,8 @@
+         if scan.fallbackReason == nil {
+             self.scan = scan
+             sourceSnapshot = scan.sources
++        } else {
++            self.scan = nil
+         }
+         updateConfig(config)
+     }

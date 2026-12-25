@@ -1,0 +1,12 @@
+diff --git a/Sources/KeyboardSwitcherCore/InputSourceSwitcher.swift b/Sources/KeyboardSwitcherCore/InputSourceSwitcher.swift
+--- a/Sources/KeyboardSwitcherCore/InputSourceSwitcher.swift
++++ b/Sources/KeyboardSwitcherCore/InputSourceSwitcher.swift
+@@ -102,7 +102,7 @@
+     /// in-process enumeration for every later resolution until the next snapshot.
+     /// A scan that failed and fell back on that enumeration replaces nothing.
+     public func updateConfig(_ config: SwitcherConfig, scan: InputSourceRefreshResult) {
+-        if scan.fallbackReason == nil {
++        do {
+             self.scan = scan
+             sourceSnapshot = scan.sources
+         }

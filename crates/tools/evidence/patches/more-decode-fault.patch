@@ -1,0 +1,14 @@
+diff --git a/Sources/KeyboardSwitcherCore/Core/SettingsCoding.swift b/Sources/KeyboardSwitcherCore/Core/SettingsCoding.swift
+index db4c586..0388587 100644
+--- a/Sources/KeyboardSwitcherCore/Core/SettingsCoding.swift
++++ b/Sources/KeyboardSwitcherCore/Core/SettingsCoding.swift
+@@ -98,8 +98,7 @@ extension SwitcherConfig: Codable {
+         let reason: String
+ 
+         init?(_ error: CoreError) {
+-            guard error.kind == "unreadableInput" else { return nil }
+-            reason = error.about(as: String.self) ?? error.kind
++                        reason = error.about(as: String.self) ?? error.kind
+         }
+     }
+ 

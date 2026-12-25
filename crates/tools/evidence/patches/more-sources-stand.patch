@@ -1,0 +1,11 @@
+diff --git a/Sources/KeyboardSwitcherCore/InputSourceSwitcher.swift b/Sources/KeyboardSwitcherCore/InputSourceSwitcher.swift
+--- a/Sources/KeyboardSwitcherCore/InputSourceSwitcher.swift
++++ b/Sources/KeyboardSwitcherCore/InputSourceSwitcher.swift
+@@ -125,6 +125,7 @@
+             }
+         }
+         refreshResolvedSources()
++        if let scan { sourceSnapshot = scan.sources }
+     }
+ 
+     private func currentSources() throws -> [InputSourceInfo] {

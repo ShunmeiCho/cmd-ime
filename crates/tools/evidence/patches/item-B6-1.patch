@@ -1,0 +1,12 @@
+diff --git a/Sources/KeyboardSwitcherCore/InputSourceSwitcher.swift b/Sources/KeyboardSwitcherCore/InputSourceSwitcher.swift
+--- a/Sources/KeyboardSwitcherCore/InputSourceSwitcher.swift
++++ b/Sources/KeyboardSwitcherCore/InputSourceSwitcher.swift
+@@ -113,6 +113,8 @@
+     /// lists and did not when the scan began is added, and what it no longer lists is taken out. What it lists as it
+     /// did then, though the scan did not find it, stays out: that was removed.
+     func listenerWillStart() {
++        scan = nil
++        sourceSnapshot = nil
+         if let scan, let before = scan.listedBefore {
+             sourceSnapshot = scan.sources
+             do {
