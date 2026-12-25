@@ -521,21 +521,26 @@ jobs:
           $counts = $env:WHAT -ceq 'measurement'
           $version = (((Get-Content $env:PROTOCOL -Raw) -split '(?m)^```(?:json)?\r?$')[1] | ConvertFrom-Json).version
           # Only the first one of a commit that begins counts, so there is no other after it.
-          $list = gh run list --repo $env:GITHUB_REPOSITORY --workflow windows.yml --event workflow_dispatch --limit 200 --json databaseId,displayTitle,status,conclusion
+          $list = gh run list --repo $env:GITHUB_REPOSITORY --workflow windows.yml --event workflow_dispatch --limit 1000 --json databaseId,displayTitle,status,conclusion
           if ($LASTEXITCODE -ne 0) { 'REFUSED: the runs before this one cannot be listed'; exit 1 }
           $earlier = @($list | ConvertFrom-Json | Where-Object { $_.displayTitle -clike 'MEASUREMENT *' -and "$($_.databaseId)" -ne $env:GITHUB_RUN_ID } |
             ForEach-Object {
               # Its first attempt, because a re-run types nothing.
               $jobs = gh run view $_.databaseId --repo $env:GITHUB_REPOSITORY --attempt 1 --json jobs
               if ($LASTEXITCODE -ne 0) { Write-Host "REFUSED: nobody knows whether run $($_.databaseId) began"; exit 1 }
-              $begin = ($jobs | ConvertFrom-Json).jobs.steps | Where-Object { $_.name -ceq 'Begin' -and $_.conclusion -ceq 'success' }
-              [ordered]@{ run = "$($_.databaseId)"; title = $_.displayTitle; status = $_.status; conclusion = $_.conclusion; began = [bool]$begin }
+              # A step that was skipped was certainly not reached, and none was in a job that was skipped. One that was
+              # cancelled may have been, and so may one that says nothing.
+              $job = ($jobs | ConvertFrom-Json).jobs | Where-Object name -ceq 'Measurement on a cloud desktop'
+              $begin = $job.steps | Where-Object name -ceq 'Begin'
+              $began = if ('skipped' -cin $job.conclusion, $begin.conclusion) { $false } elseif ($begin.conclusion -ceq 'success') { $true } else { $null }
+              [ordered]@{ run = "$($_.databaseId)"; title = $_.displayTitle; status = $_.status; conclusion = $_.conclusion; began = $began }
             })
-          $first = $earlier | Where-Object { $_.began -and $_.title.EndsWith($env:COMMIT) } | Select-Object -First 1
           $wrong = @(
             if ($counts -and ($earlier | Where-Object { $_.status -ne 'completed' })) { 'the measurement before it has not ended' }
             if ($env:GITHUB_RUN_ATTEMPT -ne '1') { "this is attempt $env:GITHUB_RUN_ATTEMPT of an earlier run" }
-            if ($counts -and $first) { "run $($first.run) of this commit began, and is the one that counts" }
+            foreach ($one in $earlier | Where-Object { $counts -and $_.began -ne $false -and $_.title.EndsWith($env:COMMIT) }) {
+              if ($one.began) { "run $($one.run) of this commit began, and is the one that counts" } else { "nobody knows whether run $($one.run) of this commit began" }
+            }
             if ($counts -and $env:COMMIT -cne $env:GITHUB_SHA) { "the registered commit is '$env:COMMIT', and this is $env:GITHUB_SHA" }
           )
           [ordered]@{

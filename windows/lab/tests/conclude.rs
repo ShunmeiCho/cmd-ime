@@ -331,6 +331,15 @@ fn text_that_is_late_with_any_pair_takes_away_what_no_text_shows() {
         trial["reads"].as_array_mut().unwrap().insert(0, read_at(100, "п"));
     });
     assert_eq!(in_part.lowered(), of_lab, "{}", in_part.out);
+    // It was there early, and then it was not: a read failed, or the field was empty.
+    for between in [failed_read_at(1400), read_at(1400, "")] {
+        let broken = first_preset("broken", &|trial| {
+            late(1501)(trial);
+            let reads = trial["reads"].as_array_mut().unwrap();
+            reads.splice(0..0, [read_at(100, "пр "), between.clone()]);
+        });
+        assert_eq!(broken.lowered(), of_lab, "{}{}", broken.out, broken.err);
+    }
     let never = first_preset("never", &|trial| (trial["reads"], trial["typing"]) = (reads(""), json!("没出字")));
     assert_eq!(never.lowered(), of_lab, "{}", never.out);
     // It broke off at the baseline, and the keys were not sent.
@@ -511,6 +520,17 @@ fn a_test_that_broke_off_by_itself_is_no_failure() {
     }
 }
 
+/// The tool replaces that file in one step. A step that broke off leaves the new one beside the old one.
+#[test]
+fn a_finding_that_did_not_get_into_the_file_counts_as_failed() {
+    let folder = run("not-stored", &|files| files.leave_out("terminal"));
+    folder.write("selftest-aa11bb22.next", "{\"machine\":");
+    let said = conclude(&[&folder]);
+    assert_eq!(said.code, 1, "{}{}", said.out, said.err);
+    assert!(CELLS.iter().all(|(cell, ..)| said.wide(cell).starts_with("测不了")), "{}", said.out);
+    assert!(said.out.contains("against the focus tests: selftest-aa11bb22.next was not stored\n"), "{}", said.out);
+}
+
 /// Whatever file of the archive is lost, or is not whole, no cell gets a conclusion by it.
 #[test]
 fn what_is_lost_from_an_archive_never_says_more() {
@@ -575,6 +595,32 @@ fn only_the_first_run_that_began_is_taken_and_only_once() {
     let said = changed("of-another", "earlier", before(true, "fedcba"));
     assert_eq!(said.code, 0, "{}{}", said.out, said.err);
     assert!(said.out.contains("the registered commit fedcba; began\n"), "{}", said.out);
+}
+
+#[test]
+fn a_run_before_it_that_may_have_begun_keeps_this_one_from_counting() {
+    let title = format!("MEASUREMENT of the registered commit {COMMIT}");
+    let earlier = json!([{"run": "90", "title": title, "began": null}]);
+    let said = over("perhaps", &|files| files.about["earlier"] = earlier.clone());
+    said.refuses("nobody knows whether run 90 of this commit began");
+    let said = over("perhaps-another", &|files| {
+        files.about["earlier"] = earlier.clone();
+        files.about["earlier"][0]["title"] = json!("MEASUREMENT of the registered commit fedcba");
+    });
+    assert_eq!(said.code, 0, "{}{}", said.out, said.err);
+    assert!(said.out.contains("the registered commit fedcba; nobody knows whether it began\n"), "{}", said.out);
+}
+
+#[test]
+fn a_file_of_the_archive_is_never_taken_for_the_output() {
+    let folder = run("wrong-output", &as_it_is);
+    for name in ["summary.json", "commands.jsonl", "PROTOCOL.md", "new.json"] {
+        let before = fs::read_to_string(folder.path(name)).ok();
+        let mut command = Command::new(env!("CARGO_BIN_EXE_conclude"));
+        let done = command.args(["--out", &folder.path(name), &folder.path("PROTOCOL.md"), &folder.path("")]).output();
+        assert_eq!(done.unwrap().status.code(), Some(2), "{name}");
+        assert!(fs::read_to_string(folder.path(name)).ok() == before, "{name}");
+    }
 }
 
 #[test]

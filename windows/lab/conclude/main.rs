@@ -12,7 +12,7 @@ use lab::calibration::{Calibration, Group, SelfTest, SentinelKind, TrialRow, wit
 use lab::files;
 use lab::ingest::{Intake, Line, parse_line};
 use lab::judge::{Calibrated, Expect, judge, waits_for_commit};
-use lab::model::{Path as Way, Start, TextResult};
+use lab::model::{Path as Way, ReadBack, Start, TextResult};
 use lab::protocol::{OWN, Protocol};
 use lab::report::{DETECTED, Summary, build};
 use serde::de::DeserializeOwned;
@@ -24,7 +24,8 @@ conclude [--out FILE] PROTOCOL ARCHIVE
 PROTOCOL  the PROTOCOL.md that the run was made under
 ARCHIVE   what the run uploaded. There is one run that counts, so there is one archive. A rehearsal can be looked at as
           well; what is printed says that it counts for nothing.
---out     writes everything to a file as well, as JSON
+--out     writes everything to a file as well, as JSON. Its name is conclusions.json, whatever the folder, so that a slip
+          cannot take a file of the archive away
 
 Exit codes: 0 every cell has a wide conclusion and all its attempts; 1 something is lacking;
 2 the archive cannot be used.
@@ -49,7 +50,8 @@ struct About {
 struct Earlier {
     run: String,
     title: String,
-    began: bool,
+    /// None when nobody can tell.
+    began: Option<bool>,
 }
 
 #[derive(Deserialize)]
@@ -129,6 +131,9 @@ fn main() -> ExitCode {
 fn work(mut args: Vec<String>) -> Result<bool, String> {
     let to_file = args.first().is_some_and(|arg| arg == "--out") && args.len() > 1;
     let out = to_file.then(|| args.drain(..2).next_back()).flatten();
+    if out.as_ref().is_some_and(|out| !Path::new(out).ends_with("conclusions.json")) {
+        return Err(USAGE.into());
+    }
     // What an earlier call said must not be taken for what this one says.
     out.as_ref().map(fs::remove_file);
     let [protocol, archive] = args.as_slice() else { return Err(USAGE.into()) };
@@ -191,9 +196,13 @@ fn look_at(folder: &Path, protocol: &Protocol) -> Result<Run, String> {
     if counts && about.commit != about.registered {
         return Err(format!("run {} is not of the registered commit", about.run));
     }
-    let mut began = about.earlier.iter().filter(|earlier| earlier.began && earlier.title.ends_with(&about.registered));
-    if let Some(first) = began.next().filter(|_| counts) {
-        return Err(format!("run {} of this commit began before it, and is the one that counts", first.run));
+    let of_commit = |earlier: &&Earlier| earlier.title.ends_with(&about.registered);
+    for Earlier { run, began, .. } in about.earlier.iter().filter(of_commit).filter(|_| counts) {
+        match began {
+            Some(false) => {}
+            Some(true) => return Err(format!("run {run} of this commit began before it, and is the one that counts")),
+            None => return Err(format!("nobody knows whether run {run} of this commit began")),
+        }
     }
     let tests = files::self_tests(folder)?;
     let exe = json::<Begun>(&folder.join("begun.json"))?.exe;
@@ -283,6 +292,13 @@ fn focus_tests(folder: &Path, protocol: &Protocol, tests: &[SelfTest]) -> Result
     if tests.is_empty() {
         why.push("no self test was kept".into());
     }
+    // The tool replaces its file in one step. What a step that broke off left behind may say that a test failed.
+    for entry in fs::read_dir(folder).map_err(|error| error.to_string())? {
+        let path = entry.map_err(|error| error.to_string())?.path();
+        if path.extension().is_some_and(|ending| ending == "next") {
+            why.push(format!("{} was not stored", name(&path)));
+        }
+    }
     for host in hosts(protocol) {
         let kept = |kind| tests.iter().flat_map(|test| &test.sentinels).any(|row| row.host == host && row.kind == kind);
         // The exit codes of the tool, without the one for wrong arguments. After 0 both focus tests were made.
@@ -361,10 +377,12 @@ fn said(text: TextResult) -> String {
 /// Text came to stay after more than half of so many microseconds, or never. Without the keys there is none to wait for.
 fn is_late(trial: &TrialRow, limit: u64) -> bool {
     let Some(submitted) = trial.raw.submit_time else { return false };
-    let reads = trial.raw.reads.iter().flatten().filter(|read| read.ok && read.time >= submitted);
-    let last = reads.clone().next_back().map(|read| &read.text).filter(|text| !text.trim().is_empty());
-    let first = reads.clone().find(|read| Some(&read.text) == last);
-    first.is_none_or(|read| read.time.since(submitted) * 2 > limit)
+    // The first read of the last unbroken row that says the same.
+    let mut stays: Option<&ReadBack> = None;
+    for read in trial.raw.reads.iter().flatten().filter(|read| read.time >= submitted) {
+        stays = stays.filter(|first| read.ok && first.text == read.text).or(read.ok.then_some(read));
+    }
+    stays.filter(|read| !read.text.trim().is_empty()).is_none_or(|read| read.time.since(submitted) * 2 > limit)
 }
 
 /// Attempts that typed no baseline and directly follow, in the test window of the same batch, one whose text did not come
@@ -407,7 +425,12 @@ fn table(run: &Run) -> String {
     say(if run.counts { "one machine in the cloud, one run" } else { "NOT A MEASUREMENT, it counts for nothing" }
         .into());
     for Earlier { run, title, began } in &about.earlier {
-        say(format!("  before it, run {run}: {title}; {}", if *began { "began" } else { "did not begin" }));
+        let began = match began {
+            Some(true) => "began",
+            Some(false) => "did not begin",
+            None => "nobody knows whether it began",
+        };
+        say(format!("  before it, run {run}: {title}; {began}"));
     }
     let none = |list: Vec<String>| if list.is_empty() { "none".into() } else { list.join(" | ") };
     say(format!("  against the focus tests: {}", none(run.focus.clone())));
