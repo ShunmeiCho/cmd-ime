@@ -81,8 +81,9 @@ CmdimeVerdict cmdime_arbiter_handle(uint64_t arbiter, CmdimeKeyEvent event);
 CmdimeVerdict cmdime_arbiter_wait_over(uint64_t arbiter, double now);
 // Whether the next key's character matters. Read it from the event only then.
 bool cmdime_arbiter_wants_text(uint64_t arbiter);
-// Whether a click or a scroll would cancel something.
-bool cmdime_arbiter_watches_pointer(uint64_t arbiter);
+// Until when a click or a scroll would cancel something, as things stand at this time: 0 when there is nothing
+// to cancel, and INFINITY when that has no end of its own.
+double cmdime_arbiter_watches_pointer_until(uint64_t arbiter, double now);
 // A mouse button went down, or with is_click false the user scrolled.
 CmdimeVerdict cmdime_arbiter_pointer_used(uint64_t arbiter, bool is_click);
 // Drops a tap that waits for a second one when it was made in a launcher panel that has closed since: seen
@@ -90,9 +91,9 @@ CmdimeVerdict cmdime_arbiter_pointer_used(uint64_t arbiter, bool is_click);
 CmdimeVerdict cmdime_arbiter_drop_waiting_tap(uint64_t arbiter, double opened_after, double closed_after);
 // The settings window records a shortcut, or stopped.
 void cmdime_arbiter_set_capturing(uint64_t arbiter, bool is_capturing);
-// Events may have gone by unseen: the tap was off, the machine slept or the screen was locked.
+// Events may have gone by unseen: the listener was stopped, the tap was off, the machine slept or the screen
+// was locked.
 void cmdime_arbiter_interrupted(uint64_t arbiter);
-void cmdime_arbiter_stop(uint64_t arbiter);
 void cmdime_arbiter_seed_caps_lock(uint64_t arbiter, bool is_on);
 // A trigger switch crossed into Latin (0) or into Chinese (1). Gives the number to report what is
 // before the caret with.

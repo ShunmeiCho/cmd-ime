@@ -252,10 +252,11 @@ pub extern "C" fn cmdime_arbiter_wants_text(arbiter: u64) -> bool {
     with(arbiter, false, |a| a.auto_space.phase != Phase::Idle)
 }
 
-/// Whether a click or a scroll would cancel something, a tap that waits or a space to come.
+/// Until when a click or a scroll would cancel something, as things stand at this time: 0 when there is
+/// nothing to cancel, and endless for a tap that waits or a space to come.
 #[unsafe(no_mangle)]
-pub extern "C" fn cmdime_arbiter_watches_pointer(arbiter: u64) -> bool {
-    with(arbiter, false, |a| a.watches_pointer())
+pub extern "C" fn cmdime_arbiter_watches_pointer_until(arbiter: u64, now: f64) -> f64 {
+    with(arbiter, 0.0, |a| a.watches_pointer_until(now).unwrap_or(0.0))
 }
 
 /// A mouse button went down, or with is_click false the user scrolled.
@@ -283,15 +284,11 @@ pub extern "C" fn cmdime_arbiter_set_capturing(arbiter: u64, is_capturing: bool)
     with(arbiter, (), |a| a.set_capturing(is_capturing));
 }
 
-/// Events may have gone by unseen: the tap was off, the machine slept or the screen was locked.
+/// Events may have gone by unseen: the listener was stopped, the tap was off, the machine slept or the
+/// screen was locked.
 #[unsafe(no_mangle)]
 pub extern "C" fn cmdime_arbiter_interrupted(arbiter: u64) {
     with(arbiter, (), Arbiter::interrupted);
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn cmdime_arbiter_stop(arbiter: u64) {
-    with(arbiter, (), Arbiter::stop);
 }
 
 #[unsafe(no_mangle)]

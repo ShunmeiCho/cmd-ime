@@ -22,6 +22,8 @@ struct EventTapAccess: Sendable {
     var makeTap: @Sendable (_ events: [CGEventType], _ isListenOnly: Bool, _ handler: @escaping Handler) -> (any EventTap)?
     /// What is posted after keys may have gone by unseen.
     var gapSignals: @Sendable () -> [(center: NotificationCenter, name: Notification.Name)]
+    /// Sends a key of ours to whatever has the keyboard.
+    var post: @Sendable (CGEvent) -> Void
 
     static let system = EventTapAccess(
         isPermitted: { MacPermissionStatus.current().isReady },
@@ -32,7 +34,8 @@ struct EventTapAccess: Sendable {
                 (NSWorkspace.shared.notificationCenter, NSWorkspace.didWakeNotification),
                 (DistributedNotificationCenter.default(), Notification.Name("com.apple.screenIsUnlocked")),
             ]
-        }
+        },
+        post: { $0.post(tap: .cghidEventTap) }
     )
 }
 

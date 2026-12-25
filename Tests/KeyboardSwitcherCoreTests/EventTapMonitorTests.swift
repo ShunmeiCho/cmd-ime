@@ -24,7 +24,7 @@ private extension EventTapMonitor {
         now: @escaping () -> TimeInterval = { ProcessInfo.processInfo.systemUptime }
     ) {
         let switcher = InputSourceSwitcher(config: config, inputSources: inputSources, postKana: nil)
-        self.init(switcher: switcher, access: .system, loop: TapLoop(CFRunLoopGetMain()), now: now)
+        self.init(switcher: switcher, access: FakeTaps().access, loop: TapLoop(CFRunLoopGetMain()), now: now)
     }
 
     var onSwitch: ((InputRole, InputSourceInfo) -> Void)? {
@@ -79,9 +79,11 @@ private extension EventTapMonitor {
     }
 
     /// True until the wait for a second tap has ended or been cancelled.
+    #if DEBUG
     var hasPendingSingleTapForTesting: Bool {
         remainingWaitForTesting != nil
     }
+    #endif
 
     func waitForCaretReads() {
         caretReads.sync(flags: .barrier) {}
@@ -112,12 +114,102 @@ final class EventTapMonitorTests: XCTestCase {
         let monitor = EventTapMonitor(switcher: switcher, access: taps.access, loop: TapLoop(CFRunLoopGetMain()))
 
         try monitor.start()
+        let first = taps.all
+        try monitor.start()
         XCTAssertEqual(taps.all.map(\.events), [EventTapMonitor.keyEvents, EventTapMonitor.pointerEvents])
         XCTAssertEqual(taps.all.map(\.isListenOnly), [false, true])
+        XCTAssertTrue(zip(taps.all, first).allSatisfy { $0 === $1 }, "a second start makes no second set")
+        XCTAssertEqual(taps.all.map(\.isRemoved), [false, false])
         monitor.stop()
 
         XCTAssertEqual(taps.all.map(\.isRemoved), [true, true])
         XCTAssertFalse(monitor.isRunning)
+    }
+
+    /// The same listener started again owes nothing to what was read or queued before.
+    func testASpaceThatWasToComeEndsWithTheListener() throws {
+        var config = SwitcherConfig.default
+        config.autoSpaceBetweenChineseAndEnglish = true
+        for isStopped in [false, true] {
+            let sources = RememberingSources()
+            try sources.selectInputSource(id: RememberingSources.pinyin.id)
+            let taps = FakeTaps()
+            let switcher = InputSourceSwitcher(config: config, inputSources: sources, postKana: nil)
+            let monitor = EventTapMonitor(switcher: switcher, access: taps.access, loop: TapLoop(CFRunLoopGetMain()))
+            let posted = monitor.recordPosts()
+            // The app in front takes its time to say what is before the caret.
+            let isAnswered = DispatchSemaphore(value: 0)
+            monitor.characterBeforeCaret = {
+                isAnswered.wait()
+                return "中"
+            }
+            try monitor.start()
+            for flags in [CGEventFlags.leftCommand, []] {
+                _ = monitor.handle(.flagsChanged, makeKeyboardEvent(keyCode: 55, flags: flags))
+            }
+            runMainLoop { sources.selectedIDs.count == 2 }
+            XCTAssertEqual(sources.selectedIDs.last, RememberingSources.abc.id)
+
+            if isStopped {
+                monitor.stop()
+                try monitor.start()
+            }
+            isAnswered.signal()
+            monitor.waitForCaretReads()
+            XCTAssertEqual(taps.pointer.isOn, !isStopped, "a click would cancel the space that is to come")
+            let letter = makeTypedEvent(keyCode: 0, character: "a")
+            _ = withExtendedLifetime(letter) { monitor.handle(.keyDown, letter) }
+
+            XCTAssertEqual(posted.values.isEmpty, isStopped)
+            monitor.stop()
+        }
+    }
+
+    /// What was reported on the main thread's queue is dropped when the listener has stopped since, and a
+    /// Peek also when a recording has begun since.
+    func testAPeekDoesNotOutliveTheListenerNorCrossTheStartOfARecording() throws {
+        let config = try SwitcherConfig.default.replacingPeekBinding(with: ShortcutParser.parse("right-option"))
+        let taps = FakeTaps()
+        let switcher = InputSourceSwitcher(config: config, inputSources: RememberingSources(), postKana: nil)
+        let monitor = EventTapMonitor(switcher: switcher, access: taps.access, loop: TapLoop(CFRunLoopGetMain()))
+        var peeks = 0
+        var locks: [Bool] = []
+        monitor.onPeek = { peeks += 1 }
+        monitor.onCapsLockChange = { locks.append($0) }
+        func tapRightOptionAndCapsLock(_ lock: CGEventFlags) {
+            _ = monitor.handle(.flagsChanged, makeKeyboardEvent(keyCode: 61, flags: [.maskAlternate]))
+            _ = monitor.handle(.flagsChanged, makeKeyboardEvent(keyCode: 61))
+            _ = monitor.handle(.flagsChanged, makeKeyboardEvent(keyCode: 57, flags: lock))
+        }
+
+        try monitor.start()
+        tapRightOptionAndCapsLock(.maskAlphaShift)
+        monitor.stop()
+        try monitor.start()
+        RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.05))
+        XCTAssertEqual(peeks, 0)
+        XCTAssertEqual(locks, [])
+
+        tapRightOptionAndCapsLock(.maskAlphaShift)
+        monitor.isCapturingShortcut = true
+        RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.05))
+        XCTAssertEqual(peeks, 0)
+        XCTAssertEqual(locks, [true], "what the lock is at is no gesture")
+        monitor.isCapturingShortcut = false
+
+        tapRightOptionAndCapsLock([])
+        RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.05))
+        XCTAssertEqual(peeks, 1)
+        XCTAssertEqual(locks, [true, false])
+        monitor.stop()
+    }
+
+    /// Runs the main thread's work until `isDone`, for at most five seconds.
+    private func runMainLoop(until isDone: () -> Bool) {
+        let end = Date(timeIntervalSinceNow: 5)
+        while !isDone(), Date() < end {
+            RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.005))
+        }
     }
 
     #if DEBUG
@@ -1707,7 +1799,7 @@ final class EventTapMonitorTests: XCTestCase {
             tapLeftCommand(monitor)
             drainMainQueue()
             monitor.waitForCaretReads()
-            XCTAssertTrue(monitor.arbiter.watchesPointer, "a space is to come, which a click would cancel")
+            XCTAssertNotNil(monitor.arbiter.watchesPointer(from: 0), "a space is to come, which a click would cancel")
 
             switch interruption {
             case 0:
@@ -1720,7 +1812,7 @@ final class EventTapMonitorTests: XCTestCase {
                 monitor.requestSwitch(to: makeSwitchSources()[1], reportingAs: nil)
             }
 
-            XCTAssertFalse(monitor.arbiter.watchesPointer, "interruption \(interruption)")
+            XCTAssertNil(monitor.arbiter.watchesPointer(from: 0), "interruption \(interruption)")
             monitor.isCapturingShortcut = false
             XCTAssertTrue(isPassedOn(makeTypedEvent(keyCode: 0, character: "a"), by: monitor.handleKeyDownForTesting))
         }

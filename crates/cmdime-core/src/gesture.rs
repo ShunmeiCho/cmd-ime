@@ -15,7 +15,7 @@ pub const DOUBLE_TAP_ONLY_WINDOW: f64 = 0.35;
 pub const MAXIMUM_TAP_HOLD: f64 = 0.8;
 /// A wait reported over later than this was held up, and so were the events of that time.
 const LATE: f64 = 0.03;
-/// How much longer such a wait lasts, for the events queued behind it to be handled.
+/// How much longer a wait lasts for the events queued behind its end to be handled.
 const GRACE: f64 = 0.02;
 
 pub fn second_tap_window(has_single_tap: bool) -> f64 {
@@ -337,7 +337,8 @@ impl Arbiter {
         self.is_capturing
     }
 
-    /// The listener stopped: everything half done is dropped.
+    /// What a listener that was stopped dropped before there was a core. A space to come outlived it, so a
+    /// listener that may be started again calls interrupted.
     pub fn stop(&mut self) {
         self.taps.cancel();
         self.deadline = None;
@@ -347,8 +348,8 @@ impl Arbiter {
         self.pending_epoch = None;
     }
 
-    /// Events may have gone by unseen: the system had turned the tap off, the machine slept or the
-    /// screen was locked. Nothing begun before counts any more.
+    /// Events may have gone by unseen: the listener was stopped, the system had turned the tap off, the
+    /// machine slept or the screen was locked. Nothing begun before counts any more.
     pub fn interrupted(&mut self) {
         self.stop();
         self.auto_space.cancel();
@@ -375,12 +376,17 @@ impl Arbiter {
         }
     }
 
-    /// Whether pointer_used would cancel anything: a tap that waits, a space to come, or a modifier that
-    /// is down and does something when it is only tapped.
-    pub fn watches_pointer(&self) -> bool {
-        self.taps.pending.is_some()
-            || self.auto_space.phase != Phase::Idle
-            || self.taps.possible_tap().is_some_and(|key_code| self.has_tap_binding(key_code))
+    /// Until when pointer_used would cancel anything, as things stand at this time; none when nothing is
+    /// there to cancel. A tap that waits and a space to come have no end of their own here. A modifier
+    /// that is down and does something when it is tapped counts until it is held too long for that.
+    pub fn watches_pointer_until(&self, now: f64) -> Option<f64> {
+        if self.taps.pending.is_some() || self.auto_space.phase != Phase::Idle {
+            return Some(f64::INFINITY);
+        }
+        self.taps.possible_tap().filter(|key_code| self.has_tap_binding(*key_code))?;
+        // A click made in time may still be on its way.
+        let until = self.taps.pressed_at + MAXIMUM_TAP_HOLD + GRACE;
+        clock::known(now).is_none_or(|now| now < until).then_some(until)
     }
 
     /// When to call wait_over, none when nothing is waiting.

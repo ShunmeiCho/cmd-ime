@@ -1,6 +1,7 @@
 #if os(macOS)
 import CoreGraphics
 import Foundation
+import XCTest
 @testable import KeyboardSwitcherCore
 
 extension CGEventFlags {
@@ -29,7 +30,9 @@ final class FakeTaps: @unchecked Sendable {
                 self.lock.withLock { self.made.append(tap) }
                 return tap
             },
-            gapSignals: { [(self.notices, Self.woke)] }
+            gapSignals: { [(self.notices, Self.woke)] },
+            // A test that expects a key of ours puts its own `post` in the listener.
+            post: { XCTFail("key \($0.getIntegerValueField(.keyboardEventKeycode)) was about to be posted for real") }
         )
     }
 }

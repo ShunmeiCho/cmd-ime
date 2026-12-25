@@ -36,8 +36,8 @@ public final class EventTapMonitor: @unchecked Sendable {
     var runLoop: CFRunLoop { loop.runLoop }
     /// Seconds of system uptime, the clock of every time the arbiter sees.
     private let now: () -> TimeInterval
-    /// Posts a key of ours. Set by tests, which post nothing.
-    var post: (CGEvent) -> Void = { $0.post(tap: .cghidEventTap) }
+    /// Posts a key of ours. Set by a test that wants to see it.
+    var post: (CGEvent) -> Void
 
     /// Written only while the listener's thread stands still.
     private var keys: (any EventTap)?
@@ -53,6 +53,8 @@ public final class EventTapMonitor: @unchecked Sendable {
     private var alarm: TapLoop.Alarm?
     /// When the wait for a second tap is over.
     private var waitEndsAt: TimeInterval?
+    /// Counts the stops. What a listener that has stopped since left for the main thread to do is dropped.
+    private var run = 0
     let caretReads = DispatchQueue(label: "CmdIME caret reads", qos: .userInitiated, attributes: .concurrent)
 
     #if DEBUG
@@ -77,7 +79,8 @@ public final class EventTapMonitor: @unchecked Sendable {
         self.access = access
         self.loop = loop
         self.now = now
-        pointer = PointerWatch(arbiter: arbiter)
+        post = access.post
+        pointer = PointerWatch(arbiter: arbiter, loop: loop, now: now)
         alarm = TapLoop.Alarm(on: loop) { [weak self] in self?.waitIsOver() }
         setBindings(config.bindings, startsEpoch: true)
         switcher.onRequest = { [arbiter, pointer] in
@@ -138,7 +141,11 @@ public final class EventTapMonitor: @unchecked Sendable {
             return
         }
         removeTaps()
-        arbiter.stop()
+        turn.withLock {
+            run += 1
+            arbiter.interrupted()
+            waitEndsAt = nil
+        }
         switcher.listenerDidStop()
     }
 
@@ -200,19 +207,19 @@ public final class EventTapMonitor: @unchecked Sendable {
     }
 
     private func setBindings(_ next: [KeyBinding], startsEpoch: Bool) {
-        let json: Data
-        do {
-            json = try JSONEncoder().encode(next)
-        } catch {
-            fatalError("cannot write the bindings for the core")
-        }
         let nextPosted = PostedKey.all(for: next)
-        turn.withLock {
-            guard arbiter.setBindings(json, startsEpoch: startsEpoch) else {
-                fatalError("the core does not read the bindings it wrote")
+        let isTaken = turn.withLock {
+            // The arbiter goes on with the old ones when it does not read these, and so does what goes with them.
+            guard let json = try? JSONEncoder().encode(next), arbiter.setBindings(json, startsEpoch: startsEpoch) else {
+                return false
             }
             bindings = next
             posted = nextPosted
+            return true
+        }
+        guard isTaken else {
+            onMessage?(CoreFaults.report("arbiter.setBindings", "refused").localizedDescription)
+            return
         }
         pointer.update()
     }
@@ -312,15 +319,17 @@ public final class EventTapMonitor: @unchecked Sendable {
             waitEndsAt = verdict.deadline
             alarm?.set(in: verdict.deadline.map { max(0, $0 - now()) })
         }
+        let run = run
         turn.unlock()
 
         pointer.update()
         remaps.forEach(postOwn)
         for _ in 0 ..< peeks {
-            onMain { $0.onPeek?() }
+            // Like a switch, a Peek does not cross the start of a recording.
+            onMain(in: run) { if !$0.isCapturing { $0.onPeek?() } }
         }
         if let isOn = verdict.capsLock {
-            onMain { $0.onCapsLockChange?(isOn) }
+            onMain(in: run) { $0.onCapsLockChange?(isOn) }
         }
         if let pressedAt = verdict.pressedAt {
             onTriggerPress?(pressedAt)
@@ -339,9 +348,9 @@ public final class EventTapMonitor: @unchecked Sendable {
         ))
     }
 
-    private func onMain(_ work: @escaping @Sendable (EventTapMonitor) -> Void) {
+    private func onMain(in run: Int, _ work: @escaping @Sendable (EventTapMonitor) -> Void) {
         DispatchQueue.main.async { [weak self] in
-            guard let self else { return }
+            guard let self, self.turn.withLock({ self.run == run }) else { return }
             work(self)
         }
     }
@@ -459,20 +468,35 @@ public final class EventTapMonitor: @unchecked Sendable {
 /// space to come. Its tap is off the rest of the time and costs nothing. Safe from any thread.
 final class PointerWatch: @unchecked Sendable {
     private let arbiter: Arbiter
+    private let now: () -> TimeInterval
     private let lock = NSLock()
     private var tap: (any EventTap)?
-    private var isOn = false
+    /// Until when the tap is on; nil while it is off.
+    private var until: TimeInterval?
+    /// A key that is held too long is no tap any more, and no event says when.
+    private var alarm: TapLoop.Alarm?
 
-    init(arbiter: Arbiter) {
+    init(arbiter: Arbiter, loop: TapLoop, now: @escaping () -> TimeInterval) {
         self.arbiter = arbiter
+        self.now = now
+        alarm = TapLoop.Alarm(on: loop) { [weak self] in self?.update(isDue: true) }
     }
 
     /// The arbiter's state may have changed.
     func update() {
+        update(isDue: false)
+    }
+
+    private func update(isDue: Bool) {
         lock.withLock {
-            guard let tap, arbiter.watchesPointer != isOn else { return }
-            isOn.toggle()
-            tap.enable(isOn)
+            guard let tap else { return }
+            let time = now()
+            let next = arbiter.watchesPointer(from: time)
+            // An alarm that came early has to go off again.
+            guard next != until || isDue else { return }
+            if (next == nil) != (until == nil) { tap.enable(next != nil) }
+            until = next
+            alarm?.set(in: next.flatMap { $0.isFinite ? max(0, $0 - time) : nil })
         }
     }
 
@@ -480,7 +504,7 @@ final class PointerWatch: @unchecked Sendable {
     func watch(with tap: any EventTap, on runLoop: CFRunLoop) {
         lock.withLock {
             self.tap = tap
-            isOn = false
+            until = nil
             tap.enable(false)
             tap.add(to: runLoop)
         }
@@ -489,14 +513,15 @@ final class PointerWatch: @unchecked Sendable {
 
     /// macOS turned the tap off by itself.
     func renew() {
-        lock.withLock { tap?.enable(isOn) }
+        lock.withLock { tap?.enable(until != nil) }
     }
 
     func stop() {
         lock.withLock {
             tap?.remove()
             tap = nil
-            isOn = false
+            until = nil
+            alarm?.set(in: nil)
         }
     }
 }
