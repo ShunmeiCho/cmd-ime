@@ -172,11 +172,36 @@ fn is_known_by(entry: &Entry, theirs: &Entry, mine: &[Entry], file: &[Entry]) ->
     shared.iter().all(|says| same(&|e| e.says == *says)) && same(&|e| !shared.contains(&e.says))
 }
 
+/// Which entry of the file each of the app's continues, by rank: the second of the app's that says a thing for
+/// a key goes with the second of the file's that does, and what is then left over for a key pairs up by rank
+/// as well. So it is settled for the entries in doubt too, and for lists of different length.
+fn partners(mine: &[Entry], file: &[Entry]) -> Vec<Option<usize>> {
+    let says_the_same = |a: &Entry, b: &Entry| a.key == b.key && a.says == b.says;
+    let same: Vec<_> = (0..mine.len())
+        .map(|at| {
+            let rank = mine[..at].iter().filter(|e| says_the_same(e, &mine[at])).count();
+            (0..file.len()).filter(|&other| says_the_same(&file[other], &mine[at])).nth(rank)
+        })
+        .collect();
+    let left_over: Vec<_> = (0..file.len()).filter(|at| !same.contains(&Some(*at))).collect();
+    (0..mine.len())
+        .map(|at| {
+            let rank = (0..at).filter(|&before| same[before].is_none() && mine[before].key == mine[at].key).count();
+            same[at].or_else(|| left_over.iter().copied().filter(|&other| file[other].key == mine[at].key).nth(rank))
+        })
+        .collect()
+}
+
 /// Holds one save against what is in the file and what the app has. Says for how many entries it is open
 /// which of the file's they are.
 fn check(list: &List, on_disk: &[Entry], mine: &[Entry], memory: &Config, saved: &Value, case: &str) -> usize {
     assert_eq!(read(saved), *memory, "{case}: the settings the app has");
     let found = list.unknown_in(saved, mine, case);
+
+    for ((entry, found), partner) in mine.iter().zip(&found).zip(partners(mine, on_disk)) {
+        let expected = partner.and_then(|at| on_disk[at].unknown.as_ref());
+        assert_eq!(found.as_ref(), expected, "{case}: by rank, on entry {}", entry.number);
+    }
 
     // Nothing that is not in the file, and nothing twice.
     let in_file: BTreeSet<_> = on_disk.iter().filter_map(|e| e.unknown.as_ref()).collect();
