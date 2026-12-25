@@ -2,6 +2,7 @@
 """Measures three versions of the app in turn: how long one event takes, how long a build takes, how big it is.
 
   perf.py --repo R --old SHA --commit SHA --base SHA --work DIR --out DIR [--rounds 5] [--lock FILE] [--no-start-after HH:MM]
+  perf.py … --events-only
 
 Every version is built the way it is released, by its own script/package_app.sh, signed ad hoc and sent to nobody.
 A round takes the three versions one after another. For each: the build from nothing, the sizes of what came out,
@@ -36,6 +37,16 @@ VECTORS = "crates/cmdime-core/tests/vectors/gesture.jsonl"
 # The same rule in the two languages: how long a modifier may be held and still be a tap.
 RULE = [("crates/cmdime-core/src/gesture.rs", "pub const MAXIMUM_TAP_HOLD: f64 = 0.8;", "0.8;", "0.8%03d;"),
         ("Sources/KeyboardSwitcherCore/OneShotModifierState.swift", "maximumTapHold: TimeInterval = 0.8\n", "0.8\n", "0.8%03d\n")]
+# The old handler is private and its doors for tests are in debug builds only; this opens it in the measured copy.
+DOOR = """
+#if os(macOS)
+extension EventTapMonitor {
+    func handleForPerf(_ type: CGEventType, _ event: CGEvent) -> Unmanaged<CGEvent>? {
+        handleEvent(proxy: OpaquePointer(bitPattern: 1)!, type: type, event: event)
+    }
+}
+#endif
+"""
 MADE = [".build", "target", "dist", "crates/CmdimeCore/CmdimeFFI.xcframework"]
 
 
@@ -100,6 +111,12 @@ class Version:
             sys.exit("PerfEventTests.swift has no switch")
         if not self.has_core:
             text = text.replace("#if false // the listener before", "#if true // the listener before")
+            listener = os.path.join(self.bench, "Sources/KeyboardSwitcherCore/EventTapMonitor.swift")
+            with open(listener, encoding="utf-8") as handle:
+                source = handle.read()
+            if "handleForPerf" not in source:
+                with open(listener, "w", encoding="utf-8") as handle:
+                    handle.write(source + DOOR)
         with open(os.path.join(tests, "PerfEventTests.swift"), "w", encoding="utf-8") as handle:
             handle.write(text)
         if self.has_core:
@@ -120,6 +137,7 @@ def main():
     for name in ("repo", "old", "commit", "base", "work", "out"):
         parser.add_argument("--" + name, required=True)
     parser.add_argument("--rounds", type=int, default=5)
+    parser.add_argument("--events-only", action="store_true", help="a trial: play the events once into each version, time no build, write no log")
     parser.add_argument("--lock")
     parser.add_argument("--no-start-after", default="21:30")
     args = parser.parse_args()
@@ -136,6 +154,11 @@ def main():
     with open(vectors, "rb") as handle:
         digest = hashlib.sha256(handle.read()).hexdigest()
 
+    if args.events_only:
+        for version in versions:
+            version.prepare_events()
+            print("%s %s" % (version.name, json.dumps(version.events(vectors))), flush=True)
+        return 0
     log = open(os.path.join(args.out, "perf/raw.log"), "w", encoding="utf-8")
 
     def line(text):

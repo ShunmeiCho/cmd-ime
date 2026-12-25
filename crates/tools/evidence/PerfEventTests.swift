@@ -14,13 +14,11 @@ private enum Listener {
         EventTapMonitor(config: config, inputSources: sources)
     }
 
+    /// perf.py adds handleForPerf to the end of the listener's own file. It only opens what the tap's callback calls,
+    /// which is private there.
     @inline(__always)
     static func deliver(_ event: CGEvent, _ type: CGEventType, to listener: EventTapMonitor) {
-        switch type {
-        case .flagsChanged: _ = listener.handleFlagsChangedForTesting(event)
-        case .keyDown: _ = listener.handleKeyDownForTesting(event)
-        default: _ = listener.handleKeyUpForTesting(event)
-        }
+        _ = listener.handleForPerf(type, event)
     }
 
     /// The tap was on the main run loop.
