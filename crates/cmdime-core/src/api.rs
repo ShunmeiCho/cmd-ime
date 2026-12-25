@@ -5,7 +5,7 @@ use crate::auto_space::{self, Before, Direction};
 use crate::catalog::{self, LauncherPresence, LauncherRead};
 use crate::gesture::{self, Arbiter, EventKind, Fate, Fired, KeyEvent};
 use crate::herdr::{self, Machine};
-use crate::json::{Fields, Json, Object, ReadError, ReadResult};
+use crate::json::{self, Fields, Json, Object, ReadError, ReadResult};
 use crate::language_names;
 use crate::matcher::{self, Explanation};
 use crate::memory::{Activation, Moment, Reading, Restore, Seen, Surface, SurfaceKind, Tracker};
@@ -126,6 +126,14 @@ fn changed(config: Config) -> Answer {
 
 fn pairs(list: Vec<(SlotId, KeyTrigger)>) -> Value {
     list.into_iter().map(|(slot, trigger)| json!({ "slot": slot.0, "trigger": trigger.write() })).collect()
+}
+
+fn activation(target: ActivationTarget) -> Value {
+    match target {
+        ActivationTarget::None => json!({ "kind": "none" }),
+        ActivationTarget::Source(source) => json!({ "kind": "source", "source": source }),
+        ActivationTarget::Slot(slot) => json!({ "kind": "slot", "slot": slot.0 }),
+    }
 }
 
 fn found(source: Option<&InputSource>) -> Value {
@@ -341,21 +349,29 @@ const FUNCTIONS: &[(&str, Function)] = &[
     ("rules.isAnythingOn", |c| Ok(Value::Bool(c.need::<ActivationSettings>("settings")?.is_anything_on()))),
     ("rules.ofApp", |c| {
         let (settings, app) = (c.need::<ActivationSettings>("settings")?, c.text("app")?);
-        let target = match settings.target(&app, c.maybe::<String>("remembered")?.as_deref()) {
-            ActivationTarget::None => json!({ "kind": "none" }),
-            ActivationTarget::Source(source) => json!({ "kind": "source", "source": source }),
-            ActivationTarget::Slot(slot) => json!({ "kind": "slot", "slot": slot.0 }),
-        };
         Ok(json!({
-            "target": target,
+            "target": activation(settings.target(&app, c.maybe::<String>("remembered")?.as_deref())),
             "usesMemory": settings.uses_memory(&app),
             "leavesSourceAlone": settings.leaves_source_alone(&app),
             "watchesWebsites": settings.watches_websites(&app),
             "watchesPrograms": settings.watches_programs(&app),
         }))
     }),
+    ("rules.ofPage", |c| {
+        let (settings, key) = (c.need::<ActivationSettings>("settings")?, c.text("key")?);
+        let target = match c.need("kind")? {
+            SurfaceKind::Browser => settings.website_target(&key),
+            SurfaceKind::Terminal => settings.program_target(&key),
+        };
+        Ok(target.map_or(Value::Null, activation))
+    }),
     ("rules.launcherSlot", |c| Ok(c.config()?.launcher_slot().write())),
     ("rules.englishSlot", |c| Ok(c.config()?.english_slot().write())),
+    ("rules.app", |c| Ok(c.config()?.app_rule(&c.text("app")?).cloned().write())),
+    ("rules.website", |c| Ok(c.config()?.website_rule(&c.text("domain")?).cloned().write())),
+    ("rules.program", |c| Ok(rules::program_rule_for(&c.text("name")?, &c.list::<ProgramRule>("rules")?).cloned().write())),
+    ("rules.onePerDomain", |c| Ok(rules::one_per_domain(c.list("rules")?).write())),
+    ("rules.onePerName", |c| Ok(rules::one_per_name(c.list("rules")?).write())),
     ("rules.setApp", |c| changed(c.config()?.setting_app_rule(c.need::<AppRule>("rule")?))),
     ("rules.removeApp", |c| changed(c.config()?.removing_app_rule(&c.text("app")?))),
     ("rules.setWebsite", |c| changed(c.config()?.setting_website_rule(c.need::<WebsiteRule>("rule")?))),
@@ -365,6 +381,7 @@ const FUNCTIONS: &[(&str, Function)] = &[
     ("rules.forHost", |c| {
         Ok(rules::website_rule_for(&c.text("host")?, &c.list::<WebsiteRule>("rules")?).map(|r| r.domain.clone()).write())
     }),
+    ("rules.matching", |c| Ok(rules::website_rule_for(&c.text("host")?, &c.list::<WebsiteRule>("rules")?).cloned().write())),
     ("rules.programName", |c| Ok(rules::program_name(&c.text("text")?).write())),
     ("rules.programContext", |c| {
         Ok(herdr::program_context(c.maybe::<String>("program")?.as_deref(), &c.list::<ProgramRule>("rules")?).write())
@@ -394,6 +411,8 @@ const FUNCTIONS: &[(&str, Function)] = &[
             "name": catalog::launcher_display_name(&app),
         }))
     }),
+    ("catalog.countsAsApp", |c| Ok(Value::Bool(catalog::counts_as_app(c.maybe::<String>("app")?.as_deref(), c.need("isRegular")?)))),
+    ("launcher.maximumLookDelay", |_| Ok(json!(catalog::MAXIMUM_LOOK_DELAY))),
     ("launcher.step", |c| {
         let mut presence: LauncherPresence = c.maybe("state")?.unwrap_or_default();
         let answer = launcher_step(&mut presence, c.fields)?;
@@ -422,7 +441,13 @@ const FUNCTIONS: &[(&str, Function)] = &[
     }),
     ("recipe.builtIn", |_| Ok(recipe::BUILT_IN.iter().map(|(prefix, strategy)| Recipe::new(*prefix, *strategy).write()).collect())),
     ("recipe.readFile", |c| {
-        let (recipes, problems) = recipe::read_file(&c.text("text")?);
+        // Bytes that are no text are no JSON either.
+        let text = match c.raw {
+            // One byte order mark is part of the encoding; a second one is a character JSON has no place for.
+            Some(file) => json::text_of(file).ok().filter(|text| !text.starts_with('\u{FEFF}')).unwrap_or_default(),
+            None => c.text("text")?,
+        };
+        let (recipes, problems) = recipe::read_file(&text);
         let problem = |p: &RecipeProblem| match p {
             RecipeProblem::InvalidFile => json!({ "kind": "invalidFile" }),
             RecipeProblem::UnknownShape(entry) => json!({ "kind": "unknownShape", "entry": entry }),
@@ -445,15 +470,21 @@ const FUNCTIONS: &[(&str, Function)] = &[
         ))
     }),
     // App memory
+    ("memory.isTriggerPending", |c| Ok(Value::Bool(c.need::<Moment>("moment")?.is_trigger_pending()))),
     ("memory.new", |c| {
         let tracker =
             Tracker::new(c.maybe("ownApp")?, c.maybe("front")?, c.maybe("surface")?, c.fields.or("generation", 0)?, c.need("settings")?);
-        Ok(json!({ "state": tracker.write(), "view": view(&tracker) }))
+        Ok(json!({ "state": held(&tracker), "view": view(&tracker), "comparedSources": tracker.compared_sources() }))
     }),
     ("memory.step", |c| {
-        let mut tracker: Tracker = c.need("state")?;
+        let mut tracker = Tracker::read(&json::parse(&c.text("state")?)?)?;
         let restore = step(&mut tracker, c.fields)?;
-        Ok(json!({ "state": tracker.write(), "restore": restore.write(), "view": view(&tracker) }))
+        Ok(json!({
+            "state": held(&tracker),
+            "restore": restore.write(),
+            "view": view(&tracker),
+            "comparedSources": tracker.compared_sources(),
+        }))
     }),
     ("memory.replay", |c| {
         let mut tracker =
@@ -482,6 +513,12 @@ const FUNCTIONS: &[(&str, Function)] = &[
         c.list::<Value>("steps")?.iter().map(|s| gesture_step(&mut arbiter, Fields::of(s)?)).collect()
     }),
 ];
+
+/// App Memory between two calls, as one piece of text: the caller hands it back unread, and taking apart all
+/// the settings in it would cost it more than the step itself.
+fn held(tracker: &Tracker) -> Value {
+    Value::String(tracker.write().to_string())
+}
 
 /// What the platform follows between events.
 fn view(tracker: &Tracker) -> Value {

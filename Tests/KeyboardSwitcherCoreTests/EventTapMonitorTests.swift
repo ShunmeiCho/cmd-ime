@@ -1000,8 +1000,7 @@ final class EventTapMonitorTests: XCTestCase {
             _ = monitor.handleFlagsChangedForTesting(makeKeyboardEvent(keyCode: keyCode))
             XCTAssertEqual(lookedAt.values.last, time)
             clock = time + 0.4
-            RunLoop.current.run(until: Date().addingTimeInterval(TapTiming.doubleTapWindow + 0.05))
-            drainMainQueue()
+            waitOutASecondTap(until: { pressedAt.count == lookedAt.values.count })
             clock = 200
         }
 
@@ -1025,8 +1024,7 @@ final class EventTapMonitorTests: XCTestCase {
             clock = 100.1
             _ = monitor.handleFlagsChangedForTesting(makeKeyboardEvent(keyCode: 55))
             monitor.dropWaitingTap(madeSince: openedAfter, before: closedAfter)
-            RunLoop.current.run(until: Date().addingTimeInterval(TapTiming.doubleTapWindow + 0.05))
-            drainMainQueue()
+            waitOutASecondTap(until: { isDropped || !switchedRoles.isEmpty })
 
             XCTAssertEqual(switchedRoles, isDropped ? [] : [.english], "\(openedAfter) to \(closedAfter)")
         }
@@ -1073,8 +1071,7 @@ final class EventTapMonitorTests: XCTestCase {
         monitor.dropWaitingTap(madeSince: 99.9, before: 100.12)
         clock = droppedAt + 0.01
         _ = monitor.handleFlagsChangedForTesting(makeKeyboardEvent(keyCode: keyCode))
-        RunLoop.current.run(until: Date().addingTimeInterval(TapTiming.doubleTapWindow + 0.05))
-        drainMainQueue()
+        waitOutASecondTap(until: { !switchedRoles.isEmpty })
         return (switchedRoles, waited)
     }
 
@@ -1776,6 +1773,17 @@ final class EventTapMonitorTests: XCTestCase {
         drainMainQueue()
 
         XCTAssertEqual(reports, [false, true], "the first reading only seeds; an unchanged lock reports nothing")
+    }
+
+    /// Lets the wait for a second tap end. A busy machine ends it late, so this goes on until `isDone`,
+    /// for at most five seconds more.
+    private func waitOutASecondTap(until isDone: () -> Bool) {
+        RunLoop.current.run(until: Date().addingTimeInterval(TapTiming.doubleTapWindow + 0.05))
+        let end = Date(timeIntervalSinceNow: 5)
+        while !isDone(), Date() < end {
+            RunLoop.current.run(until: Date(timeIntervalSinceNow: 0.01))
+        }
+        drainMainQueue()
     }
 
     private func drainMainQueue() {

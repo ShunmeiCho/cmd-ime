@@ -409,6 +409,7 @@ final class AppMemoryController {
         secureInputEndPoll = nil
         guard isActive, isPermitted, Self.appID(of: actualFrontmostApp()) == tracker.frontmostAppID else {
             _ = tracker.secureInputEnded(currentSourceID: nil, context: AppMemoryContext())
+            afterTrackerChange()
             return
         }
         let restore = tracker.secureInputEnded(
@@ -417,6 +418,8 @@ final class AppMemoryController {
             slotOfSource: slotForSourceID
         )
         perform(restore)
+        // The app may have something left to wait for: another password field, or its page.
+        afterTrackerChange()
     }
 
     private static let secureInputPollInterval: TimeInterval = 0.25
@@ -508,7 +511,7 @@ final class AppMemoryController {
         if BrowserCatalog.isBrowser(bundleID) { return true }
         if let known = opensWebPages[bundleID] { return known }
         let urlTypes = app.bundleURL.flatMap { Bundle(url: $0) }?.infoDictionary?["CFBundleURLTypes"]
-        let answer = bundleID != ownAppID && BrowserCatalog.declaresWebSchemes(urlTypes: urlTypes)
+        let answer = bundleID != ownAppID && BrowserCatalog.declaresWebSchemes(urlTypes: urlTypes, by: bundleID)
         opensWebPages[bundleID] = answer
         return answer
     }

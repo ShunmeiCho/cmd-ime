@@ -68,3 +68,14 @@ jobs:
       - name: App tests
         if: ${{ !cancelled() }}
         run: swift test
+
+      # Side branch only: a first look at races, and at the timing tests.
+      - name: Thread sanitizer
+        if: ${{ !cancelled() }}
+        run: swift test --scratch-path .build-tsan --sanitize=thread --filter "ListenerThreadTests|EventTapMonitorTests|InputSourceSwitcherTests|FileChangeSourceTests"
+
+      - name: Stall tests
+        if: ${{ !cancelled() }}
+        run: |
+          cp crates/tap-stall/TapStallTests.swift Tests/KeyboardSwitcherCoreTests/
+          swift test --filter TapStall

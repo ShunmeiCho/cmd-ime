@@ -30,8 +30,9 @@ name, with JSON in and out, which is what the Mac app and the recorded cases go 
 
 `api::call` takes a JSON object and answers `{"ok": result}` or `{"error": name, "about": value}`. A key
 that holds nothing is left out of the answer, never null. The names are listed in `FUNCTIONS` in
-`src/api.rs`; state is a value there too: `memory.new` returns a tracker and `memory.step` takes it and
-returns the next one.
+`src/api.rs`; state is a value there too: `memory.new` returns App Memory as text, which `memory.step` takes
+back unread and returns the next one. Both name `comparedSources`: the sources whose slot the next step may need in
+`slotOfSource`, besides the one selected then. `recipe.readFile` takes the text, or the file's bytes.
 
 Key presses do not go through JSON:
 

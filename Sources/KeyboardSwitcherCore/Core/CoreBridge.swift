@@ -26,14 +26,21 @@ struct CoreInput: ExpressibleByDictionaryLiteral {
         fields.append(Self.json(of: value))
     }
 
-    // A view asks a dozen questions about the same settings and sources in a row.
+    // A view asks a dozen questions about the same settings and sources in a row, and every page or
+    // program that is read is held against the same rules.
     private static let settingsWritten = WrittenOnce<SwitcherConfig>()
     private static let sourcesWritten = WrittenOnce<[InputSourceInfo]>()
+    private static let activationWritten = WrittenOnce<AppActivationSettings>()
+    private static let websiteRulesWritten = WrittenOnce<[WebsiteRule]>()
+    private static let programRulesWritten = WrittenOnce<[ProgramRule]>()
 
     private static func json(of value: any Encodable) -> Data {
         switch value {
         case let config as SwitcherConfig: settingsWritten.json(of: config) { written(Settings(config: $0)) }
         case let sources as [InputSourceInfo]: sourcesWritten.json(of: sources, writing: written)
+        case let settings as AppActivationSettings: activationWritten.json(of: settings, writing: written)
+        case let rules as [WebsiteRule]: websiteRulesWritten.json(of: rules, writing: written)
+        case let rules as [ProgramRule]: programRulesWritten.json(of: rules, writing: written)
         default: written(value)
         }
     }

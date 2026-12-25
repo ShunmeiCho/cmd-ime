@@ -10,7 +10,7 @@ use crate::model::SlotId;
 use crate::rules::{ActivationSettings, ActivationTarget, RuleTarget};
 use crate::text;
 use serde_json::Value;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 /// What was true when something happened.
 #[derive(Debug, Clone, Copy, PartialEq, Default)]
@@ -439,6 +439,12 @@ impl Tracker {
     /// Every app with a remembered source.
     pub fn remembered(&self) -> &BTreeMap<String, String> {
         &self.remembered
+    }
+
+    /// The sources whose slot the next step may ask for, besides the one selected when it comes.
+    pub fn compared_sources(&self) -> BTreeSet<&str> {
+        let arrivals = self.hold.iter().chain(&self.deferred).filter_map(|hold| hold.arrival.as_deref());
+        arrivals.chain(self.before_restore.as_deref()).chain(self.settled_source.as_deref()).collect()
     }
 
     /// Something is to be selected when secure input ends: the platform watches for the end of it

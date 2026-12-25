@@ -170,23 +170,26 @@ final class WebsiteWatcher: NSObject, @unchecked Sendable {
             scheduleNextRead()
             return
         }
-        let context = Self.readContext(app: app, rules: rules)
+        let (context, isFocusOutsidePage) = Self.readContext(app: app, rules: rules)
         scheduler.readFinished(at: now, outcome: context == .unknown ? .unknown : .answered)
         sequence += 1
         // Every read is sent: main may drop one (another app was in front for a moment), so a
         // repeat is how the same page gets through later. The tracker ignores a repeat it has.
-        let reading = WebsiteReading(pid: pid, generation: generation, sequence: sequence, context: context)
+        let reading = WebsiteReading(
+            pid: pid, generation: generation, sequence: sequence, context: context, isFocusOutsidePage: isFocusOutsidePage
+        )
         let send = onReading
         DispatchQueue.main.async { send(reading) }
         scheduleNextRead()
     }
 
     /// Spec §5: the focused element, its ancestors up to the window, the outermost web area's
-    /// address. Focus outside a page (the address bar), no address or a spent budget is `.unknown`.
-    private static func readContext(app: AXUIElement, rules: [WebsiteRule]) -> WebsiteContext {
+    /// address. Focus outside a page (the address bar), no address or a spent budget is `.unknown`; the
+    /// first of these is told apart.
+    private static func readContext(app: AXUIElement, rules: [WebsiteRule]) -> (WebsiteContext, isFocusOutsidePage: Bool) {
         dispatchPrecondition(condition: .notOnQueue(.main))
         let deadline = ProcessInfo.processInfo.systemUptime + readBudget
-        guard let focused = value(app, kAXFocusedUIElementAttribute, deadline: deadline) else { return .unknown }
+        guard let focused = value(app, kAXFocusedUIElementAttribute, deadline: deadline) else { return (.unknown, false) }
         var element = focused as! AXUIElement
         var chain: [AXUIElement] = []
         var roles: [String] = []
@@ -204,11 +207,11 @@ final class WebsiteWatcher: NSObject, @unchecked Sendable {
         }
         guard let index = WebAreaPath.outermostWebArea(rolesFromFocus: roles, reachedTop: reachedTop),
               let url = value(chain[index], "AXURL", deadline: deadline) as? URL else {
-            return .unknown
+            return (.unknown, WebAreaPath.isOutsidePage(rolesFromFocus: roles, reachedTop: reachedTop))
         }
         // A page that is not a website (a new tab page, a local file) has no rule.
-        guard let host = WebsiteHost.host(of: url) else { return .noRule }
-        return WebsiteRuleMatcher.match(host: host, in: rules).map { .rule($0.domain) } ?? .noRule
+        guard let host = WebsiteHost.host(of: url) else { return (.noRule, false) }
+        return (WebsiteRuleMatcher.match(host: host, in: rules).map { .rule($0.domain) } ?? .noRule, false)
     }
 
     /// One AX read that may take only what is left of the read's budget.
