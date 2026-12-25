@@ -65,6 +65,10 @@ _Static_assert(sizeof(CmdimeVerdict) == 72, "CmdimeVerdict differs from the Rust
 CmdimeBuffer cmdime_call(CmdimeBytes name, CmdimeBytes input, CmdimeBytes file);
 void cmdime_free(CmdimeBuffer buffer);
 
+// What the library was built from: "cmdime-core-build:", a digest and ";". The bytes are there for as long as
+// the program runs.
+CmdimeBytes cmdime_core_build(void);
+
 // An arbiter is named by a number. A number that was freed is refused, never read. Any thread may call;
 // calls on one arbiter take turns.
 uint64_t cmdime_arbiter_new(void);

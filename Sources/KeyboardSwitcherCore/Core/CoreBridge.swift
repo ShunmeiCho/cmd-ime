@@ -122,7 +122,7 @@ enum CoreFaults {
         let fault = CoreFault(function: function, reason: reason)
         #if canImport(os)
         Logger(subsystem: Bundle.main.bundleIdentifier ?? "keyboardctl", category: "core")
-            .fault("the core did not answer \(function, privacy: .public): \(reason, privacy: .public)")
+            .fault("the core did not answer \(function, privacy: .public): \(reason, privacy: .public), \(Core.build, privacy: .public)")
         #endif
         record.note(fault)
         #if DEBUG

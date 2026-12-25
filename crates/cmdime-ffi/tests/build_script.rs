@@ -1,5 +1,6 @@
-//! What script/build_rust_core.sh deletes. It runs in a folder made for the test, with a cargo and a swift
-//! that only say what the test has them say.
+//! What script/build_rust_core.sh deletes and how it names a build, and what script/check_linked_core.sh lets
+//! pass. They run in a folder made for the test, with a cargo and a swift that only say what the test has them
+//! say.
 #![cfg(unix)]
 
 use std::fs;
@@ -9,6 +10,14 @@ use std::process::Command;
 
 const LINKED_BY_US: [&str; 3] = ["CmdIME", "keyboardctl", "CmdIMEPackageTests.xctest"];
 const NOT_OURS: [&str; 2] = ["OtherPackageTests.xctest", "Other"];
+const SOURCES: [&str; 6] = [
+    "Cargo.toml",
+    "Cargo.lock",
+    "crates/cmdime-core/Cargo.toml",
+    "crates/cmdime-core/src/lib.rs",
+    "crates/cmdime-ffi/Cargo.toml",
+    "crates/cmdime-ffi/src/lib.rs",
+];
 
 struct Checkout {
     folder: PathBuf,
@@ -25,6 +34,7 @@ impl Checkout {
         let here = Path::new(env!("CARGO_MANIFEST_DIR"));
         for file in [
             "script/build_rust_core.sh",
+            "script/check_linked_core.sh",
             "crates/cmdime-ffi/include/cmdime.h",
             "crates/cmdime-ffi/include/module.modulemap",
             "crates/cmdime-ffi/xcframework.plist",
@@ -32,11 +42,15 @@ impl Checkout {
             fs::create_dir_all(root.join(file).parent().unwrap()).unwrap();
             fs::copy(here.join("../..").join(file), root.join(file)).unwrap();
         }
+        for source in SOURCES {
+            fs::create_dir_all(root.join(source).parent().unwrap()).unwrap();
+            fs::write(root.join(source), source).unwrap();
+        }
         let library = root.join("target/aarch64-apple-darwin/release");
         fs::create_dir_all(&library).unwrap();
         fs::write(library.join("libcmdime_ffi.a"), "one").unwrap();
         fs::create_dir_all(folder.join("bin")).unwrap();
-        for (program, text) in [("cargo", "exit 0"), ("swift", "echo \"$PRODUCTS\"")] {
+        for (program, text) in [("cargo", "echo \"$CMDIME_CORE_BUILD\" > \"$0.build\""), ("swift", "echo \"$PRODUCTS\"")] {
             let path = folder.join("bin").join(program);
             fs::write(&path, format!("#!/bin/sh\n{text}\n")).unwrap();
             fs::set_permissions(&path, fs::Permissions::from_mode(0o755)).unwrap();
@@ -48,11 +62,32 @@ impl Checkout {
         fs::write(self.root.join("target/aarch64-apple-darwin/release/libcmdime_ffi.a"), text).unwrap();
     }
 
+    /// The library in the place SwiftPM links it from.
+    fn placed(&self) -> PathBuf {
+        self.root.join("crates/CmdimeCore/CmdimeFFI.xcframework/macos-arm64/libcmdime_ffi.a")
+    }
+
     /// Whether the script ends well, with SwiftPM naming this folder.
     fn build(&self, products: &str) -> bool {
+        self.run("build_rust_core.sh", products, &[])
+    }
+
+    /// What the script told cargo the build is called.
+    fn build_name(&self) -> String {
+        fs::read_to_string(self.folder.join("bin/cargo.build")).unwrap().trim_end().to_owned()
+    }
+
+    /// Whether each of the programs passes for having the library in its place in it.
+    fn check(&self, programs: &[&str]) -> bool {
+        self.run("check_linked_core.sh", "", programs)
+    }
+
+    fn run(&self, script: &str, products: &str, arguments: &[&str]) -> bool {
         let path = format!("{}:/usr/bin:/bin", self.folder.join("bin").display());
         let output = Command::new("bash")
-            .arg(self.root.join("script/build_rust_core.sh"))
+            .arg(self.root.join("script").join(script))
+            .args(arguments)
+            .current_dir(&self.folder)
             .env("PATH", path)
             .env("PRODUCTS", products)
             .output()
@@ -116,8 +151,7 @@ fn a_run_cut_short_leaves_the_next_one_with_everything_to_remove() {
         fs::rename(&header, &away).unwrap();
         assert!(!checkout.build(products.to_str().unwrap()), "there is no header to copy");
         assert_eq!(left_in(&products).len(), 5);
-        let placed = checkout.root.join("crates/CmdimeCore/CmdimeFFI.xcframework/macos-arm64/libcmdime_ffi.a");
-        assert_eq!(fs::read_to_string(placed).unwrap(), "two");
+        assert_eq!(fs::read_to_string(checkout.placed()).unwrap(), "two");
 
         fs::rename(&away, &header).unwrap();
         checkout.library(next);
@@ -169,4 +203,71 @@ fn a_folder_that_is_not_there_yet_has_nothing_to_remove_and_no_folder_at_all_is_
     let checkout = Checkout::new("none");
     assert!(!checkout.build(""));
     assert!(checkout.build(checkout.root.join(".build/debug").to_str().unwrap()));
+}
+
+#[test]
+fn a_build_is_named_after_what_it_is_built_from() {
+    let checkout = Checkout::new("named");
+    let name = || {
+        assert!(checkout.build(checkout.root.join(".build/debug").to_str().unwrap()));
+        checkout.build_name()
+    };
+    let first = name();
+    let digest = first.strip_prefix("cmdime-core-build:").and_then(|rest| rest.strip_suffix(';')).unwrap();
+    assert!(digest.len() == 64 && digest.bytes().all(|b| b.is_ascii_hexdigit()), "{first}");
+    assert_eq!(name(), first);
+
+    let mut names = vec![first];
+    for source in SOURCES {
+        fs::write(checkout.root.join(source), "changed").unwrap();
+        let next = name();
+        assert!(!names.contains(&next), "{source}");
+        names.push(next);
+    }
+    let added = checkout.root.join("crates/cmdime-core/src/more/added.rs");
+    fs::create_dir_all(added.parent().unwrap()).unwrap();
+    fs::write(added, "").unwrap();
+    assert!(!names.contains(&name()));
+
+    fs::remove_file(checkout.root.join(SOURCES[0])).unwrap();
+    assert!(!checkout.build(checkout.root.join(".build/debug").to_str().unwrap()), "one is missing");
+}
+
+#[test]
+fn a_program_passes_only_with_the_core_that_was_built() {
+    let checkout = Checkout::new("linked-core");
+    let build = |letter: &str| format!("cmdime-core-build:{};", letter.repeat(64));
+    let write = |path: &Path, text: String| {
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        // Text of a program lies among other bytes, some of them right behind it.
+        fs::write(path, [b"\0\xff\n", text.as_bytes(), b"abc\0\xfe"].concat()).unwrap();
+    };
+    let programs = [
+        ("current", build("a")),
+        ("twice", build("a") + &build("a")),
+        ("older", build("b")),
+        ("both", build("a") + &build("b")),
+        ("none", String::new()),
+        ("unmarked", "cmdime-core-build:unmarked;".to_owned()),
+        ("cut", build("a").replace(';', "")),
+    ];
+    for (name, text) in &programs {
+        write(&checkout.folder.join(name), text.clone());
+    }
+    assert!(!checkout.check(&["current"]), "there is no library yet");
+
+    write(&checkout.placed(), build("a") + &build("a"));
+    assert!(checkout.check(&["current", "twice"]));
+    for (name, _) in &programs[2..] {
+        assert!(!checkout.check(&["current", name]), "{name}");
+        assert!(!checkout.check(&[name, "current"]), "{name}");
+    }
+    assert!(!checkout.check(&["not there"]));
+    assert!(!checkout.check(&[]));
+
+    // A library that does not say what it was built from proves nothing, not even for a program like it.
+    for (name, text) in &programs[3..] {
+        write(&checkout.placed(), text.clone());
+        assert!(!checkout.check(&[name]), "{name}");
+    }
 }

@@ -19,6 +19,12 @@ public struct CoreError: Error, Equatable {
 
 /// The core by function name. Everything but a key press goes through here; for keys see Arbiter.
 public enum Core {
+    /// What the library in this program was built from. `script/check_linked_core.sh` reads the same from the file.
+    public static let build: String = {
+        let build = cmdime_core_build()
+        return String(decoding: UnsafeBufferPointer(start: build.data, count: build.count), as: UTF8.self)
+    }()
+
     /// Calls name with input as JSON, and with a file's bytes for the calls that read one.
     public static func call<Input: Encodable, Output: Decodable>(
         _ name: String,

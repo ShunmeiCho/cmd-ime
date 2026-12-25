@@ -141,6 +141,19 @@ pub unsafe extern "C" fn cmdime_call(name: CmdimeBytes, input: CmdimeBytes, file
     give(answer.unwrap_or_else(|_| r#"{"error":"crashed","about":null}"#.to_owned()))
 }
 
+/// What the library was built from. Every program that links the library has it too, and
+/// script/check_linked_core.sh looks for it there.
+static BUILD: &str = match option_env!("CMDIME_CORE_BUILD") {
+    Some(build) => build,
+    None => "cmdime-core-build:unmarked;",
+};
+
+/// Names the build. The bytes are there for as long as the program runs.
+#[unsafe(no_mangle)]
+pub extern "C" fn cmdime_core_build() -> CmdimeBytes {
+    CmdimeBytes { data: BUILD.as_ptr(), count: BUILD.len() }
+}
+
 /// Takes back an answer.
 ///
 /// # Safety

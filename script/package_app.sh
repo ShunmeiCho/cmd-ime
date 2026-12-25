@@ -132,6 +132,8 @@ fi
 
 cp "$BUILD_BIN_DIR/$APP_NAME" "$APP_MACOS/$APP_NAME"
 cp "$BUILD_BIN_DIR/keyboardctl" "$APP_MACOS/keyboardctl"
+# What goes out has the core in it that was built above.
+"$ROOT_DIR/script/check_linked_core.sh" "$APP_MACOS/$APP_NAME" "$APP_MACOS/keyboardctl" >&2
 ln -s "../MacOS/keyboardctl" "$APP_RESOURCES/keyboardctl"
 chmod +x "$APP_MACOS/$APP_NAME" "$APP_MACOS/keyboardctl"
 if [[ -f "$ICON_SOURCE" ]]; then

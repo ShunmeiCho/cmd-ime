@@ -16,6 +16,16 @@ export MACOSX_DEPLOYMENT_TARGET="13.0"
 # Panic messages carry source paths; these keep the builder's own folders out of the app.
 export CARGO_ENCODED_RUSTFLAGS="--remap-path-prefix=$ROOT_DIR=cmd-ime"$'\x1f'"--remap-path-prefix=$CARGO_HOME_DIR=cargo"
 
+# What the library is built from, for script/check_linked_core.sh. The library carries it, and so does what links it.
+CMDIME_CORE_BUILD="cmdime-core-build:$(
+  cd "$ROOT_DIR"
+  {
+    cargo --version
+    find script/build_rust_core.sh Cargo.toml Cargo.lock crates/cmdime-{core,ffi}/{Cargo.toml,src} -type f | LC_ALL=C sort | tr '\n' '\0' | xargs -0 shasum -a 256
+  } | shasum -a 256 | cut -d ' ' -f 1
+);"
+export CMDIME_CORE_BUILD
+
 cargo build --manifest-path "$ROOT_DIR/Cargo.toml" --package cmdime-ffi --release --locked --target "$TARGET"
 
 mkdir -p "$SLICE/Headers"
