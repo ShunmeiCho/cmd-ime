@@ -412,4 +412,41 @@ final class LabAttemptTests: XCTestCase {
         XCTAssertEqual(try printedLines().map { $0["stopped"] as? String }, [other.localizedDescription])
         XCTAssertEqual(try printedLines().first?["kind"] as? String, "run")
     }
+
+    #if DEBUG
+    func testARunOnACoreThatFailsStopsAndSaysWhy() throws {
+        // No plan, so nothing is typed; no verdict, so the one attempt at the first slot is the last.
+        for (function, kinds) in [("lab.plan", ["run"]), ("lab.outcome", ["attempt", "run"])] {
+            let mac = mac(.default)
+            let typedBefore = mac.events.count
+            let fault = CoreFault(function: function, reason: "crashed")
+            try whileTheCoreCrashes(on: function) {
+                XCTAssertThrowsError(try report { try $0.measure([slot(.chinese), slot(.japanese)], in: session(on: mac)) }) {
+                    XCTAssertEqual($0 as? CoreFault, fault, function)
+                }
+            }
+
+            let lines = try printedLines()
+            XCTAssertEqual(lines.map { $0["kind"] as? String }, kinds, function)
+            XCTAssertEqual(lines.last?["stopped"] as? String, "CmdIME ran into an internal error (\(function): crashed).")
+            XCTAssertEqual(lines.last?["judged"] as? Int, 0, function)
+            if function == "lab.plan" { XCTAssertEqual(mac.events.count, typedBefore) }
+        }
+    }
+    #endif
+
+    func testASlotThatNoInstalledSourceStandsForIsLeftOutOfARunThatEndsWell() throws {
+        let mac = mac(.default)
+        let options = LabOptions()
+        let session = LabSession(
+            config: .default, sources: sources.filter { $0.id != Source.japanese }, options: options,
+            typist: try LabTypist(confirming: draft, on: mac), stage: mac
+        )
+        try report { try $0.measure([slot(.japanese), slot(.chinese)], in: session) }
+
+        let lines = try printedLines()
+        XCTAssertEqual(Set(lines.compactMap { $0["slot"] as? String }), ["chinese"])
+        XCTAssertEqual(lines.last?["judged"] as? Int, 1)
+        XCTAssertTrue(lines.last?["stopped"] is NSNull)
+    }
 }

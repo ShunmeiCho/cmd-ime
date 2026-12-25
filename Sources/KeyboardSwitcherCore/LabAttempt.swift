@@ -312,7 +312,13 @@ public struct LabReport {
         do {
             try run(&self)
         } catch {
-            line(LabRunLine(report: self, stopped: (error as? LabStop)?.message(client: client) ?? error.localizedDescription))
+            let why = switch error {
+            case let stop as LabStop: stop.message(client: client)
+            // The fault's own words are for the app.
+            case let fault as CoreFault: "CmdIME ran into an internal error (\(fault.cause))."
+            default: error.localizedDescription
+            }
+            line(LabRunLine(report: self, stopped: why))
             throw error
         }
         line(LabRunLine(report: self, stopped: nil))
@@ -327,6 +333,8 @@ public struct LabReport {
             let result = try session.run(slot) { attempt, record in
                 line(LabAttemptLine(slot: slot, record: record, attempt: attempt, client: client, macOS: macOS))
             }
+            // What was measured on a core that failed does not count, and no plan from it says nothing about the slot.
+            if let fault = CoreFault.first { throw fault }
             guard let result else { continue }
             line(LabSlotLine(result))
             results.append(result)
