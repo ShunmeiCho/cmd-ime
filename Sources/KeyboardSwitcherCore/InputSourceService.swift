@@ -158,32 +158,7 @@ public final class MacInputSourceService: InputSourceService {
 
     public init() {}
 
-    /// Call for enabled-source notifications and explicit refreshes, not key events.
-    /// Pass the bundled keyboardctl URL. A nil URL or failed helper uses the native
-    /// list and reports why; cancellation propagates without starting a fallback.
-    @MainActor
-    public func refreshedInputSources(using executableURL: URL?) async throws -> InputSourceRefreshResult {
-        try Task.checkCancellation()
-        // Before the scan, not after it: a source that is added while the scan runs may be in neither list.
-        let listedBefore = (try? listInputSources()).map { Set($0.map(\.id)) }
-        do {
-            guard let executableURL else {
-                throw FreshScanError.helperUnavailable
-            }
-            let data = try await Self.scanOutput(using: executableURL)
-            return InputSourceRefreshResult(
-                sources: try InputSourceMatcher.decodeScanJSON(data), listedBefore: listedBefore, fallbackReason: nil
-            )
-        } catch is CancellationError {
-            throw CancellationError()
-        } catch {
-            return InputSourceRefreshResult(
-                sources: try listInputSources(), listedBefore: nil, fallbackReason: error.localizedDescription
-            )
-        }
-    }
-
-    private enum FreshScanError: Error, LocalizedError {
+    fileprivate enum FreshScanError: Error, LocalizedError {
         case helperUnavailable
         case timedOut
         case unsuccessfulExit(Int32)
@@ -198,7 +173,7 @@ public final class MacInputSourceService: InputSourceService {
     }
 
     @MainActor
-    private static func scanOutput(using executableURL: URL) async throws -> Data {
+    fileprivate static func scanOutput(using executableURL: URL) async throws -> Data {
         let directory = FileManager.default.temporaryDirectory
             .appendingPathComponent("cmd-ime-source-scan-\(UUID().uuidString)", isDirectory: true)
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: false)
@@ -356,6 +331,33 @@ public final class MacInputSourceService: InputSourceService {
         }
         let value = Unmanaged<CFBoolean>.fromOpaque(raw).takeUnretainedValue()
         return CFBooleanGetValue(value)
+    }
+}
+
+extension InputSourceService {
+    /// Call for enabled-source notifications and explicit refreshes, not key events.
+    /// Pass the bundled keyboardctl URL. A nil URL or failed helper uses the native
+    /// list and reports why; cancellation propagates without starting a fallback.
+    @MainActor
+    public func refreshedInputSources(using executableURL: URL?) async throws -> InputSourceRefreshResult {
+        try Task.checkCancellation()
+        // Before the scan, not after it: a source that is added while the scan runs may be in neither list.
+        let listedBefore = (try? listInputSources()).map { Set($0.map(\.id)) }
+        do {
+            guard let executableURL else {
+                throw MacInputSourceService.FreshScanError.helperUnavailable
+            }
+            let data = try await MacInputSourceService.scanOutput(using: executableURL)
+            return InputSourceRefreshResult(
+                sources: try InputSourceMatcher.decodeScanJSON(data), listedBefore: listedBefore, fallbackReason: nil
+            )
+        } catch is CancellationError {
+            throw CancellationError()
+        } catch {
+            return InputSourceRefreshResult(
+                sources: try listInputSources(), listedBefore: nil, fallbackReason: error.localizedDescription
+            )
+        }
     }
 }
 #endif
