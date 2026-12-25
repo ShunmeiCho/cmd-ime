@@ -1,7 +1,8 @@
 # Looks from outside at the internal mode of input methods, Chinese or English, and at what every way to switch does
 # to it. Part own uses two windows of the tool. Part hosts reads in the test documents that a self test opens in every
 # program, and then writes the mode back in documents that it opens itself in four of them. Part restore runs lab restore
-# after a run that ended, one that was stopped and one that was killed.
+# after a run that ended, one that was stopped and one that was killed. Part away goes from Pinyin back to the US keyboard
+# by a message, and presses single keys while Pinyin is active; what was typed afterwards says what became of it.
 #
 # Only for the cloud desktop. It types and switches without looking for a person, and the tool must not do what it
 # tries out here. Nothing of it is a measurement for the protocol.
@@ -9,7 +10,7 @@
 # Every reading goes to OUT/PART.jsonl as it came. The exit code is the number of things that could not be measured or,
 # in part restore, that came out wrong. What a switch does to a mode is a finding and no reason to fail.
 param(
-  [Parameter(Mandatory)] [ValidateSet('own', 'hosts', 'restore')] [string] $Part,
+  [Parameter(Mandatory)] [ValidateSet('own', 'hosts', 'restore', 'away')] [string] $Part,
   [Parameter(Mandatory)] [string] $Out,
   [string] $Lab = "$PWD/lab.exe",
   [string] $Protocol = 'windows/lab/PROTOCOL.md',
@@ -21,7 +22,8 @@ param(
   [int] $Limit = 1000,
   [int] $Later = 200,
   [int] $Untouched = 3,
-  [int] $Lowly = 3
+  [int] $Lowly = 3,
+  [int] $Rounds = 5
 )
 $ErrorActionPreference = 'Stop'
 $null = New-Item -ItemType Directory -Force $Out
@@ -411,6 +413,7 @@ function Open-App($name) {
 # The whole text of a test document. Null when it cannot be read now or something is being composed.
 function Read-App($app) {
   switch ($app.name) {
+    'lab' { (Ask $app.window read).text }
     'notepad' { [Lab.Native]::TextOf($app.top) }
     'chromium' {
       if ([Lab.Native]::TitleOf($app.top) -match "$([regex]::Escape($app.mark))c0:([^|]*)\|") { [Uri]::UnescapeDataString($Matches[1]) }
@@ -874,8 +877,8 @@ function Send-To($app, $source) {
 }
 
 # Types the probe, and waits for it longer than an editor was ever seen to take before its file has it. At once means that
-# the mode is looked at between the keys, and that something else is a finding too.
-function Type-Into($app, $before = (Read-App $app), $at_once = $false) {
+# the mode is looked at between the keys. Any means that something else is a finding too.
+function Type-Into($app, $before = (Read-App $app), $at_once = $false, $any = $at_once) {
   if ($null -eq $before) { throw 'its text cannot be read' }
   $script:first_key = $null
   foreach ($key in $probe) {
@@ -895,7 +898,7 @@ function Type-Into($app, $before = (Read-App $app), $at_once = $false) {
   # Text that cannot be read, or is gone, is no other text. Then nothing was measured.
   if ($null -eq $after) { throw 'its text cannot be read after the probe' }
   if ($null -eq $typed) { throw 'the text from before the probe is not in front of it any more' }
-  if ($typed -ceq '你好') { 'Chinese' } elseif ($typed -ceq 'nihao ') { 'English' } elseif ($at_once) { "neither: $typed" } else { throw "the probe gave something else: $typed" }
+  if ($typed -ceq '你好') { 'Chinese' } elseif ($typed -ceq 'nihao ') { 'English' } elseif ($any) { "neither: $typed" } else { throw "the probe gave something else: $typed" }
 }
 
 function Show($seen) { "($($seen.open), $($seen.conversion))" }
@@ -907,19 +910,22 @@ function Open-Next($name) {
   $script:unopened = 0
 }
 
-# Everything is new for every time: the program, its document, and Pinyin in the English mode, which Shift selects and
-# typing proves. Says what the program answers in that mode, and leaves it in the US layout.
-function Leave-English($app) {
+# A first key that arrives says that the field has the focus and can be read.
+function First-Key($app) {
   $null = Bring $app 'newly opened'
   $null = Send-To $app us
-  # A first key that arrives says that the field has the focus and can be read.
   for ($n = 0; $n -lt 3 -and (Read-App $app) -cne 'x'; $n++) {
     Need-Front $app 'first key'
     Press 0x58 0x2d
     for ($wait = 0; $wait -lt 60 -and (Read-App $app) -cne 'x'; $wait++) { Pause-For 250 }
   }
   if ((Read-App $app) -cne 'x') { throw 'a first key did not arrive' }
+}
 
+# Everything is new for every time: the program, its document, and Pinyin in the English mode, which Shift selects and
+# typing proves. Says what the program answers in that mode, and leaves it in the US layout.
+function Leave-English($app) {
+  First-Key $app
   $null = Send-To $app pinyin
   for ($n = 1; $true; $n++) {
     Need-Front $app Shift
@@ -1209,10 +1215,104 @@ function Measure-SameLanguage {
   }
 }
 
+# ---- part away
+
+# The window of the tool, in the shape of the others.
+function Open-Any($name) {
+  if ($name -ne 'lab') { return Open-Next $name }
+  $window = Open "cmdime-a-own$PID-"
+  [pscustomobject]@{ name = $name; top = Top $window; window = $window }
+}
+function Close-Any($app) {
+  if ($app.name -eq 'lab') { $app.window.StandardInput.WriteLine('{"ask":"quit"}') } else { Close-App $app }
+}
+
+# Pinyin, newly selected by a message, types Chinese. This is also what comes out when a switch does nothing.
+function Begin-Chinese($app) {
+  $null = Send-To $app us
+  $null = Send-To $app pinyin
+  $typed = Type-Into $app
+  if ($typed -ne 'Chinese') { throw "Pinyin typed $typed to begin with" }
+}
+
+# One switch to the US keyboard, by the message alone, and the probe so many milliseconds after it was sent. "rest" waits
+# until the window has said the same for two seconds. That it does not switch is a finding.
+function Try-Away($app, $wait) {
+  Begin-Chinese $app
+  $before = Read-App $app
+  Need-Front $app 'the switch'
+  $since = [Diagnostics.Stopwatch]::StartNew()
+  $sent = [Lab.Native]::PostMessageW($app.top, 0x50, 0, $layouts.us)
+  if ($wait -eq 'rest') { $null = Rest $app 'switched' } elseif ($wait) { Pause-For $wait }
+  $layout = '0x{0:x8}' -f [Lab.Native]::LayoutOf($app.top)
+  $began = $since.Elapsed.TotalMilliseconds
+  $typed = Type-Into $app $before $false $true
+  $end = Rest $app 'at the end'
+  Keep-Row ([ordered]@{
+    cell = $script:cell; step = 'result'; program = $app.name; way = "$wait"; sent = $sent
+    layout_before = $layout; typing_began_ms = [Math]::Round($began, 1); typed = $typed; layout_after = $end.layout
+  })
+  "layout $layout after $([Math]::Round($began, 1)) ms, types $typed, at the end $($end.layout)"
+}
+
+# One press of one key while Pinyin types Chinese. Left Shift is the control: it is known to change the mode.
+$single = [ordered]@{ 'right Shift' = 0xa1, 0x36, 0; 'right Ctrl' = 0xa3, 0x1d, 1; 'left Shift' = 0xa0, 0x2a, 0 }
+function Try-Single($app, $name) {
+  Begin-Chinese $app
+  $had = Rest $app "before $name"
+  $before = Read-App $app
+  Need-Front $app $name
+  $key, $scan, $extended = $single[$name]
+  [Lab.Native]::keybd_event($key, $scan, $extended, 0)
+  Pause-For 60
+  [Lab.Native]::keybd_event($key, $scan, $extended -bor 2, 0)
+  $has = Rest $app "after $name"
+  $typed = Type-Into $app $before $false $true
+  Keep-Row ([ordered]@{
+    cell = $script:cell; step = 'result'; program = $app.name; way = $name
+    had = "$($had.layout) $(Show $had)"; has = "$($has.layout) $(Show $has)"; typed = $typed
+  })
+  "had $($had.layout) $(Show $had), has $($has.layout) $(Show $has), types $typed"
+}
+
+function Measure-Away {
+  $script:caller, $script:program, $script:rows, $script:document = $null, '', @(), $null
+  Measure-It 'the program that opens the others' { $script:program = Build-Caller; 'built' }
+  $ways = 'rest', 200, 0
+  foreach ($name in 'lab', 'notepad', 'chromium', 'vscode', 'terminal') {
+    $script:unopened = 0
+    try {
+      for ($round = 1; $round -le $Rounds; $round++) {
+        # A new document for every round and after everything that could not be measured.
+        foreach ($what in @($ways) + @($ways) + @($single.Keys)) {
+          $lost = $script:failed
+          if (-not $script:document) { Measure-It "$name, a document" { $script:document = Open-Any $name; First-Key $script:document; 'opened' } }
+          if ($script:failed -eq $lost) {
+            Measure-It "$name, $what, $round" { if ($what -is [string] -and $single.Contains($what)) { Try-Single $script:document $what } else { Try-Away $script:document $what } }
+          }
+          if ($script:failed -ne $lost -and $script:document) { Close-Any $script:document; $script:document = $null }
+        }
+        if ($script:document) { Close-Any $script:document; $script:document = $null }
+      }
+    } finally {
+      if ($script:document) { Close-Any $script:document; $script:document = $null }
+    }
+    foreach ($what in @($ways) + @($single.Keys)) {
+      $of = @($script:rows | Where-Object { $_.program -eq $name -and $_.way -eq "$what" })
+      $count = { param($begins) @($of | Where-Object { $_.typed -like "$begins*" }).Count }
+      $asked = if ($what -is [string] -and $single.Contains($what)) { $Rounds } else { 2 * $Rounds }
+      $times = @($of | Where-Object typing_began_ms | ForEach-Object { $_.typing_began_ms } | Sort-Object)
+      '{0,-52} {1}' -f "$name, $what, in all", ("measured $($of.Count) of $($asked): types English $(& $count English), Chinese $(& $count Chinese), neither $(& $count neither)" +
+        $(if ($times) { "; in the US layout before typing $(@($of | Where-Object layout_before -eq '0x04090409').Count), typing began at $($times[0]) to $($times[-1]) ms" }))
+    }
+  }
+}
+
 switch ($Part) {
   'own' { Measure-Own }
   'hosts' { Measure-Hosts; Measure-Back }
   'restore' { Measure-Restore; Measure-SameLanguage }
+  'away' { Measure-Away }
 }
 "could not be measured or came out wrong: $script:failed"
 exit $script:failed

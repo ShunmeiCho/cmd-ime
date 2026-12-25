@@ -26,6 +26,7 @@ on:
         options:
           - rehearsal
           - modes
+          - away from Pinyin
           - rehearsal of the measurement
           - measurement
       commit:
@@ -785,5 +786,55 @@ jobs:
         with:
           name: modes
           path: modes
+          if-no-files-found: ignore
+          retention-days: 14
+
+  # From Pinyin back to the US keyboard by a message, in the window of the tool and in four programs, judged by what is
+  # typed afterwards. On three machines at once. No measurement for the protocol either.
+  away:
+    name: Away from Pinyin by a message
+    needs: lab
+    if: ${{ inputs.what == 'away from Pinyin' }}
+    runs-on: windows-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        machine: [1, 2, 3]
+    continue-on-error: true
+    timeout-minutes: 120
+    env:
+      FOLDER: away
+
+    steps:
+      - *checkout
+      - *exe
+      - *rights
+      - *editor
+      - *terminal
+      - *sources
+
+      - name: Look at the machine
+        run: |
+          mkdir away
+          ./lab.exe env --out away/env.json
+          Get-Content away/env.json -Encoding utf8 | Select-Object -First 20
+
+      - name: Which editor and which terminal were installed
+        if: ${{ !cancelled() }}
+        run: *versions
+
+      - name: Switch and type in every program
+        if: ${{ !cancelled() }}
+        timeout-minutes: 100
+        run: |
+          $env:LOCALAPPDATA = "$PWD/programs"
+          windows/rehearsal/modes.ps1 -Part away -Out away
+
+      - name: Keep the readings
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: away-${{ matrix.machine }}
+          path: away
           if-no-files-found: ignore
           retention-days: 14
