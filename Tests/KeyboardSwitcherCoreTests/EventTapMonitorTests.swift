@@ -1181,7 +1181,7 @@ final class EventTapMonitorTests: XCTestCase {
 
         _ = monitor.handleFlagsChangedForTesting(makeKeyboardEvent(keyCode: 55, flags: [.maskCommand]))
         _ = monitor.handleFlagsChangedForTesting(makeKeyboardEvent(keyCode: 55))
-        RunLoop.current.run(until: Date().addingTimeInterval(TapTiming.doubleTapWindow + 0.05))
+        // Only the clock moves: on a busy machine the wait itself would run out meanwhile.
         clock += TapTiming.doubleTapWindow + 0.05
         _ = monitor.handleFlagsChangedForTesting(makeKeyboardEvent(keyCode: 55, flags: [.maskCommand]))
         _ = monitor.handleFlagsChangedForTesting(makeKeyboardEvent(keyCode: 55))

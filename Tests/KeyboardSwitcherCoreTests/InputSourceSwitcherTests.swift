@@ -37,6 +37,7 @@ final class InputSourceSwitcherTests: XCTestCase {
         let sources = RememberingSources([RememberingSources.abc, google])
         let kana = Recorded<Bool>()
         let switcher = switcher(sources, japanese: google, postKana: { kana.values.append(true) })
+        switcher.activationRecipes = [ActivationRecipe(sourceIDPrefix: google.id, strategy: .kanaThenSelect, delayMs: 300)]
         let listener = listener(switcher)
         var outcomes: [SwitchOutcome] = []
 
