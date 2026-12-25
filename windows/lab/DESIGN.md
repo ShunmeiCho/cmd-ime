@@ -114,21 +114,26 @@ nobody. A focus that leaves one of them between two looks, or during the call th
 the next one is not seen.
 
 **What is left between the look and the key** cannot be taken away from outside, because Windows has no call
-that types only if a certain window is in front. A window that comes to the front in that moment gets what is
-injected next: a letter, Space, Enter, Esc, Shift, or one of the shortcuts below. Enter may press a button
-there, and Ctrl and W may close a tab. Every look lets one injection through at most, one key or one
-shortcut, and the next one has a look of its own. That look ends the batch if the window is still there. If the
-key itself has closed it, a message whose button took the Enter for example, everything is in its place again,
-and outside the test window no look will say that anything happened.
+that types only if a certain window is in front. So the tool promises a bound and not that no key ever goes
+astray. Every whole look, at the focus and for a person, lets one injection through at most, one key or the one
+shortcut below; the next injection has a look of its own. After a look that found something wrong, or after a
+note of the test window that the tool has read, nothing is injected any more. But what happens only after a look
+has begun, a window that comes to the front or a person who does, may still send that one injection elsewhere.
+
+It can be a letter, Space, Enter, Esc, Shift, or Ctrl and End. Enter and Esc may answer a message there and
+Shift may switch the mode of an input method; the others type or move the cursor. The next look ends the batch
+if the window is still there. If the key itself has closed it, everything is in its place again, and outside the
+test window no look will say that anything happened.
+
+This is accepted on three conditions: nobody uses the machine during a run, no batch types for longer than an
+hour, and the first run with keys on a machine is watched by its owner.
 
 How long the moment is can only be measured in part. In each of the rehearsals of versions 4 to 6 half of the
 looks had ended 1 µs or less before the injection was called, and none more than 0.2 ms; for the 4230 keys of
 the probes that was 2.4 ms or less altogether. Neither the rest of a look after it has asked for the window in
 front nor the time inside the injection is in these numbers, and since version 7 the question about a person
 comes in between as well. The answer of step 4 is older, about 4 ms as a rule and some tenths of a second when
-the other program is busy, but in that time only the field inside the same window can go unnoticed. What keeps
-all this from happening is that nobody uses the machine, that nothing is typed for longer than an hour, and
-that the first run with keys on a machine is watched by its owner.
+the other program is busy, but in that time only the field inside the same window can go unnoticed.
 
 **Whose window it is** is settled before anything in it is read (`windows_on_screen.rs`). Every document has
 a name that nothing else on the machine has. The tool looks at the windows that were not there before and
@@ -148,10 +153,11 @@ that a self test interrupts is a process of its own with a watch of its own. It 
 begun and then waits; the first process looks once more and only then lets it go on (`selftest.rs`
 `sentinel`). So there is no moment that neither of them watches.
 
-**Shortcuts** are two. Ctrl and End puts the cursor behind the first text of a document in Notepad and the
-editor. Ctrl and S, then W, ends a test document in Notepad after a run that nothing disturbed, because a
-tab that is not closed comes back the next time. They go the same way as every key: nobody at the
-machine, then all four steps, then nobody at the machine still (`apps.rs` `shortcut`).
+**The only shortcut** is Ctrl and End. It puts the cursor behind the first text of a document in Notepad and
+the editor, once, after the document was opened, and goes the same way as every key: nobody at the machine,
+then all four steps, then nobody at the machine still (`apps.rs` `go_to_the_end`). In another window it would
+move the cursor or scroll. No shortcut saves or closes anything, because it could do that to a document of
+somebody else.
 
 ## Reading the text
 
@@ -201,11 +207,16 @@ Which source is active holds for the whole session, but an internal mode belongs
 window][comp]. In the rehearsal a window that is in front when Microsoft Pinyin is left has forgotten its
 English mode when Pinyin comes back, with this tool or without it, and a window that is behind keeps it. A run
 that began while Pinyin was active took the mode from the window that had been in front, and nobody could put
-it back there. So nothing begins while an input method is active (`record_source`). In the rehearsals of version
-6, after a run that began with a layout, the window that had been in front was as it is without a run. They did
-not show that a window behind it keeps its mode through a run, because the run that should have shown it found
-nothing left to do. The job `trial` now types a whole run for either window, tries the refusal, and fails when
-one of the three comes out otherwise.
+it back there. So nothing begins while an input method is active (`record_source`).
+
+A run reaches the windows behind as well, because `ActivateProfile` with the flag for the session activates a
+profile [for all threads in the current desktop][activate], and no program can ask another one for its mode. So
+this is a limit: the tool cannot put back the mode of a window behind, and it says so before it begins. In the
+rehearsal of version 7 such a window had been left in the English mode, and when Pinyin had been selected in
+another window after the run, it came back in the Chinese mode; without a run it keeps the English one. For
+whoever goes straight back to a window from the layout that a run begins with, a run makes no difference. The
+job `trial` types whole runs to compare that, in front and behind, tries the refusal, and fails when one of them
+comes out otherwise.
 
 In the tool's own window every input method of the protocol is selected for a moment and its mode read
 (`record_modes`), and put back at the end, for the sake of one that remembers its mode. An input method
@@ -229,11 +240,13 @@ over. If that window cannot come to the front, only the source is put back, and 
 Test documents and profiles lie in one new temporary folder. Only the process that made it deletes it; the
 one that is interrupted in the self test is a guest there (`care.rs` `RunFolder`). A window is asked to
 close only while it shows its test document (`apps.rs` `close`); otherwise it stays, and the tool says so.
-When Notepad asks whether to save such a document, the tool presses "Don't save" through UI Automation. A
-person who comes, or a focus that is lost, while the windows are being closed ends the shortcuts there, and a
-run that would have ended with exit code 0 ends with the one for that (`run.rs` `leave`).
-The user's windows, files and profiles are not touched. Nothing is injected into another process, no
-registry value is written, and no right is asked for. `registry.rs` can only read.
+When Notepad asks whether to save such a document, the tool presses "Don't save" through UI Automation. The
+Notepad of Windows 11 may close without asking and show the document again as a tab the next time. The tool
+closes no tab. At its end it says how many test documents Notepad was given and what they are called
+(`care.rs` `tabs`), and a person closes the tabs that are there, without saving them. A test window or a
+folder that could not be got rid of makes the exit code 1 where it would have been 0 (`run.rs` `leave`). The
+user's windows, files and profiles are not touched. Nothing is injected into another process, no registry
+value is written, and no right is asked for. `registry.rs` can only read.
 
 What stays is what the input methods learn by themselves: they may rank the words of the probes higher
 afterwards.
@@ -288,9 +301,8 @@ Still open:
   run will say;
 - whether other input methods treat their internal mode as Microsoft Pinyin does. One that remembers it in the
   window in front, even after a layout was selected there, might lose it to a run;
-- the Notepad of Windows 11, which has tabs and another text control. Without the two shortcuts, after a
-  run that was disturbed, it may keep the test document as a tab for the next time; and its button to
-  give up a text is only known from its name for programs;
+- the Notepad of Windows 11, which has tabs and another text control: whether it keeps the test documents
+  as tabs, and whether its button to give up a text has the name for programs that the tool looks for;
 - whether injected scan codes are treated like those of a real keyboard by every input method. Only a
   person who types the same probe can show that.
 

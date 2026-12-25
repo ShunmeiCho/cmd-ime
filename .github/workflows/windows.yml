@@ -101,9 +101,9 @@ jobs:
           ./lab.exe env --out trial/env.json
           Get-Content trial/env.json -Encoding utf8 | Select-Object -First 20
 
-      # Every window has an internal mode of its own. One that is in front when the input method is left has
-      # forgotten it when that comes back; one that is behind keeps it. A run must not take more than that.
-      # While the input method is active it has to refuse.
+      # Every window has an internal mode of its own, and the tool can neither read nor put back that of another
+      # program. While the input method is active it has to refuse. Whoever begins with a layout and goes back to
+      # a window, the one in front or one behind, must find it as without a run.
       - name: A run takes no internal mode away
         if: ${{ !cancelled() }}
         run: |
@@ -187,20 +187,33 @@ jobs:
           $with = Switch-To $theirs $pinyin
           "in front, a run                $ran     $with"
 
-          $second = Set-English $theirs
-          $null = Switch-To $other $us
-          $ran_too = Run behind
-          $null = Switch-To $other $pinyin
-          $behind = Look $theirs
-          "behind, a run                  $ran_too     $second / $behind"
+          # Leaves a window in the English mode, selects the layout in another one, and comes back.
+          function Come-Back($name) {
+            $left = Set-English $theirs
+            $null = Switch-To $other $us
+            if ($name) { Run $name } else { 'no run' }
+            "$left / $(Look $theirs) / $(Switch-To $theirs $pinyin)"
+          }
+          $not_ran, $alone = Come-Back
+          "behind                         $not_ran     $alone"
+          $ran_too, $behind = Come-Back behind
+          "behind                         $ran_too     $behind"
 
+          # What a run does take away: somebody selects the input method elsewhere first. This is only shown.
+          foreach ($name in '', 'elsewhere') {
+            $left = Set-English $theirs
+            $null = Switch-To $other $us
+            $what = if ($name) { Run $name } else { 'no run' }
+            $null = Switch-To $other $pinyin
+            "behind, pinyin elsewhere first  $what     $left / $(Look $theirs)"
+          }
           $null = Switch-To $other $us
           $theirs, $other | ForEach-Object { $_.StandardInput.WriteLine('{"ask":"quit"}') }
           $right = $new -like 'front*open,native' -and $english -like 'front*closed' -and $back -eq $english
           $whole = 'exit 0, typed, put back True'
           $right = $right -and $refused -eq 'exit 1, 0 rows, put back True' -and $first -eq $english -and $kept -eq $english
           $right = $right -and $ran -eq $whole -and $with -eq $without
-          $right = $right -and $ran_too -eq $whole -and $second -eq $english -and $behind -eq $english
+          $right = $right -and $ran_too -eq $whole -and $alone -like "$english / *" -and $behind -eq $alone
           exit [int](-not $right)
 
       - name: Self test
@@ -215,43 +228,29 @@ jobs:
         run: |
           $env:LOCALAPPDATA = "$PWD/programs"
           $files = '--machine', 'runner', '--protocol', 'windows/lab/PROTOCOL.md', '--selftests', 'trial', '--attempts', 'trial/attempts'
+          function Count-Rows { @(Get-Content trial/attempts/*.jsonl -ErrorAction Ignore).Count }
           ./lab.exe run --minutes 25 @files
-          $first = $LASTEXITCODE
+          $first, $main = $LASTEXITCODE, (Count-Rows)
           ./lab.exe run --minutes 15 --resume --group delay,state,direction @files
-          "exit codes $first and $LASTEXITCODE"
-          exit $first + $LASTEXITCODE
+          $second, $factors = $LASTEXITCODE, ((Count-Rows) - $main)
+          "exit codes $first and $second, $main and $factors new rows"
+          exit $first + $second + [int]($main -eq 0 -or $factors -eq 0)
 
-      # Exit code 4: it noticed, stopped and put the input source back. The second time everything is typed and
-      # put back already, and only Notepad is still to be closed.
+      # Exit code 4: it noticed while it was typing, stopped, and put the input source back.
       - name: Somebody moves the mouse
         if: ${{ !cancelled() }}
         run: |
           Add-Type -AssemblyName System.Windows.Forms, System.Drawing
-          function Start-Run($what, $folder) {
-            $words = -split "run --machine runner $what --protocol windows/lab/PROTOCOL.md --selftests trial --attempts trial/$folder"
-            $run = Start-Process ./lab.exe -ArgumentList $words -NoNewWindow -PassThru
-            $null = $run.Handle
-            $run
-          }
-          function Move-Mouse($run, $x, $folder) {
-            [Windows.Forms.Cursor]::Position = [Drawing.Point]::new($x, 300)
-            $run.WaitForExit()
-            $end = Get-Content "trial/$folder/*.log" -Tail 1 | ConvertFrom-Json
-            $how = if ($end.ended -like 'Human*') { 'stopped' } else { 'typed to its end' }
-            "exit $($run.ExitCode), $how, put back $($end.restored)"
-          }
-          $run = Start-Run '--minutes 5 --group state --cell C-lab-english-mode' stopped
+          $words = -split 'run --machine runner --minutes 5 --group state --cell C-lab-english-mode --protocol windows/lab/PROTOCOL.md --selftests trial --attempts trial/stopped'
+          $run = Start-Process ./lab.exe -ArgumentList $words -NoNewWindow -PassThru
+          $null = $run.Handle
           Start-Sleep 30
-          $early = Move-Mouse $run 300 stopped
-          $kept = "$env:TEMP/cmdime-before-run.json"
-          $run = Start-Run '--minutes 1 --cell A-notepad' closing
-          while (-not $run.HasExited -and -not (Test-Path $kept)) { Start-Sleep -Milliseconds 100 }
-          while (-not $run.HasExited -and (Test-Path $kept)) { Start-Sleep -Milliseconds 20 }
-          $late = Move-Mouse $run 400 closing
-          $early
-          $late
-          $right = $early -eq 'exit 4, stopped, put back True' -and $late -eq 'exit 4, typed to its end, put back True'
-          exit [int](-not $right)
+          [Windows.Forms.Cursor]::Position = [Drawing.Point]::new(300, 300)
+          $run.WaitForExit()
+          $rows = @(Get-Content trial/stopped/*.jsonl -ErrorAction Ignore).Count
+          $end = Get-Content trial/stopped/*.log -Tail 1 | ConvertFrom-Json
+          "exit code $($run.ExitCode), $rows rows, $($end.ended), put back $($end.restored)"
+          exit [int]($run.ExitCode -ne 4 -or $rows -lt 2 -or $end.ended -notlike 'Human*' -or -not $end.restored)
 
       - name: Nothing is left behind
         if: ${{ !cancelled() }}

@@ -44,7 +44,7 @@ pub struct Held {
     pub window: bool,
     pub control: bool,
     pub document: bool,
-    /// Not looked at by the cheap check.
+    /// None where a window has one field only, or is not in front.
     pub field: Option<bool>,
 }
 
@@ -101,6 +101,23 @@ impl RunFolder {
 
     pub fn path(&self) -> &Path {
         &self.path
+    }
+
+    /// Where the documents for Notepad go.
+    pub fn for_notepad(&self) -> PathBuf {
+        self.path.join("notepad")
+    }
+
+    /// The names of all of them, those of the processes that took part included. Notepad may keep them as tabs,
+    /// and only a person can close those.
+    pub fn tabs(&self) -> Vec<String> {
+        if !self.made_here {
+            return Vec::new();
+        }
+        let files = fs::read_dir(self.for_notepad()).into_iter().flatten().flatten();
+        let mut names = files.map(|file| file.file_name().to_string_lossy().into_owned()).collect::<Vec<_>>();
+        names.sort();
+        names
     }
 
     pub fn remove(&self) -> std::io::Result<()> {

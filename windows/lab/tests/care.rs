@@ -30,7 +30,7 @@ fn nothing_begins_when_the_mouse_cannot_be_watched() {
 fn j03_whatever_changes_is_a_reason_to_press_nothing() {
     let ours = Held { window: true, control: true, document: true, field: Some(true) };
     assert_eq!(ours.problem(), None);
-    assert_eq!(Held { field: None, ..ours }.problem(), None, "the cheap check does not look at it");
+    assert_eq!(Held { field: None, ..ours }.problem(), None, "a window with one field only");
     let changed = [
         Held { window: false, ..ours },
         Held { control: false, ..ours },
@@ -55,6 +55,20 @@ fn only_a_folder_that_was_made_here_is_deleted() {
     assert!(run.path().join("document.txt").exists(), "another process made it");
     run.remove().unwrap();
     assert!(!run.path().exists());
+}
+
+#[test]
+fn whoever_made_the_folder_names_every_document_that_notepad_was_given() {
+    let folder = Folder::new("tabs");
+    let run = RunFolder::create(&folder.0, "cmdime-run-1").unwrap();
+    let guest = RunFolder::borrow(&folder.0, run.path().to_path_buf()).unwrap();
+    assert!(run.tabs().is_empty(), "Notepad was not used");
+    fs::write(run.path().join("editor.txt"), "x").unwrap();
+    fs::create_dir(run.for_notepad()).unwrap();
+    fs::write(run.for_notepad().join("b.txt"), "x").unwrap();
+    fs::write(guest.for_notepad().join("a.txt"), "x").unwrap();
+    assert_eq!(run.tabs(), ["a.txt", "b.txt"]);
+    assert!(guest.tabs().is_empty(), "or they would be named twice");
 }
 
 #[test]

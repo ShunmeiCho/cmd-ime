@@ -19,7 +19,7 @@ use super::uia::{Pattern, Uia, read as read_element, runtime_id};
 use super::watch::Watch;
 use super::windows_on_screen::{
     Before, bring_to_front, child_of, close, dialog_of, exists, focused_control, foreground, text_of_control, title_of,
-    wait, wait_for, window_titled,
+    wait_for, window_titled,
 };
 use super::{handle, input, registry, say, sink};
 use crate::batch::Blocked;
@@ -40,8 +40,6 @@ const NOTEPAD: &str = "Notepad";
 const DO_NOT_SAVE: [&str; 2] = ["CommandButton_7", "SecondaryButton"];
 
 const LEFT_CONTROL: u16 = 0x1d;
-const KEY_S: u16 = 0x1f;
-const KEY_W: u16 = 0x11;
 const KEY_END: u16 = 0xe04f;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -70,6 +68,11 @@ impl Place {
         self.folder.path()
     }
 
+    /// The test documents that Notepad may have kept as tabs.
+    pub fn tabs(&self) -> Vec<String> {
+        self.folder.tabs()
+    }
+
     /// Browsers and editors go on writing for a moment after their window is gone.
     pub fn remove(&self) -> Result<(), String> {
         wait_for(Duration::from_secs(10), || self.folder.remove().ok())
@@ -92,7 +95,7 @@ pub fn unique(kind: &str) -> String {
 pub const MAIN: &str = "cmdime-a-";
 pub const DECOY: &str = "cmdime-b-";
 
-/// What has to be asked before a document is brought forward or gets a shortcut.
+/// What has to be asked before a document is brought forward or gets the shortcut.
 pub struct Guard<'a> {
     pub uia: &'a Uia,
     pub watch: &'a mut Watch,
@@ -186,7 +189,7 @@ impl Document {
         let mut document = Document::launch(host, role, place, before, guard.uia)?;
         let text = if role == Role::Main { FIRST_TEXT } else { DECOY_TEXT };
         if let Err(blocked) = document.settle(text, guard) {
-            if let Err(left) = document.close(guard, false) {
+            if let Err(left) = document.close(guard.uia) {
                 say(left);
             }
             return Err(blocked);
@@ -208,7 +211,7 @@ impl Document {
         let text = if role == Role::Main { FIRST_TEXT } else { DECOY_TEXT };
         let file = place.dir().join(format!("{mark}.txt"));
         let launch = match host {
-            "notepad" => notepad(program, &file, text),
+            "notepad" => notepad(program, place, &mark, text),
             "chromium" => chromium(program, place, &mark, text),
             "vscode" => vscode(program, place, &file, text, role),
             "terminal" => terminal(program, place, &mark, &file, role),
@@ -249,7 +252,7 @@ impl Document {
         self.element =
             Some(self.lasting_field(guard)?.ok_or_else(|| self.lacks("no field in its window keeps the focus"))?);
         if self.role == Role::Main && matches!(self.host.as_str(), "notepad" | "vscode") {
-            self.shortcut(guard, KEY_END)?;
+            self.go_to_the_end(guard)?;
             guard.stay(self.top, Duration::from_millis(300))?;
         }
         self.focused(guard.uia)
@@ -334,13 +337,13 @@ impl Document {
         self.focus(uia).problem.map_or(Ok(()), |why| Err(Blocked::Focus(why)))
     }
 
-    /// Ctrl and another key. Like every key, only when nobody is there and this document has the focus.
-    fn shortcut(&self, guard: &mut Guard, key: u16) -> Result<(), Blocked> {
+    /// Ctrl and End, the only shortcut. Like every key, only when nobody is there and this document has the focus.
+    fn go_to_the_end(&self, guard: &mut Guard) -> Result<(), Blocked> {
         guard.alone()?;
         self.focused(guard.uia)?;
         // The other program may have taken its time to answer.
         guard.alone()?;
-        input::chord(&[LEFT_CONTROL, key]);
+        input::chord(&[LEFT_CONTROL, KEY_END]);
         Ok(())
     }
 
@@ -409,52 +412,29 @@ impl Document {
         exists(self.top)
     }
 
-    /// Asks the window to close, as long as it shows this document. Shortcuts are used in Notepad only,
-    /// where a tab would come back otherwise, and only after a run that nothing disturbed. What disturbs them is
-    /// returned even when the window closes after all.
-    pub fn close(self, guard: &mut Guard, undisturbed: bool) -> Result<(), Blocked> {
-        if let Reader::Own(_) | Reader::Edit(_) = self.reader {
-            return Ok(());
+    /// Asks the window to close, as long as it shows this document. Never by a key: one that closes a tab would
+    /// close somebody else's if it went astray.
+    pub fn close(self, uia: &Uia) -> Result<(), String> {
+        match &self.reader {
+            Reader::Own(_) | Reader::Edit(_) => return Ok(()),
+            Reader::Sink(path) => fs::write(sink::stop_file(path), "").map_err(|error| error.to_string())?,
+            Reader::Element(..) | Reader::File(_) => {
+                if self.is_open() && self.shows_it(uia) {
+                    close(self.top);
+                }
+            }
         }
-        if let Reader::Sink(path) = &self.reader {
-            fs::write(sink::stop_file(path), "").map_err(|error| error.to_string())?;
-            return Ok(self.wait_until_gone(guard.uia)?);
-        }
-        let saved = if undisturbed && self.host == "notepad" && self.role == Role::Main {
-            self.save_and_close(guard)
-        } else {
-            Ok(())
-        };
-        if self.is_open() && self.shows_it(guard.uia) {
-            close(self.top);
-        }
-        let gone = self.wait_until_gone(guard.uia);
-        if let (Err(_), Err(left)) = (&saved, &gone) {
-            say(left);
-        }
-        saved.and(gone.map_err(Blocked::from))
-    }
-
-    fn save_and_close(&self, guard: &mut Guard) -> Result<(), Blocked> {
-        guard.alone()?;
-        bring_to_front(self.top).map_err(Blocked::Focus)?;
-        guard.stay(self.top, Duration::from_millis(300))?;
-        self.shortcut(guard, KEY_S)?;
-        guard.stay(self.top, Duration::from_millis(700))?;
-        self.shortcut(guard, KEY_W)?;
-        wait(Duration::from_millis(700));
-        Ok(())
+        self.wait_until_gone(uia)
     }
 
     fn wait_until_gone(&self, uia: &Uia) -> Result<(), String> {
         let gone = || {
-            let gone = !self.is_open() || !self.shows_it(uia);
-            if !gone && self.host == "notepad" {
+            if self.host == "notepad" && self.is_open() && self.shows_it(uia) {
                 // What was typed is in the record; the file goes with the folder.
                 let window = dialog_of(self.top).unwrap_or(self.top);
                 uia.press_button(window, &DO_NOT_SAVE);
             }
-            gone.then_some(())
+            (!self.is_open()).then_some(())
         };
         wait_for(Duration::from_secs(8), gone).ok_or_else(|| format!("a test window of {} is still open", self.host))
     }
@@ -464,9 +444,12 @@ fn text_arg(path: &Path) -> String {
     path.to_string_lossy().into_owned()
 }
 
-fn notepad(program: PathBuf, file: &Path, text: &str) -> std::io::Result<Launch> {
-    fs::write(file, text)?;
-    Ok(Launch { program, args: vec![text_arg(file)], class: NOTEPAD })
+fn notepad(program: PathBuf, place: &Place, mark: &str, text: &str) -> std::io::Result<Launch> {
+    let folder = place.folder.for_notepad();
+    fs::create_dir_all(&folder)?;
+    let file = folder.join(format!("{mark}.txt"));
+    fs::write(&file, text)?;
+    Ok(Launch { program, args: vec![text_arg(&file)], class: NOTEPAD })
 }
 
 /// The page keeps the state of the composition in its title, right after the mark.

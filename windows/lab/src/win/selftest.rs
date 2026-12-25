@@ -103,8 +103,9 @@ pub fn sentinel(
         Ok((ended["keys"].as_u64().unwrap_or_default() as u32, stopped, normalise(&after)))
     })();
 
-    let closed = decoy.map_or(Ok(()), |decoy| decoy.close(&mut machine.guard(), false));
+    let closed = decoy.map_or(Ok(()), |decoy| decoy.close(machine.guard().uia));
     let exit = run.finish();
+    machine.tabs.extend(place.tabs());
     let removed = place.remove();
     // Then it was not the other window that stopped the run, and the result says nothing.
     machine.guard().alone()?;
@@ -218,7 +219,7 @@ pub fn interrupted(job: &SentinelJob, dir: PathBuf, second: Option<String>) -> R
     println!("{}", json!({"armed": true}));
     let mut word = String::new();
     if stdin().read_line(&mut word).is_err() || word.trim() != GO {
-        let _ = machine.close(false);
+        machine.close();
         return Err("the run to interrupt was not let go".into());
     }
     let result = machine
@@ -234,7 +235,7 @@ pub fn interrupted(job: &SentinelJob, dir: PathBuf, second: Option<String>) -> R
     println!("{}", json!({"exit": code, "keys": keys, "why": why}));
     // The other process still has to look at the decoy.
     let _ = stdin().read_line(&mut String::new());
-    let _ = machine.close(matches!(result, Ok(Ok(_))));
+    machine.close();
     Ok(code)
 }
 

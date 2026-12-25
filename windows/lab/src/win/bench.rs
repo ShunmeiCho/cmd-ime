@@ -5,7 +5,7 @@ use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
 use serde_json::Value;
-use windows::Win32::Foundation::{HWND, WIN32_ERROR};
+use windows::Win32::Foundation::WIN32_ERROR;
 
 use super::apps::{Document, Guard, Place};
 use super::env::per_window;
@@ -42,6 +42,8 @@ pub struct Machine {
     pressed: u32,
     /// Title of a second window the own test window process should open.
     pub second_title: Option<String>,
+    /// Test documents of runs that are over, which Notepad may have kept as tabs.
+    pub tabs: Vec<String>,
 }
 
 impl Machine {
@@ -65,6 +67,7 @@ impl Machine {
             host: String::new(),
             in_front: false,
             began: (Stamp::now(), Instant::now()),
+            tabs: Vec::new(),
             on_press: None,
             pressed: 0,
             second_title: None,
@@ -104,17 +107,27 @@ impl Machine {
         Ok(())
     }
 
-    fn bring(&mut self, host: &str) -> Result<HWND, Blocked> {
+    fn bring(&mut self, host: &str) -> Result<(), Blocked> {
         self.in_front = false;
         self.open_document(host)?;
         self.host = host.into();
         let top = self.document()?.top;
         bring_to_front(top).map_err(Blocked::Focus)?;
-        Ok(top)
+        // Until here the tool itself moved the focus.
+        self.composition();
+        Ok(())
     }
 
     fn focused(&mut self) -> Result<(), Blocked> {
         self.focus().problem.map_or(Ok(()), |why| Err(Blocked::Focus(why)))
+    }
+
+    /// The test document has the focus, and where its window can tell, it had it all the time since the tool
+    /// asked last.
+    fn undisturbed(&mut self) -> Result<(), Blocked> {
+        self.focused()?;
+        let away = self.composition().is_some_and(|noted| lost_focus(&noted));
+        if away { Err(Blocked::Focus("the window lost the focus between two attempts".into())) } else { Ok(()) }
     }
 
     fn select_profile(&mut self, profile: &Profile) -> Result<(), String> {
@@ -188,7 +201,7 @@ impl Machine {
     /// Puts modes and input source back, whoever is at the machine. Nothing is typed for it, but the
     /// own window is in front for as long as it takes.
     pub fn restore(&mut self, snapshot: &Snapshot) -> Result<(), String> {
-        let shown = self.bring(OWN).and_then(|_| {
+        let shown = self.bring(OWN).and_then(|()| {
             wait(Duration::from_millis(300));
             self.focused()
         });
@@ -239,21 +252,20 @@ impl Machine {
         settled.ok_or_else(|| "the internal mode of an input method cannot be read or keeps changing".into())
     }
 
-    /// Closes the test applications and removes their files, and says what is left of them. Without
-    /// any shortcut when something disturbed the run. Returns what disturbed the closing itself.
-    pub fn close(mut self, undisturbed: bool) -> Result<(), Blocked> {
-        let mut quiet = Ok(());
-        for (_, document) in std::mem::take(&mut self.documents) {
-            match document.close(&mut self.guard(), undisturbed && quiet.is_ok()) {
-                Ok(()) => {}
-                Err(Blocked::Unavailable(left)) => say(left),
-                Err(disturbed) => quiet = quiet.and(Err(disturbed)),
-            }
+    /// Closes the test applications, removes their files and says what is left of them. Returns whether no
+    /// window and no folder is.
+    pub fn close(mut self) -> bool {
+        let closing = std::mem::take(&mut self.documents).into_values().map(|document| document.close(&self.uia));
+        let mut left = closing.filter_map(Result::err).collect::<Vec<_>>();
+        self.tabs.extend(self.place.tabs());
+        left.extend(self.place.remove().err());
+        left.iter().for_each(say);
+        if !self.tabs.is_empty() {
+            let (count, names) = (self.tabs.len(), self.tabs.join(", "));
+            say(format!("Notepad may have kept test documents as tabs, {count} of them: {names}"));
+            say("open Notepad once more, close these tabs there and do not save them");
         }
-        if let Err(left) = self.place.remove() {
-            say(left);
-        }
-        quiet
+        left.is_empty()
     }
 
     fn activate_call(&mut self, profile: &Profile) -> Call {
@@ -394,16 +406,14 @@ impl Bench for Machine {
         }
         // Whatever took the focus since the last attempt is not pushed aside.
         if self.in_front {
-            self.focused()?;
-            if self.composition().is_some_and(|noted| lost_focus(&noted)) {
-                return Err(Blocked::Focus("the window lost the focus between two attempts".into()));
-            }
+            self.undisturbed()?;
         }
-        let top = self.bring(host)?;
+        if !self.in_front || self.host != host {
+            self.bring(host)?;
+        }
+        let top = self.document()?.top;
         self.guard().stay(top, Duration::from_millis(300))?;
-        self.focused()?;
-        // Until here the focus was moved by the tool itself.
-        self.composition();
+        self.undisturbed()?;
         self.in_front = true;
         Ok(())
     }
