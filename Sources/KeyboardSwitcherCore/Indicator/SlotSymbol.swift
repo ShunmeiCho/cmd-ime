@@ -1,3 +1,4 @@
+import CmdimeCore
 import Foundation
 
 /// What the indicator tile shows for a slot: a glyph, plus a small mark when two
@@ -15,7 +16,6 @@ public struct SlotSymbol: Equatable, Sendable {
 /// Resolves pairwise-distinct symbols for a whole slot list, so colour is never
 /// the only thing that tells two slots apart.
 public enum SlotSymbolResolver {
-    static let maxOverrideGraphemes = 2
     static let latinGlyph = "A"
     static let unknownGlyph = "?"
     static let simplifiedGlyph = "简"
@@ -76,13 +76,8 @@ public enum SlotSymbolResolver {
 
     /// Trimmed override when it is one or two visible grapheme clusters, else nil.
     public static func validatedOverride(_ raw: String?) -> String? {
-        guard let trimmed = raw?.trimmingCharacters(in: .whitespacesAndNewlines),
-              (1...maxOverrideGraphemes).contains(trimmed.count),
-              !trimmed.unicodeScalars.contains(where: {
-                  CharacterSet.controlCharacters.contains($0) || CharacterSet.newlines.contains($0)
-              })
-        else { return nil }
-        return trimmed
+        guard let raw else { return nil }
+        return Core.ask("slots.validSymbol", ["symbol": raw])
     }
 
     // MARK: - Rule steps
@@ -153,12 +148,6 @@ public enum SlotSymbolResolver {
 public extension SwitcherConfig {
     /// Sets or clears (nil or blank) the slot's symbol override.
     func settingSlotSymbol(_ symbol: String?, for id: InputRole) throws(SlotError) -> SwitcherConfig {
-        guard let index = slots.firstIndex(where: { $0.id == id }) else { throw .unknownSlot(id) }
-        let isBlank = symbol?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ?? true
-        let validated = SlotSymbolResolver.validatedOverride(symbol)
-        guard isBlank || validated != nil else { throw .invalidSymbol(symbol ?? "") }
-        var result = self
-        result.slots[index].symbol = validated
-        return result
+        try changed(by: "slots.symbol", ["slot": id, "symbol": symbol], orThrow: SlotError.self)
     }
 }

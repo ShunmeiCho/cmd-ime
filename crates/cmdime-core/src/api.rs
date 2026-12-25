@@ -2,8 +2,8 @@
 //! a key press, and what the recorded cases are replayed through.
 
 use crate::auto_space::{self, Before, Direction};
-use crate::catalog;
-use crate::gesture::{Arbiter, EventKind, Fate, Fired, KeyEvent};
+use crate::catalog::{self, LauncherPresence, LauncherRead};
+use crate::gesture::{self, Arbiter, EventKind, Fate, Fired, KeyEvent};
 use crate::herdr::{self, Machine};
 use crate::json::{Fields, Json, Object, ReadError, ReadResult};
 use crate::language_names;
@@ -114,6 +114,12 @@ impl Call<'_> {
     }
 }
 
+/// The settings as they came from a file: with everything the file holds, or, for a platform that has no
+/// place for what this build cannot read, without that (`knownOnly`).
+fn settings(call: &Call<'_>, config: Config) -> ReadResult<Value> {
+    Ok(if call.fields.or("knownOnly", false)? { config.known_only() } else { config }.write())
+}
+
 fn changed(config: Config) -> Answer {
     Ok(json!({ "config": config.write() }))
 }
@@ -156,8 +162,11 @@ const FUNCTIONS: &[(&str, Function)] = &[
     // The settings file
     ("config.default", |_| Ok(Config::default().write())),
     ("config.read", |c| {
-        let (config, unread) = Config::read_counting(&c.need("config")?)?;
-        Ok(json!({ "config": config.write(), "unreadableBindings": unread }))
+        let (config, unread) = match c.raw {
+            Some(file) => store::read(file).map_err(|reason| Fail { kind: "unreadableFile", about: Value::String(reason) })?,
+            None => Config::read_counting(&c.need("config")?)?,
+        };
+        Ok(json!({ "config": settings(c, config)?, "unreadableBindings": unread }))
     }),
     ("config.migrated", |c| changed(c.config()?.migrated())),
     ("config.open", |c| {
@@ -165,7 +174,7 @@ const FUNCTIONS: &[(&str, Function)] = &[
             Opened::FirstRun(config) => json!({ "kind": "firstRun", "config": config.write() }),
             Opened::Loaded { config, migrated_from, unread_bindings } => json!({
                 "kind": "loaded",
-                "config": config.write(),
+                "config": settings(c, config)?,
                 "migratedFrom": migrated_from.write(),
                 "unreadableBindings": unread_bindings,
             }),
@@ -186,7 +195,7 @@ const FUNCTIONS: &[(&str, Function)] = &[
         Ok(match store::reload(c.raw, &c.need("applied")?) {
             Reloaded::Unchanged => json!({ "kind": "unchanged" }),
             Reloaded::Apply { config, unread_bindings } => {
-                json!({ "kind": "apply", "config": config.write(), "unreadableBindings": unread_bindings })
+                json!({ "kind": "apply", "config": settings(c, config)?, "unreadableBindings": unread_bindings })
             }
             Reloaded::Unreadable(reason) => json!({ "kind": "unreadable", "reason": reason }),
         })
@@ -195,10 +204,13 @@ const FUNCTIONS: &[(&str, Function)] = &[
         Ok(match store::import(c.raw.unwrap_or_default()) {
             Imported::TooNew(version) => json!({ "kind": "tooNew", "version": version, "supported": CURRENT_VERSION }),
             Imported::Unreadable(reason) => json!({ "kind": "unreadable", "reason": reason }),
-            Imported::Ready { config, text } => json!({ "kind": "ready", "config": config.write(), "text": text }),
+            Imported::Ready { config, text, unread_bindings } => {
+                json!({ "kind": "ready", "config": settings(c, config)?, "text": text, "unreadableBindings": unread_bindings })
+            }
         })
     }),
     // Slots
+    ("slots.palette", |_| Ok(json!(PALETTE))),
     ("slots.detected", |c| changed(Config::detected(&c.sources()?))),
     ("slots.rebuild", |c| changed(c.config()?.rebuilding_slots(&c.sources()?))),
     ("slots.find", |c| Ok(c.config()?.slot_matching(&c.text("query")?).map(|s| s.id.clone()).write())),
@@ -320,6 +332,7 @@ const FUNCTIONS: &[(&str, Function)] = &[
         let current: Option<SlotId> = c.maybe("current")?;
         Ok(triggers::toggle_target(&c.need("first")?, &c.need("second")?, current.as_ref(), &c.list("recent")?).write())
     }),
+    ("triggers.startsEpoch", |c| Ok(Value::Bool(c.config()?.starts_epoch(&c.need("next")?)))),
     ("triggers.ofSlots", |c| Ok(pairs(c.config()?.slot_triggers()))),
     ("triggers.reaching", |c| Ok(pairs(c.config()?.reaching_triggers()))),
     ("triggers.slotOnKey", |c| Ok(c.config()?.slot_on_key(&c.text("keyName")?).write())),
@@ -380,6 +393,15 @@ const FUNCTIONS: &[(&str, Function)] = &[
             "isTerminal": catalog::is_terminal(&app),
             "name": catalog::launcher_display_name(&app),
         }))
+    }),
+    ("launcher.step", |c| {
+        let mut presence: LauncherPresence = c.maybe("state")?.unwrap_or_default();
+        let answer = launcher_step(&mut presence, c.fields)?;
+        Ok(json!({ "state": presence.write(), "answer": answer }))
+    }),
+    ("launcher.replay", |c| {
+        let mut presence = LauncherPresence::default();
+        c.list::<Value>("steps")?.iter().map(|s| launcher_step(&mut presence, Fields::of(s)?)).collect()
     }),
     ("herdr.machineInTitle", |c| Ok(herdr::machine_in_title(&c.text("title")?).map(str::to_owned).write())),
     ("herdr.machine", |c| {
@@ -444,6 +466,17 @@ const FUNCTIONS: &[(&str, Function)] = &[
         Ok(Value::Array(answers))
     }),
     // Gestures
+    ("gesture.timings", |_| {
+        Ok(json!({
+            "doubleTapWindow": gesture::DOUBLE_TAP_WINDOW,
+            "doubleTapOnlyWindow": gesture::DOUBLE_TAP_ONLY_WINDOW,
+            "maximumTapHold": gesture::MAXIMUM_TAP_HOLD,
+        }))
+    }),
+    ("gesture.postedKeys", |c| {
+        let posted = |b: &Binding| gesture::posted_key(b).map(|key| json!({ "keyCode": key.key_code, "flags": key.flags }));
+        Ok(c.list::<Binding>("bindings")?.iter().map(posted).map(|key| key.unwrap_or(Value::Null)).collect())
+    }),
     ("gesture.replay", |c| {
         let mut arbiter = Arbiter::new(c.list("bindings")?);
         c.list::<Value>("steps")?.iter().map(|s| gesture_step(&mut arbiter, Fields::of(s)?)).collect()
@@ -461,6 +494,7 @@ fn view(tracker: &Tracker) -> Value {
         "program": watch(SurfaceKind::Terminal),
         "isHolding": tracker.is_holding(),
         "awaitsSecureInputEnd": tracker.awaits_secure_input_end(),
+        "panelOpenedAfter": tracker.panel_opened_after(),
     })
 }
 
@@ -485,7 +519,13 @@ fn step(tracker: &mut Tracker, f: Fields<'_>) -> Result<Restore, Fail> {
         }
         "secureInputEnded" => return Ok(tracker.secure_input_ended(current, moment, &slot_of)),
         "appActivated" => {
-            let activation = Activation { app: f.need("app")?, is_regular: f.or("isRegular", true)?, actual: seen.app, surface };
+            let activation = Activation {
+                app: f.need("app")?,
+                is_regular: f.or("isRegular", true)?,
+                actual: seen.app,
+                surface,
+                panel_changed_after: f.maybe("panelChangedAfter")?,
+            };
             return Ok(tracker.app_activated(&activation, current, moment, &slot_of));
         }
         "pageRead" => {
@@ -503,12 +543,25 @@ fn step(tracker: &mut Tracker, f: Fields<'_>) -> Result<Restore, Fail> {
     Ok(Restore::None)
 }
 
+/// One read of the focused application, timed or made for a trigger, applied to the launcher presence.
+fn launcher_step(presence: &mut LauncherPresence, f: Fields<'_>) -> Answer {
+    let step: String = f.need("step")?;
+    let read: LauncherRead = f.need("read")?;
+    let changed = match step.as_str() {
+        "read" => presence.record(read, f.need("at")?, f.maybe("endedAt")?),
+        "look" => presence.record_look(read, f.need("pressedAt")?, f.need("begunAt")?, f.need("endedAt")?),
+        _ => return Err(Fail { kind: "unknownStep", about: Value::String(step) }),
+    };
+    Ok(json!({ "changed": changed, "launcher": presence.launcher, "changedAfter": presence.changed_after }))
+}
+
 /// One step of a recorded key sequence. A key event answers with its verdict, everything else with
 /// what it set off.
 fn gesture_step(arbiter: &mut Arbiter, f: Fields<'_>) -> Answer {
     let mut fired: Vec<Fired> = Vec::new();
     let mut fate = Fate::Pass;
     let mut caps_lock = None;
+    let mut pressed_at = None;
     let step: String = f.need("step")?;
     let kind = match step.as_str() {
         "down" => Some(EventKind::KeyDown),
@@ -532,6 +585,7 @@ fn gesture_step(arbiter: &mut Arbiter, f: Fields<'_>) -> Answer {
         fired.extend(verdict.fired());
         fate = verdict.fate;
         caps_lock = verdict.caps_lock;
+        pressed_at = verdict.pressed_at;
     } else {
         match step.as_str() {
             // The timer goes off at the time given, or without one just when it should.
@@ -544,6 +598,7 @@ fn gesture_step(arbiter: &mut Arbiter, f: Fields<'_>) -> Answer {
             "bindings" => arbiter.set_bindings(f.need("bindings")?, f.or("startsEpoch", true)?),
             "click" => arbiter.pointer_used(true),
             "scroll" => arbiter.pointer_used(false),
+            "dropWaitingTap" => arbiter.drop_waiting_tap(f.need("madeSince")?, f.need("before")?),
             "tapReenabled" | "wake" | "unlock" => arbiter.interrupted(),
             "stop" => arbiter.stop(),
             "armSpace" => {
@@ -556,9 +611,12 @@ fn gesture_step(arbiter: &mut Arbiter, f: Fields<'_>) -> Answer {
         }
     }
     // A look at the indicator proves nothing about its trigger, so no epoch goes with it.
-    let epoch = |f: &Fired| f.epoch.filter(|_| arbiter.bindings()[f.binding].action.kind != ActionType::ShowIndicator);
-    let fired: Value = fired.iter().map(|f| json!({ "binding": f.binding, "epoch": epoch(f) })).collect();
-    let mut answer = json!({ "fired": fired });
+    // Only a switch is told when its trigger was pressed.
+    let of = |f: &Fired| arbiter.bindings()[f.binding].action.kind;
+    let epoch = |f: &Fired| f.epoch.filter(|_| of(f) != ActionType::ShowIndicator);
+    let pressed = |f: &Fired| matches!(of(f), ActionType::SwitchInputSource | ActionType::ToggleSlots).then_some(f.pressed_at);
+    let fired: Value = fired.iter().map(|f| json!({ "binding": f.binding, "epoch": epoch(f), "pressedAt": pressed(f) })).collect();
+    let mut answer = json!({ "fired": fired, "press": pressed_at });
     if kind.is_some() {
         answer["fate"] = Value::from(match fate {
             Fate::Pass => "pass",

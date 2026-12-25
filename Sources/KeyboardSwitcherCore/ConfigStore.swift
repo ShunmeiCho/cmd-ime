@@ -53,17 +53,25 @@ public struct ConfigStore: Sendable {
         url.appendingPathExtension("v1.bak")
     }
 
-    /// Based on the on-disk shape, not its version: old binaries can drop `slots`.
-    public var needsSlotsMigration: Bool {
-        guard let data = try? Data(contentsOf: url),
-              let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any]
-        else { return false }
-        return object["slots"] == nil
+    /// The file as it is, empty when it is there and cannot be read, nil when there is none.
+    private var fileData: Data? {
+        FileManager.default.fileExists(atPath: url.path) ? (try? Data(contentsOf: url)) ?? Data() : nil
     }
 
+    /// Based on the on-disk shape, not its version: old binaries can drop `slots`.
+    public var needsSlotsMigration: Bool {
+        guard let fileData else { return false }
+        return SettingsFile.text(for: .default, over: fileData).backup == .beforeSlots
+    }
+
+    /// The settings as they are on disk, before any migration.
     public func load() throws -> SwitcherConfig {
         let data = try Data(contentsOf: url)
-        return try JSONDecoder().decode(SwitcherConfig.self, from: data)
+        do {
+            return try SettingsFile.read(data)
+        } catch {
+            throw ConfigStoreError.unreadable(url, reason: Self.oneLine(error.reason))
+        }
     }
 
     public func loadOrDefault() throws -> SwitcherConfig {
@@ -78,24 +86,19 @@ public struct ConfigStore: Sendable {
     ///   returns `.default`, and reports the backup URL so the caller can surface it.
     ///   A file existed, so this is no first run: the setup guide stays finished.
     public func loadOrRecover() throws -> ConfigLoadResult {
-        guard FileManager.default.fileExists(atPath: url.path) else {
-            return ConfigLoadResult(config: .default, recoveredBackupURL: nil, isFirstRun: true)
-        }
-        do {
-            let original = try load()
-            return ConfigLoadResult(
-                config: original.migrated(),
-                recoveredBackupURL: nil,
-                migratedFromVersion: original.version < SwitcherConfig.currentVersion ? original.version : nil
-            )
-        } catch {
-            let backupURL = try backUpUnreadableFile()
-            let recovered = SwitcherConfig.default.completingSetup()
+        switch SettingsFile.open(fileData) {
+        case let .firstRun(config):
+            return ConfigLoadResult(config: config, recoveredBackupURL: nil, isFirstRun: true)
+        case let .loaded(config, migratedFrom):
+            return ConfigLoadResult(config: config, recoveredBackupURL: nil, migratedFromVersion: migratedFrom)
+        case let .unreadable(_, replacement):
+            let backupURL = url.appendingPathExtension("corrupt.\(UUID().uuidString)")
+            try FileManager.default.moveItem(at: url, to: backupURL)
             // Write the replacement out now. Moving the unreadable file aside and returning a
             // config only in memory leaves no config on disk at all, which is what a user saw
             // when an older build met a binding it did not understand: the file was simply gone.
-            try? save(recovered)
-            return ConfigLoadResult(config: recovered, recoveredBackupURL: backupURL)
+            _ = try? save(replacement)
+            return ConfigLoadResult(config: replacement, recoveredBackupURL: backupURL)
         }
     }
 
@@ -113,45 +116,19 @@ public struct ConfigStore: Sendable {
         } catch {
             throw ConfigStoreError.unreadable(url, reason: Self.oneLine(error.localizedDescription))
         }
-        do {
-            let original = try JSONDecoder().decode(SwitcherConfig.self, from: data)
-            return ConfigLoadResult(
-                config: original.migrated(),
-                recoveredBackupURL: nil,
-                migratedFromVersion: original.version < SwitcherConfig.currentVersion ? original.version : nil
-            )
-        } catch {
-            throw ConfigStoreError.unreadable(url, reason: Self.reason(for: error, in: data))
+        switch SettingsFile.open(data) {
+        case let .loaded(config, migratedFrom):
+            return ConfigLoadResult(config: config, recoveredBackupURL: nil, migratedFromVersion: migratedFrom)
+        case let .unreadable(reason, _):
+            throw ConfigStoreError.unreadable(url, reason: Self.oneLine(reason))
+        case let .firstRun(config):
+            return ConfigLoadResult(config: config, recoveredBackupURL: nil, isFirstRun: true)
         }
-    }
-
-    private static func reason(for error: any Error, in data: Data) -> String {
-        guard !data.isEmpty else { return "invalid JSON (the file is empty)" }
-        do {
-            _ = try JSONSerialization.jsonObject(with: data, options: .fragmentsAllowed)
-        } catch {
-            let detail = (error as NSError).userInfo[NSDebugDescriptionErrorKey] as? String
-            return oneLine("invalid JSON (\(detail ?? error.localizedDescription))")
-        }
-        let context: DecodingError.Context? = switch error as? DecodingError {
-        case let .typeMismatch(_, context), let .valueNotFound(_, context), let .keyNotFound(_, context),
-             let .dataCorrupted(context): context
-        default: nil
-        }
-        guard let context else { return oneLine(error.localizedDescription) }
-        let path = context.codingPath.map { $0.intValue.map(String.init) ?? $0.stringValue }.joined(separator: ".")
-        return oneLine("\(path.isEmpty ? "the top level" : path) has the wrong shape (\(context.debugDescription))")
     }
 
     /// The command line prints the reason on the line that names the file.
     private static func oneLine(_ text: String) -> String {
         text.split(whereSeparator: \.isNewline).joined(separator: " ")
-    }
-
-    private func backUpUnreadableFile() throws -> URL {
-        let backupURL = url.appendingPathExtension("corrupt.\(UUID().uuidString)")
-        try FileManager.default.moveItem(at: url, to: backupURL)
-        return backupURL
     }
 
     /// Copies the current on-disk bytes before a reset, preserving all earlier backups.
@@ -189,15 +166,21 @@ public struct ConfigStore: Sendable {
     /// Returns the newly created migration backup, or nil when no migration was needed.
     @discardableResult
     public func save(_ config: SwitcherConfig) throws -> URL? {
+        try save(config, as: nil)
+    }
+
+    /// Writes the settings with whatever the file holds that this build does not know, or a text of
+    /// their own (an import's) in their place.
+    @discardableResult
+    func save(_ config: SwitcherConfig, as importedText: String?) throws -> URL? {
         try FileManager.default.createDirectory(
             at: url.deletingLastPathComponent(),
             withIntermediateDirectories: true
         )
-        let encoder = JSONEncoder()
-        encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
-        let data = try encoder.encode(config)
+        let file = SettingsFile.text(for: config, over: fileData)
         var createdBackupURL: URL?
-        if needsSlotsMigration {
+        switch file.backup {
+        case .beforeSlots:
             let fileManager = FileManager.default
             var backupURL = legacyBackupURL
             do {
@@ -215,7 +198,7 @@ public struct ConfigStore: Sendable {
             } catch {
                 throw ConfigStoreError.backupFailed(backupURL, underlying: error)
             }
-        } else if FileManager.default.fileExists(atPath: url.path), (try? load()) == nil {
+        case .unreadable:
             // The running app now picks up hand edits, so it can meet a half-finished one
             // that does not decode. Saving over it would lose the edit; copy it aside first.
             let backupURL = url.appendingPathExtension("unreadable.\(UUID().uuidString).bak")
@@ -224,8 +207,10 @@ public struct ConfigStore: Sendable {
             } catch {
                 throw ConfigStoreError.backupFailed(backupURL, underlying: error)
             }
+        case nil:
+            break
         }
-        try data.write(to: url, options: .atomic)
+        try Data((importedText ?? file.text).utf8).write(to: url, options: .atomic)
         return createdBackupURL
     }
 }

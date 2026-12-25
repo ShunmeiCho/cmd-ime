@@ -12,7 +12,7 @@ final class TriggerRecognizerTests: XCTestCase {
         XCTAssertEqual(tap(&standard, key, at: 0.3), .tap(key.keyName))
         XCTAssertEqual(recording.draft?.gesture, .doubleTap)
         XCTAssertEqual(standard.draft?.gesture, .tap)
-        XCTAssertEqual(OneShotModifierState.doubleTapWindow, 0.22)
+        XCTAssertEqual(TapTiming.doubleTapWindow, 0.22)
     }
 
     func testCustomWindowStillRejectsLateSecondTap() throws {
@@ -135,13 +135,13 @@ final class TriggerRecognizerTests: XCTestCase {
 
     func testDoubleTapUsesSharedWindowBoundary() throws {
         let trigger = try ShortcutParser.parse("left-option")
-        for delta in [OneShotModifierState.doubleTapWindow, OneShotModifierState.doubleTapWindow + 0.001] {
+        for delta in [TapTiming.doubleTapWindow, TapTiming.doubleTapWindow + 0.001] {
             var state = TriggerRecognizer()
             _ = state.keyDown(keyCode: trigger.keyCode, keyName: trigger.keyName, modifiers: [], timestamp: 0)
             _ = state.keyUp(keyCode: trigger.keyCode, keyName: trigger.keyName, modifiers: [], timestamp: 0)
             _ = state.keyDown(keyCode: trigger.keyCode, keyName: trigger.keyName, modifiers: [], timestamp: delta)
             let result = state.keyUp(keyCode: trigger.keyCode, keyName: trigger.keyName, modifiers: [], timestamp: delta)
-            XCTAssertEqual(result, delta == OneShotModifierState.doubleTapWindow
+            XCTAssertEqual(result, delta == TapTiming.doubleTapWindow
                            ? .doubleTap(trigger.keyName) : .tap(trigger.keyName))
         }
     }

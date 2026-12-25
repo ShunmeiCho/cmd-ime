@@ -61,12 +61,19 @@ For gestures:
   late is given a little longer, so that the events queued behind it count.
 - `interrupted` whenever events may have gone by unseen: the system turned the listener off, the machine woke
   up or the screen was unlocked. `pointer_used` for clicks and scrolling, while `watches_pointer` is true.
+- When a verdict has `pressed_at`, a look right then at whether a launcher panel has the keyboard
+  (`LauncherPresence::record_look`). A panel that closes calls `drop_waiting_tap` with the two times between
+  which it was open.
 
 For sources, apps and rules:
 
 - The list of selectable input sources with id, name, languages and kind, in the system's order.
 - The app that came to the front, by the id the settings use, and what was true then (`Moment`): whether one of
-  its own switches is still on its way and whether a password field has the focus.
+  its own switches is still on its way and whether a password field has the focus. For a switch a trigger asked
+  for, `trigger_pressed_at` is the `pressed_at` that came with the binding.
+- Which launcher panel has the keyboard, read every tenth of a second or so into `LauncherPresence`, because such
+  a panel never becomes the app in front. Its `changed_after` goes with the panel opening and closing: it tells
+  whether a trigger was pressed in the panel or in the app under it.
 - For a browser the address of the page in front, split into scheme and host by the system's URL parser
   (`website::Address`); for a terminal the program in its focused pane. A read that failed because the focus is
   in the address bar says so (`is_focus_outside_page`), apart from one that failed for another reason.

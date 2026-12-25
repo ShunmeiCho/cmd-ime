@@ -199,7 +199,7 @@ impl Config {
     fn is_missing_its_source(&self, slot: &SlotId, sources: &[InputSource]) -> bool {
         let preferred = self.preference(slot).preferred_ids;
         // A slot that names no source (language only) is not missing anything.
-        !preferred.is_empty() && matcher::best(slot, sources, self).is_some_and(|s| !preferred.contains(&s.id))
+        !preferred.is_empty() && matcher::best(slot, sources, self).is_some_and(|s| !preferred.iter().any(|p| text::same(p, &s.id)))
     }
 
     pub fn next_free_one_shot(&self) -> Option<KeyTrigger> {
@@ -406,11 +406,14 @@ impl Config {
         self.slots.iter().position(|s| s.id == *slot).ok_or_else(|| SlotError::UnknownSlot(slot.clone()))
     }
 
+    /// Whether this source is the slot's own choice, the first one it prefers.
+    fn has_chosen(&self, slot: &SlotId, source: &str) -> bool {
+        self.input_sources.get(&slot.0).and_then(|p| p.preferred_ids.first()).is_some_and(|p| text::same(p, source))
+    }
+
     /// The first slot whose own choice is this source.
     fn owner_of(&self, source: &str, except: Option<&SlotId>) -> Option<&SlotId> {
-        self.slots.iter().map(|s| &s.id).find(|id| {
-            Some(*id) != except && self.input_sources.get(&id.0).and_then(|p| p.preferred_ids.first()).is_some_and(|p| p == source)
-        })
+        self.slots.iter().map(|s| &s.id).find(|id| Some(*id) != except && self.has_chosen(id, source))
     }
 
     fn validate_source(&self, source: &InputSource, except: Option<&SlotId>) -> Edit<()> {
@@ -442,8 +445,7 @@ impl Config {
         if self.slot(slot).is_none() || text::trim(&source.id).is_empty() || !is_listed {
             return SourceSelection::Unavailable;
         }
-        let chosen = |id: &SlotId| self.input_sources.get(&id.0).and_then(|p| p.preferred_ids.first()).is_some_and(|p| *p == source.id);
-        let owners: Vec<&SlotId> = self.slots.iter().map(|s| &s.id).filter(|id| *id != slot && chosen(id)).collect();
+        let owners: Vec<&SlotId> = self.slots.iter().map(|s| &s.id).filter(|id| *id != slot && self.has_chosen(id, &source.id)).collect();
         if let Some(owner) = owners.first() {
             return if owners.len() == 1 && self.swapping_sources(slot, owner, sources).is_ok() {
                 SourceSelection::Swap((*owner).clone())
@@ -451,7 +453,7 @@ impl Config {
                 SourceSelection::UsedBy((*owner).clone())
             };
         }
-        if chosen(slot) { SourceSelection::Unchanged } else { SourceSelection::Assign }
+        if self.has_chosen(slot, &source.id) { SourceSelection::Unchanged } else { SourceSelection::Assign }
     }
 
     pub fn selecting_source(&self, source: &InputSource, slot: &SlotId, sources: &[InputSource]) -> Edit<Config> {
@@ -484,11 +486,8 @@ impl Config {
         if text::trim(&first_id).is_empty() || text::trim(&second_id).is_empty() {
             return Err(SlotError::InvalidSource);
         }
-        let is_elsewhere = self.slots.iter().filter(|s| s.id != *first && s.id != *second).any(|s| {
-            let preferred = self.preference(&s.id).preferred_ids;
-            let chosen = preferred.first().map_or("", String::as_str);
-            chosen == first_id || chosen == second_id
-        });
+        let mut others = self.slots.iter().map(|s| &s.id).filter(|id| *id != first && *id != second);
+        let is_elsewhere = others.any(|id| self.has_chosen(id, &first_id) || self.has_chosen(id, &second_id));
         if first_id == second_id || is_elsewhere {
             return Err(SlotError::SourceAlreadyUsed);
         }

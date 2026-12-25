@@ -10,30 +10,6 @@ struct CapsLockIndicatorTests {
                         languages: ["zh-Hans"], isSelectCapable: true),
     ]
 
-    @Test("the first reading only seeds the state")
-    func firstReadingSeeds() {
-        var tracker = CapsLockTracker()
-
-        #expect(tracker.observe(isOn: true) == nil)
-        #expect(tracker.isOn == true)
-    }
-
-    @Test("a Caps Lock key event that leaves the lock as it was reports nothing")
-    func unchangedReportsNothing() {
-        var tracker = CapsLockTracker(isOn: false)
-
-        #expect(tracker.observe(isOn: false) == nil)
-    }
-
-    @Test("each real toggle is reported once")
-    func togglesAreReported() {
-        var tracker = CapsLockTracker(isOn: false)
-
-        #expect(tracker.observe(isOn: true) == true)
-        #expect(tracker.observe(isOn: true) == nil)
-        #expect(tracker.observe(isOn: false) == false)
-    }
-
     @Test("the setting is off in old files and fresh configs, and survives a round trip")
     func configKey() throws {
         let old = Data(#"{"version": 3, "bindings": [], "inputSources": {}}"#.utf8)

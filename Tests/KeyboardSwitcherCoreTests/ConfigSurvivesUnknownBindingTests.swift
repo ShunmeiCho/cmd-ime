@@ -30,7 +30,7 @@ final class ConfigSurvivesUnknownBindingTests: XCTestCase {
     }
 
     func testModifierSidesEncodeAsRawValueKeyedObject() throws {
-        let json = #"{"kind":"keyPress","keyCode":38,"keyName":"j","modifiers":["option"],"modifierSides":{"option":"left"}}"#
+        let json = #"{"kind":"keyPress","gesture":"tap","keyCode":38,"keyName":"j","modifiers":["option"],"modifierSides":{"option":"left"}}"#
         let trigger = try JSONDecoder().decode(KeyTrigger.self, from: Data(json.utf8))
         let encoded = try JSONEncoder().encode(trigger)
         let object = try XCTUnwrap(JSONSerialization.jsonObject(with: encoded) as? [String: Any])
@@ -56,11 +56,14 @@ final class ConfigSurvivesUnknownBindingTests: XCTestCase {
 
     func testDecodingDropsUnknownAndInapplicableModifierSides() throws {
         let json = #"{"kind":"keyPress","keyCode":38,"keyName":"j","modifiers":["option","fn","capsLock"],"modifierSides":{"option":"right","control":"left","fn":"left","capsLock":"right","future":"left"}}"#
-        let trigger = try JSONDecoder().decode(KeyTrigger.self, from: Data(json.utf8))
-        XCTAssertEqual(trigger.modifierSides, [.option: .right])
+        func trigger(_ json: String) throws -> KeyTrigger {
+            let file = #"{"bindings":[{"trigger":\#(json),"action":{"type":"disable"},"enabled":true}],"inputSources":{}}"#
+            let config = try JSONDecoder().decode(SwitcherConfig.self, from: Data(file.utf8))
+            return try XCTUnwrap(config.bindings.first).trigger
+        }
+        XCTAssertEqual(try trigger(json).modifierSides, [.option: .right])
         let oneShotJSON = #"{"kind":"oneShotModifier","keyCode":55,"keyName":"left-command","modifiers":["command"],"modifierSides":{"command":"left"}}"#
-        let oneShot = try JSONDecoder().decode(KeyTrigger.self, from: Data(oneShotJSON.utf8))
-        XCTAssertTrue(oneShot.modifierSides.isEmpty)
+        XCTAssertTrue(try trigger(oneShotJSON).modifierSides.isEmpty)
     }
 
     func testUnreadableModifierSidesContainerKeepsBinding() throws {

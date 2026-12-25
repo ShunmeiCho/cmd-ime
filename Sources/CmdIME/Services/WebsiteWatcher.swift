@@ -26,6 +26,8 @@ final class WebsiteWatcher: NSObject, @unchecked Sendable {
     private var rules: [WebsiteRule] = []
     private var app: AXUIElement?
     private var observer: AXObserver?
+    private var registration = NotificationRegistration([])
+    private var registrationTimer: Timer?
     private var scheduler = WebsiteReadScheduler()
     private var timer: Timer?
     private var sequence = 0
@@ -99,27 +101,51 @@ final class WebsiteWatcher: NSObject, @unchecked Sendable {
         let app = AXUIElementCreateApplication(pid)
         AXUIElementSetMessagingTimeout(app, Float(Self.readBudget))
         self.app = app
-        addObserver(pid: pid, app: app)
+        registration = NotificationRegistration(Self.notifications)
+        register()
         scheduler.activated(at: now)
         scheduleNextRead()
     }
 
-    private func addObserver(pid: pid_t, app: AXUIElement) {
+    /// Asks for the notifications that are still missing, and once more later when the browser refuses.
+    private func register() {
+        guard let pid, let app else { return }
+        if observer == nil { addObserver(pid: pid) }
+        let pause = registration.attempt { name in
+            guard let observer else { return .failed }
+            switch AXObserverAddNotification(observer, app, name as CFString, Unmanaged.passUnretained(self).toOpaque()) {
+            case .success, .notificationAlreadyRegistered: return .registered
+            case .notificationUnsupported: return .unsupported
+            default: return .failed
+            }
+        }
+        registrationTimer = pause.map { pause in
+            let timer = Timer(timeInterval: pause, repeats: false) { [weak self] _ in
+                guard let self else { return }
+                let before = self.registration.missing.count
+                self.register()
+                // The page may have changed before this one could say so.
+                if self.registration.missing.count < before { self.notified() }
+            }
+            RunLoop.current.add(timer, forMode: .default)
+            return timer
+        }
+    }
+
+    private func addObserver(pid: pid_t) {
         var created: AXObserver?
         let callback: AXObserverCallback = { _, _, _, refcon in
             guard let refcon else { return }
             Unmanaged<WebsiteWatcher>.fromOpaque(refcon).takeUnretainedValue().notified()
         }
         guard AXObserverCreate(pid, callback, &created) == .success, let created else { return }
-        let refcon = Unmanaged.passUnretained(self).toOpaque()
-        for name in Self.notifications {
-            AXObserverAddNotification(created, app, name as CFString, refcon)
-        }
         CFRunLoopAddSource(CFRunLoopGetCurrent(), AXObserverGetRunLoopSource(created), .defaultMode)
         observer = created
     }
 
     private func removeObserver() {
+        registrationTimer?.invalidate()
+        registrationTimer = nil
         guard let observer else { return }
         CFRunLoopRemoveSource(CFRunLoopGetCurrent(), AXObserverGetRunLoopSource(observer), .defaultMode)
         self.observer = nil

@@ -709,9 +709,18 @@ impl Config {
         result
     }
 
-    /// Reads the settings without migrating them. A binding or rule this build does not know is set
-    /// aside in kept; anything else of the wrong shape fails the whole file.
+    /// Reads the settings of a file without migrating them, and says how many bindings did not read.
+    /// Every slot a binding switches to is in the list afterwards.
     pub fn read_counting(value: &Value) -> ReadResult<(Config, usize)> {
+        let mut config = Self::read_as_given(value)?;
+        config.slots = normalized_slots(config.slots, &config.bindings);
+        let unread = config.kept.bindings.0.len();
+        Ok((config, unread))
+    }
+
+    /// A binding or rule this build does not know is set aside in kept; anything else of the wrong
+    /// shape fails the whole of it.
+    fn read_as_given(value: &Value) -> ReadResult<Config> {
         let f = Fields::of(value)?;
         let version = f.or("version", 1)?;
         let stored_size: Option<f64> = f.maybe("switchIndicatorSizeFactor")?;
@@ -734,7 +743,6 @@ impl Config {
             Unreadable::split::<ProgramRule>(f.raw("programRules")).map_err(|e| e.within("programRules"))?;
         let Some(stored_bindings) = f.raw("bindings") else { return Err(ReadError::new("is missing").within("bindings")) };
         let (bindings, unread_bindings) = Unreadable::split::<Binding>(Some(stored_bindings)).map_err(|e| e.within("bindings"))?;
-        let unread_count = unread_bindings.0.len();
         let slots = f.maybe("slots")?.unwrap_or_else(Slot::legacy_defaults);
         let (launcher_default, launcher) = match f.raw("launcherDefault") {
             None => (LauncherDefault::English, None),
@@ -750,11 +758,11 @@ impl Config {
                 }
             },
         };
-        let config = Config {
+        Ok(Config {
             version,
             has_completed_setup: f.or("hasCompletedSetup", true)?,
             last_seen_whats_new: f.maybe("lastSeenWhatsNewVersion")?,
-            slots: normalized_slots(slots, &bindings),
+            slots,
             shows_indicator: f.or("showSwitchIndicator", true)?,
             indicator_size,
             indicator_colour_style: f.or("switchIndicatorColorStyle", ColourStyle::Role)?,
@@ -784,8 +792,20 @@ impl Config {
                 program_rules: unread_program_rules,
                 launcher,
             },
-        };
-        Ok((config, unread_count))
+        })
+    }
+
+    /// Without the entries and values this build cannot read, for a platform whose own types have no
+    /// place for them. They are still in the file, and saving with the file at hand keeps them.
+    pub fn known_only(mut self) -> Config {
+        self.kept = Kept::default();
+        for binding in &mut self.bindings {
+            for trigger in std::iter::once(&mut binding.trigger).chain(binding.action.output.as_mut()) {
+                trigger.extra = Extra::default();
+                trigger.extra_sides = Extra::default();
+            }
+        }
+        self
     }
 }
 
@@ -817,8 +837,9 @@ pub fn normalized_slots(slots: Vec<Slot>, bindings: &[Binding]) -> Vec<Slot> {
 }
 
 impl Json for Config {
+    /// Settings from the program itself, which come as they are.
     fn read(value: &Value) -> ReadResult<Self> {
-        Self::read_counting(value).map(|(config, _)| config)
+        Self::read_as_given(value)
     }
 
     fn write(&self) -> Value {

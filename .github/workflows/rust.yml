@@ -58,10 +58,13 @@ jobs:
           echo "END CORE"
 
       - name: Build the core
+        if: ${{ !cancelled() }}
         run: script/build_rust_core.sh
 
       - name: swift test
+        if: ${{ !cancelled() }}
         run: swift test --package-path crates/CmdimeCore
 
       - name: App tests
+        if: ${{ !cancelled() }}
         run: swift test

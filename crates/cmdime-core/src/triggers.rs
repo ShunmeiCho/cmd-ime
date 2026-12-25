@@ -5,6 +5,7 @@ use crate::json_choice;
 use crate::model::*;
 use crate::slots::SlotError;
 use serde_json::Value;
+use std::collections::BTreeSet;
 
 /// A key chord macOS keeps for itself: one key plus an exact set of modifiers, either side of each.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -107,6 +108,13 @@ pub fn toggle_target(first: &SlotId, second: &SlotId, current: Option<&SlotId>, 
 }
 
 impl Config {
+    /// Whether a trigger pressed under these settings proves nothing about the next ones: it may be
+    /// gone, or lead to another slot or source.
+    pub fn starts_epoch(&self, next: &Config) -> bool {
+        let slots = |config: &Config| -> BTreeSet<SlotId> { config.slots.iter().map(|s| s.id.clone()).collect() };
+        slots(self) != slots(next) || self.bindings != next.bindings || self.input_sources != next.input_sources
+    }
+
     /// The other slot whose trigger is on the same modifier key.
     pub fn one_shot_conflict(&self, trigger: &KeyTrigger, except: &SlotId) -> Option<SlotId> {
         if trigger.kind != TriggerKind::OneShotModifier {

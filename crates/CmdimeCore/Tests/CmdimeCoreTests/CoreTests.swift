@@ -79,7 +79,7 @@ struct ArbiterTests {
         #expect(arbiter.setBindings(Self.leftCommand))
         #expect(arbiter.handle(flags(Self.commandFlags, at: 1)).fired.isEmpty)
         let verdict = arbiter.handle(flags(0, at: 1.05))
-        #expect(verdict.fired == [Verdict.Fired(binding: 0, epoch: 1)])
+        #expect(verdict.fired == [Verdict.Fired(binding: 0, epoch: 1, pressedAt: 1.05)])
         #expect(verdict.fate == .pass)
         #expect(verdict.capsLock == nil)
         #expect(verdict.deadline == nil)

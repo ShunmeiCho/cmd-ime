@@ -6,7 +6,7 @@
 
 mod decimal;
 
-use cmdime_core::json::{self, Json};
+use cmdime_core::json::Json;
 use cmdime_core::model::Config;
 use cmdime_core::store;
 use serde_json::{Map, Value, json};
@@ -59,7 +59,7 @@ fn value(name: &str) -> Value {
 }
 
 /// What reading a sample and writing it back gives: the settings and the text of the file.
-fn written(name: &str) -> json::ReadResult<(Value, String)> {
+fn written(name: &str) -> Result<(Value, String), String> {
     let file = bytes(name);
     let (config, _) = store::read(&file)?;
     Ok((config.write(), store::save(&config, Some(&file)).0))

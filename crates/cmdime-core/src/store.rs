@@ -11,9 +11,13 @@ fn value_of(bytes: &[u8]) -> ReadResult<Value> {
 }
 
 /// A file as it is, before any migration, with the number of bindings it holds that this build
-/// cannot read.
-pub fn read(bytes: &[u8]) -> ReadResult<(Config, usize)> {
-    Config::read_counting(&value_of(bytes)?)
+/// cannot read, or why it cannot be used, in words for the person who edited it.
+pub fn read(bytes: &[u8]) -> Result<(Config, usize), String> {
+    let value = value_of(bytes).map_err(|e| e.problem)?;
+    Config::read_counting(&value).map_err(|error| {
+        let place = if error.path.is_empty() { "the top level".to_owned() } else { error.path.join(".") };
+        format!("{place} has the wrong shape ({})", error.problem)
+    })
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -40,9 +44,7 @@ pub fn open(file: Option<&[u8]>) -> Opened {
             config: config.migrated(),
             unread_bindings,
         },
-        Err(error) => {
-            Opened::Unreadable { reason: error.to_string(), replacement: Config { has_completed_setup: true, ..Config::default() } }
-        }
+        Err(reason) => Opened::Unreadable { reason, replacement: Config { has_completed_setup: true, ..Config::default() } },
     }
 }
 
@@ -92,7 +94,7 @@ pub enum Reloaded {
 pub fn reload(file: Option<&[u8]>, applied: &Config) -> Reloaded {
     match file.map(read) {
         None => Reloaded::Unchanged,
-        Some(Err(error)) => Reloaded::Unreadable(error.to_string()),
+        Some(Err(reason)) => Reloaded::Unreadable(reason),
         Some(Ok((config, unread_bindings))) => {
             let config = config.migrated();
             // A save keeps the bindings that do not read, so how many there are is no change either.
@@ -111,6 +113,7 @@ pub enum Imported {
     Ready {
         config: Config,
         text: String,
+        unread_bindings: usize,
     },
 }
 
@@ -120,10 +123,10 @@ pub fn import(file: &[u8]) -> Imported {
         return Imported::TooNew(version);
     }
     match read(file) {
-        Err(error) => Imported::Unreadable(error.to_string()),
-        Ok((config, _)) => {
+        Err(reason) => Imported::Unreadable(reason),
+        Ok((config, unread_bindings)) => {
             let imported = Config { has_completed_setup: true, ..config.migrated() };
-            Imported::Ready { text: json::pretty(&imported.write()), config: imported }
+            Imported::Ready { text: json::pretty(&imported.write()), config: imported, unread_bindings }
         }
     }
 }
