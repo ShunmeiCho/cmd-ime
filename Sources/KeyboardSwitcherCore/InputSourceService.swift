@@ -103,6 +103,8 @@ public typealias InputSourceRetryScheduler = (_ delay: TimeInterval, _ work: @es
 /// A refresh can still return an in-process list when the fresh scan fails.
 public struct InputSourceRefreshResult: Equatable, Sendable {
     public let sources: [InputSourceInfo]
+    /// The ids this process listed itself when the scan began. Nil when it could not, and when there was no scan.
+    public let listedBefore: Set<String>?
     public let fallbackReason: String?
 }
 
@@ -162,20 +164,21 @@ public final class MacInputSourceService: InputSourceService {
     @MainActor
     public func refreshedInputSources(using executableURL: URL?) async throws -> InputSourceRefreshResult {
         try Task.checkCancellation()
-        handleCache.invalidate()
+        // Before the scan, not after it: a source that is added while the scan runs may be in neither list.
+        let listedBefore = (try? listInputSources()).map { Set($0.map(\.id)) }
         do {
             guard let executableURL else {
                 throw FreshScanError.helperUnavailable
             }
             let data = try await Self.scanOutput(using: executableURL)
             return InputSourceRefreshResult(
-                sources: try InputSourceMatcher.decodeScanJSON(data), fallbackReason: nil
+                sources: try InputSourceMatcher.decodeScanJSON(data), listedBefore: listedBefore, fallbackReason: nil
             )
         } catch is CancellationError {
             throw CancellationError()
         } catch {
             return InputSourceRefreshResult(
-                sources: try listInputSources(), fallbackReason: error.localizedDescription
+                sources: try listInputSources(), listedBefore: nil, fallbackReason: error.localizedDescription
             )
         }
     }
