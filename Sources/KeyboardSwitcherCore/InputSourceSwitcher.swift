@@ -107,12 +107,6 @@ public final class InputSourceSwitcher: @unchecked Sendable {
         try sourceSnapshot ?? inputSources.listInputSources()
     }
 
-    /// A new listener starts from what this process lists.
-    func listSourcesAnew() {
-        sourceSnapshot = nil
-        refreshResolvedSources()
-    }
-
     func refreshResolvedSources() {
         do {
             resolvedSources = InputSourceMatcher.bestMatches(sources: try currentSources(), config: config)
@@ -163,26 +157,7 @@ public final class InputSourceSwitcher: @unchecked Sendable {
     /// was pressed. `onEnd` says how it went, unless a newer switch took its place. Call on the main thread.
     public func requestSwitch(toSlot slot: InputRole, onEnd: @escaping (SwitchOutcome) -> Void) {
         precondition(Thread.isMainThread)
-        guard let source = resolvedSource(for: .slot(slot)) else {
-            onEnd(.failed(CoreLocalization.text("No input method matched this switch slot.")))
-            return
-        }
-        SwitchActivationPolicy.selectWithKanaPrelude(
-            target: source,
-            current: { try? self.inputSources.currentInputSource() },
-            userRecipes: activationRecipes,
-            postKana: { self.postKana?() },
-            wait: { Self.scheduleOnMainQueue(after: $0, $1) },
-            select: {
-                do {
-                    try self.inputSources.selectInputSource(id: source.id)
-                    self.onSwitch?(slot, source)
-                    onEnd(.confirmed)
-                } catch {
-                    onEnd(.failed(error.localizedDescription))
-                }
-            }
-        )
+        ask(for: .slot(slot), askedAt: ProcessInfo.processInfo.systemUptime, press: nil, onEnd: onEnd)
     }
 
     /// Called from the listener's thread: only records the request and returns, so the key that follows
