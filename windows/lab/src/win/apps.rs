@@ -19,7 +19,7 @@ use super::uia::{Pattern, Uia, read as read_element, runtime_id};
 use super::watch::Watch;
 use super::windows_on_screen::{
     Before, bring_to_front, child_of, close, dialog_of, exists, focused_control, foreground, text_of_control, title_of,
-    wait_for, window_titled,
+    visible, wait_for, window_titled,
 };
 use super::{handle, input, registry, say, sink};
 use crate::batch::Blocked;
@@ -434,9 +434,12 @@ impl Document {
                 let window = dialog_of(self.top).unwrap_or(self.top);
                 uia.press_button(window, &DO_NOT_SAVE);
             }
-            (!self.is_open()).then_some(())
+            (!visible(self.top)).then_some(())
         };
-        wait_for(Duration::from_secs(8), gone).ok_or_else(|| format!("a test window of {} is still open", self.host))
+        wait_for(Duration::from_secs(8), gone).ok_or_else(|| {
+            let shows = if self.shows_it(uia) { "" } else { ", and shows something else than its test document" };
+            format!("a test window of {} is still open{shows}", self.host)
+        })
     }
 }
 

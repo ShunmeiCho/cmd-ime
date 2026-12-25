@@ -101,6 +101,23 @@ jobs:
           ./lab.exe env --out trial/env.json
           Get-Content trial/env.json -Encoding utf8 | Select-Object -First 20
 
+      # On Windows 11 a terminal is usually open already, and the test windows join its process, which then does not
+      # end with them. This one stands for that of somebody else. It stays until the end, and no key may reach it.
+      - name: Somebody has a terminal open
+        if: ${{ !cancelled() }}
+        run: |
+          $env:LOCALAPPDATA = "$PWD\programs"
+          $terminal = "$PWD\programs\Microsoft\WindowsApps"
+          'wt.exe', 'WindowsTerminal.exe' | ForEach-Object { icacls "$terminal\$_" /setintegritylevel Medium }
+          & "$terminal\wt.exe" -w theirs new-tab --title theirs "$PWD\lab.exe" sink "$PWD\theirs.txt"
+          Start-Sleep 10
+          function Count-Terminals { @(Get-Process WindowsTerminal -ErrorAction Ignore | Where-Object Path -like "$terminal\*").Count }
+          $before = Count-Terminals
+          ./lab.exe selftest --machine runner --protocol windows/lab/PROTOCOL.md --folder trial --host terminal
+          $code = $LASTEXITCODE
+          "exit code $code, terminals $before before and $(Count-Terminals) after"
+          exit $code + [int]($before -ne 1 -or (Count-Terminals) -ne 1)
+
       # Every window has an internal mode of its own, and the tool can neither read nor put back that of another
       # program. While the input method is active it has to refuse. Whoever begins with a layout and goes back to
       # a window, the one in front or one behind, must find it as without a run.
@@ -255,12 +272,20 @@ jobs:
       - name: Nothing is left behind
         if: ${{ !cancelled() }}
         run: |
-          $left = Get-Process lab, notepad, msedge, Code, WindowsTerminal -ErrorAction Ignore |
-            Where-Object { $_.Path -notlike "$env:ProgramFiles\WindowsApps\*" }
+          function Find-Left {
+            @(Get-Process lab, notepad, msedge, Code, WindowsTerminal -ErrorAction Ignore |
+              Where-Object { $_.Path -notlike "$env:ProgramFiles\WindowsApps\*" })
+          }
+          # The other terminal is let go. Its process ends once no window is in it, one of the tool included.
+          $null = New-Item theirs.stop
+          for ($n = 0; $n -lt 30 -and (Find-Left).Count; $n++) { Start-Sleep -Milliseconds 500 }
+          $left = Find-Left
           $left | Group-Object Name -NoElement
+          $astray = (Get-Item theirs.txt).Length
+          "bytes typed into the other terminal: $astray"
           $not_put_back = Test-Path $env:TEMP/cmdime-before-run.json
           "input state still to be put back: $not_put_back"
-          exit $left.Count + [int]$not_put_back
+          exit $left.Count + [int]$not_put_back + [int]($astray -ne 0)
 
       - name: Report
         if: ${{ !cancelled() }}

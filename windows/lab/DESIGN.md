@@ -240,6 +240,8 @@ over. If that window cannot come to the front, only the source is put back, and 
 Test documents and profiles lie in one new temporary folder. Only the process that made it deletes it; the
 one that is interrupted in the self test is a guest there (`care.rs` `RunFolder`). A window is asked to
 close only while it shows its test document (`apps.rs` `close`); otherwise it stays, and the tool says so.
+It counts as closed once it cannot be seen any more. The handle alone would not do: a window of Windows
+Terminal joins the process of one that is open already, and its handle outlives it there.
 When Notepad asks whether to save such a document, the tool presses "Don't save" through UI Automation. The
 Notepad of Windows 11 may close without asking and show the document again as a tab the next time. The tool
 closes no tab. At its end it says how many test documents Notepad was given and what they are called

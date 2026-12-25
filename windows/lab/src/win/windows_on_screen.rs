@@ -49,8 +49,7 @@ pub fn window_titled(class: &str, title: &str) -> Option<HWND> {
     let (class, title) = (wide(class), wide(title));
     // SAFETY: both strings outlive the call.
     let found = unsafe { FindWindowExW(None, None, PCWSTR(class.as_ptr()), PCWSTR(title.as_ptr())) }.ok()?;
-    // SAFETY: any value may be asked about.
-    unsafe { IsWindowVisible(found) }.as_bool().then_some(found)
+    visible(found).then_some(found)
 }
 
 /// The top-level window a control is in.
@@ -127,6 +126,12 @@ pub fn owner(hwnd: HWND) -> (u32, u32) {
     // SAFETY: process is valid for writes.
     let thread = unsafe { GetWindowThreadProcessId(hwnd, Some(&mut process)) };
     (thread, process)
+}
+
+/// False for a window that is gone, too.
+pub fn visible(hwnd: HWND) -> bool {
+    // SAFETY: any value may be asked about.
+    unsafe { IsWindowVisible(hwnd) }.as_bool()
 }
 
 pub fn exists(hwnd: HWND) -> bool {
