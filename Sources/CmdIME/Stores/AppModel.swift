@@ -1215,7 +1215,7 @@ final class AppModel: ObservableObject {
     }
 
     private func commitMove(_ next: SwitcherConfig, id: InputRole) {
-        guard next.slots != config.slots, commit(next) else { return }
+        guard next != config, commit(next) else { return }
         invalidateUndo()
         boardNotice = nil
         statusText = String(localized: "Moved slot \(config.displayName(for: id))")
