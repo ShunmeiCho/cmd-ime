@@ -595,7 +595,7 @@ pub struct Config {
 }
 
 /// What the file holds beyond this build's understanding.
-#[derive(Debug, Clone, Default, PartialEq)]
+#[derive(Debug, Clone, Default)]
 pub struct Kept {
     pub fields: Extra,
     pub bindings: Unreadable,
@@ -604,6 +604,13 @@ pub struct Kept {
     pub program_rules: Unreadable,
     /// The launcher's setting as written, when this build cannot read it or it has fields of its own.
     pub launcher: Option<Extra>,
+}
+
+/// None of it makes other settings, but for how many bindings do not read: the app tells the user of those.
+impl PartialEq for Kept {
+    fn eq(&self, other: &Self) -> bool {
+        self.bindings.0.len() == other.bindings.0.len()
+    }
 }
 
 const KNOWN_FIELDS: [&str; 27] = [

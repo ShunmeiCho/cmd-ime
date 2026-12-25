@@ -205,16 +205,9 @@ pub struct Unread {
     pub value: Value,
 }
 
-/// The entries of a list this build cannot read. Like Extra, they never take part in a comparison.
+/// The entries of a list this build cannot read.
 #[derive(Debug, Clone, Default)]
 pub struct Unreadable(pub Vec<Unread>);
-
-impl PartialEq for Unreadable {
-    fn eq(&self, _: &Self) -> bool {
-        true
-    }
-}
-impl Eq for Unreadable {}
 
 impl Unreadable {
     /// Splits a list into the entries that read and the ones that do not.

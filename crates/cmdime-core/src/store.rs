@@ -95,7 +95,9 @@ pub fn reload(file: Option<&[u8]>, applied: &Config) -> Reloaded {
         Some(Err(error)) => Reloaded::Unreadable(error.to_string()),
         Some(Ok((config, unread_bindings))) => {
             let config = config.migrated();
-            if config == *applied { Reloaded::Unchanged } else { Reloaded::Apply { config, unread_bindings } }
+            // A save keeps the bindings that do not read, so how many there are is no change either.
+            let same = Config { kept: applied.kept.clone(), ..config.clone() } == *applied;
+            if same { Reloaded::Unchanged } else { Reloaded::Apply { config, unread_bindings } }
         }
     }
 }
@@ -171,7 +173,7 @@ impl Config {
             }
         }
         for rule in &mut self.app_rules {
-            if let Some(theirs) = file.app_rules.iter().find(|r| r.app == rule.app) {
+            if let Some(theirs) = file.app_rules.iter().find(|r| text::same(&r.app, &rule.app)) {
                 fill(&mut rule.extra, &theirs.extra);
             }
         }
