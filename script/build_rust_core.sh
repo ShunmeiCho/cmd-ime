@@ -36,7 +36,7 @@ put "$ROOT_DIR/crates/cmdime-ffi/xcframework.plist" "$FRAMEWORK/Info.plist"
 if [[ $IS_NEW_LIBRARY == 1 ]]; then
   for configuration in debug release; do
     PRODUCTS="$(swift build --package-path "$ROOT_DIR" --configuration "$configuration" --show-bin-path)"
-    rm -rf "$PRODUCTS"/CmdIME "$PRODUCTS"/keyboardctl "$PRODUCTS"/*PackageTests.xctest
+    rm -rf "${PRODUCTS:?}"/CmdIME "${PRODUCTS:?}"/keyboardctl "${PRODUCTS:?}"/*PackageTests.xctest
   done
 fi
 echo "$FRAMEWORK"
