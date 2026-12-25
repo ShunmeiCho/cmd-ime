@@ -83,6 +83,11 @@ impl Checkout {
     }
 
     fn run(&self, script: &str, products: &str, arguments: &[&str]) -> bool {
+        self.outcome(script, products, arguments).0
+    }
+
+    /// Whether the script ends well, and what it says.
+    fn outcome(&self, script: &str, products: &str, arguments: &[&str]) -> (bool, String) {
         let path = format!("{}:/usr/bin:/bin", self.folder.join("bin").display());
         let output = Command::new("bash")
             .arg(self.root.join("script").join(script))
@@ -92,8 +97,10 @@ impl Checkout {
             .env("PRODUCTS", products)
             .output()
             .unwrap();
-        println!("{}{}", String::from_utf8_lossy(&output.stdout), String::from_utf8_lossy(&output.stderr));
-        output.status.success()
+        let said = [output.stdout, output.stderr].concat();
+        let said = String::from_utf8_lossy(&said).into_owned();
+        println!("{said}");
+        (output.status.success(), said)
     }
 }
 
@@ -222,6 +229,92 @@ fn a_build_folder_that_is_a_link_is_left_alone() {
     }
     assert_eq!(left_in(&outside.join("debug")).len(), 5);
     assert_eq!(fs::read_to_string(outside.join("cmdime-core.sha256")).unwrap(), "theirs");
+}
+
+/// Every file under a folder with what is in it, and every link with where it leads.
+fn all_in(folder: &Path) -> Vec<(PathBuf, String)> {
+    let mut found = Vec::new();
+    for entry in fs::read_dir(folder).unwrap() {
+        let path = entry.unwrap().path();
+        if path.is_symlink() {
+            found.push((path.clone(), fs::read_link(&path).unwrap().display().to_string()));
+        } else if path.is_dir() {
+            found.extend(all_in(&path));
+        } else {
+            found.push((path.clone(), fs::read_to_string(&path).unwrap()));
+        }
+    }
+    found.sort();
+    found
+}
+
+/// What the script writes goes into this checkout: a link where the library goes may lead anywhere.
+#[test]
+fn a_link_where_the_library_goes_stops_the_run_and_nothing_is_written() {
+    const FRAMEWORK: &str = "crates/CmdimeCore/CmdimeFFI.xcframework";
+    let places = [
+        "",
+        "Info.plist",
+        "macos-arm64",
+        "macos-arm64/libcmdime_ffi.a",
+        "macos-arm64/Headers",
+        "macos-arm64/Headers/cmdime.h",
+        "macos-arm64/Headers/module.modulemap",
+    ];
+    for (number, place) in places.into_iter().enumerate() {
+        for leads_somewhere in [true, false] {
+            let checkout = Checkout::new(&format!("link-{number}-{leads_somewhere}"));
+            let products = checkout.root.join(".build/debug");
+            let products = products.to_str().unwrap();
+            assert!(checkout.build(products));
+
+            let framework = checkout.root.join(FRAMEWORK);
+            let link = if place.is_empty() { framework } else { framework.join(place) };
+            let outside = checkout.folder.join("somebody else's");
+            fs::rename(&link, &outside).unwrap();
+            if outside.is_file() {
+                fs::write(&outside, "theirs").unwrap();
+            }
+            let away = checkout.folder.join("away");
+            if !leads_somewhere {
+                fs::rename(&outside, &away).unwrap();
+            }
+            symlink(&outside, &link).unwrap();
+            // Everything it would write is another now.
+            for source in ["include/cmdime.h", "include/module.modulemap", "xcframework.plist"] {
+                fs::write(checkout.root.join("crates/cmdime-ffi").join(source), "new").unwrap();
+            }
+            checkout.library("two");
+            fs::remove_file(checkout.folder.join("bin/cargo.build")).unwrap();
+            let before = all_in(&checkout.folder);
+
+            let (ended_well, said) = checkout.outcome("build_rust_core.sh", products, &[]);
+            assert!(all_in(&checkout.folder) == before, "{place:?}: it wrote something");
+            assert!(!ended_well, "{place:?}");
+            assert!(said.contains(&format!("{} is a link", link.display())), "{place:?}: {said}");
+
+            // With what was there back in its place, it runs as ever.
+            fs::remove_file(&link).unwrap();
+            fs::rename(if leads_somewhere { &outside } else { &away }, &link).unwrap();
+            assert!(checkout.build(products), "{place:?}");
+            assert_eq!(fs::read_to_string(checkout.placed()).unwrap(), "two");
+        }
+    }
+}
+
+/// Two names of one file: writing into it would change what the other one is a name of.
+#[test]
+fn a_file_that_has_another_name_elsewhere_is_not_written_into() {
+    let checkout = Checkout::new("two-names");
+    let products = checkout.root.join(".build/debug");
+    assert!(checkout.build(products.to_str().unwrap()));
+    let outside = checkout.folder.join("somebody else's");
+    fs::hard_link(checkout.placed(), &outside).unwrap();
+
+    checkout.library("two");
+    assert!(checkout.build(products.to_str().unwrap()));
+    assert_eq!(fs::read_to_string(checkout.placed()).unwrap(), "two");
+    assert_eq!(fs::read_to_string(&outside).unwrap(), "one");
 }
 
 #[test]

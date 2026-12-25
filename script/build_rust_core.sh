@@ -9,6 +9,12 @@ FRAMEWORK="$ROOT_DIR/crates/CmdimeCore/CmdimeFFI.xcframework"
 SLICE="$FRAMEWORK/macos-arm64"
 CARGO_HOME_DIR="${CARGO_HOME:-$HOME/.cargo}"
 
+# What is written goes into this folder. A link where the library goes may lead anywhere.
+if [[ -e "$FRAMEWORK" || -L "$FRAMEWORK" ]]; then
+  LINK="$(find "$FRAMEWORK" -type l -print -quit)"
+  [[ -z "$LINK" ]] || { echo "error: $LINK is a link, and nothing outside this folder is written here. Delete the link, and run this again." >&2; exit 1; }
+fi
+
 command -v cargo >/dev/null || { echo "error: cargo is missing. Install Rust from https://rustup.rs." >&2; exit 69; }
 
 # The same system version as the platform in Package.swift.
@@ -29,9 +35,10 @@ export CMDIME_CORE_BUILD
 cargo build --manifest-path "$ROOT_DIR/Cargo.toml" --package cmdime-ffi --release --locked --target "$TARGET"
 
 mkdir -p "$SLICE/Headers"
-# Only what changed is written, so that SwiftPM does not build again for nothing.
+# Only what changed is written, so that SwiftPM does not build again for nothing. It is written as a new file: the
+# old one may have another name elsewhere.
 put() {
-  cmp -s "$1" "$2" || cp "$1" "$2"
+  cmp -s "$1" "$2" || { rm -f "$2"; cp "$1" "$2"; }
 }
 LIBRARY="$ROOT_DIR/target/$TARGET/release/libcmdime_ffi.a"
 # Names the library that what SwiftPM has linked was last cleared for. It goes before a new library comes, so that a
