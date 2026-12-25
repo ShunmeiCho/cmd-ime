@@ -107,6 +107,54 @@ jobs:
           ./lab.exe selftest --machine runner --protocol windows/lab/PROTOCOL.md --folder trial
           exit $LASTEXITCODE
 
+      # Every window has an internal mode of its own. A run that switches the input source must not change
+      # it in a window of somebody else: here a second test window that was put into the English mode.
+      - name: Another window keeps its internal mode
+        if: ${{ !cancelled() }}
+        run: |
+          Add-Type -Namespace Lab -Name Native -MemberDefinition @'
+          [DllImport("user32.dll")] public static extern void mouse_event(uint what, int x, int y, uint data, IntPtr extra);
+          [DllImport("user32.dll")] public static extern void keybd_event(byte key, byte scan, uint what, IntPtr extra);
+          [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr window);
+          [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
+          '@
+          function Open($title) {
+            $start = [Diagnostics.ProcessStartInfo]::new("$PWD/lab.exe", "window $title text")
+            $start.RedirectStandardInput = $start.RedirectStandardOutput = $start.CreateNoWindow = $true
+            $start.StandardInputEncoding = [Text.UTF8Encoding]::new($false)
+            [Diagnostics.Process]::Start($start)
+          }
+          function Ask($window, $what) {
+            $window.StandardInput.WriteLine("{`"ask`":`"$what`"}")
+            $window.StandardOutput.ReadLine() | ConvertFrom-Json
+          }
+          function Look($window) {
+            $top = [IntPtr](Ask $window where).top
+            [Lab.Native]::mouse_event(1, 0, 0, 0, 0)
+            $null = [Lab.Native]::SetForegroundWindow($top)
+            Start-Sleep 2
+            $state = (Ask $window state).state
+            "in front $([Lab.Native]::GetForegroundWindow() -eq $top) source $($state.tsf) mode $($state.mode)"
+          }
+          $pinyin = '0804:{81d4e9c9-1d3b-41bc-9e6c-4b40bf79e35e}{fa550b04-5ad7-411f-a5ac-ca038ec515d7}'
+          @{ source = $pinyin; modes = @{} } | ConvertTo-Json | Set-Content $env:TEMP/cmdime-before-run.json
+          ./lab.exe restore --protocol windows/lab/PROTOCOL.md
+          "exit code $LASTEXITCODE"
+          $theirs = Open theirs
+          $other = Open other
+          $new = Look $theirs
+          0, 2 | ForEach-Object { [Lab.Native]::keybd_event(0xa0, 0x2a, $_, 0) }
+          $english = Look $theirs
+          $elsewhere = Look $other
+          $before = Look $theirs
+          $words = -split 'run --machine runner --minutes 1 --cell A-lab --protocol windows/lab/PROTOCOL.md --selftests trial --attempts trial/other-window'
+          ./lab.exe @words
+          "exit code $LASTEXITCODE"
+          $after = Look $theirs
+          "new:             $new", "after Shift:     $english", "another window:  $elsewhere", "before the run:  $before", "after the run:   $after"
+          $theirs, $other | ForEach-Object { $null = Ask $_ quit }
+          exit [int]($english -eq $new -or $before -ne $english -or $after -ne $before)
+
       - name: A few attempts of every cell
         if: ${{ !cancelled() }}
         run: |
@@ -117,26 +165,6 @@ jobs:
           ./lab.exe run --minutes 15 --resume --group delay,state,direction @files
           "exit codes $first and $LASTEXITCODE"
           exit $first + $LASTEXITCODE
-
-      # An input method forgets its internal mode when it is left. A run that begins in the English mode of
-      # one has to end there, and the next run is the witness.
-      - name: Begin in the English mode of an input method
-        if: ${{ !cancelled() }}
-        run: |
-          $pinyin = '0804:{81d4e9c9-1d3b-41bc-9e6c-4b40bf79e35e}{fa550b04-5ad7-411f-a5ac-ca038ec515d7}'
-          $english = @{ open = $false; conversion = 0; sentence = 8 }
-          @{ source = $pinyin; modes = @{ $pinyin = $english } } | ConvertTo-Json | Set-Content $env:TEMP/cmdime-before-run.json
-          ./lab.exe restore --protocol windows/lab/PROTOCOL.md
-          "exit code $LASTEXITCODE"
-          $found = foreach ($attempts in 'trial/english-1', 'trial/english-2') {
-            $words = -split "run --machine runner --minutes 1 --cell A-lab --protocol windows/lab/PROTOCOL.md --selftests trial --attempts $attempts"
-            ./lab.exe @words | Out-Host
-            $before = Get-Content $attempts/*.log | ConvertFrom-Json | Where-Object kind -eq before
-            "$($before.source) open: $($before.modes.$pinyin.open) conversion: $($before.modes.$pinyin.conversion)"
-          }
-          $found
-          $wrong = $found | Where-Object { $_ -notlike "$pinyin open: False *" }
-          exit [int]($found.Count -ne 2 -or $wrong.Count -gt 0)
 
       # Exit code 4: it noticed, stopped and put the input source back.
       - name: Somebody moves the mouse

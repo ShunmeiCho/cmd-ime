@@ -5,6 +5,7 @@ use std::sync::atomic::{AtomicU32, Ordering};
 use common::*;
 use lab::calibration::{Calibration, SelfTest};
 use lab::ingest::{Counts, Intake, read_cases};
+use lab::model::SourceKind;
 use lab::protocol::{Protocol, readback};
 use lab::report::{Summary, build};
 use serde_json::{Value, json};
@@ -416,6 +417,21 @@ fn j04_what_the_self_test_stored_has_to_follow_from_its_raw_fields() {
     assert!(with_tail("typing", json!("别的文字")).is_ok());
     assert!(with_tail("typing", json!("正确")).is_err());
     assert!(with_tail("wide", json!(true)).is_err());
+}
+
+#[test]
+fn j04_a_stored_verdict_is_checked_in_a_group_that_nothing_depends_on() {
+    let mut protocol = protocol();
+    protocol.sources.get_mut("zh").unwrap().kind = SourceKind::Layout;
+    let evaluate = |group: &str, wide: bool| {
+        let mut calibration = selftest_json()["calibrations"][0].take();
+        calibration[group]["trials"][1]["wide"] = json!(wide);
+        serde_json::from_value::<Calibration>(calibration).unwrap().evaluate(&protocol).is_ok()
+    };
+    for group in ["unsubmitted", "latin_mode"] {
+        assert!(evaluate(group, false), "{group}: a keyboard layout needs none");
+        assert!(!evaluate(group, true), "{group}: but its raw fields say otherwise");
+    }
 }
 
 #[test]

@@ -61,6 +61,17 @@ impl Held {
     }
 }
 
+/// What a program shows after the text of the document it was given, or None when it shows something else.
+/// Somebody may already have typed into a decoy, and in front of its text too. That is still the document,
+/// and nothing but the line end a program adds may be taken for its own.
+pub fn added_at_the_end(shown: &str, text: &str, decoy: bool) -> Option<String> {
+    let adds = |letter: char| if decoy { matches!(letter, '\r' | '\n') } else { letter.is_whitespace() };
+    match shown.strip_prefix(text) {
+        Some(rest) if rest.chars().all(adds) => Some(rest.into()),
+        _ => (decoy && shown.contains(text)).then(String::new),
+    }
+}
+
 /// How the folder of every run is called.
 pub const RUN: &str = "cmdime-run-";
 

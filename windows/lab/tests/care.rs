@@ -3,7 +3,7 @@ mod common;
 use std::fs;
 
 use common::Folder;
-use lab::care::{Held, Kept, RunFolder, Snapshot, Vigil};
+use lab::care::{Held, Kept, RunFolder, Snapshot, Vigil, added_at_the_end};
 
 #[test]
 fn a_person_who_was_noticed_stays_noticed() {
@@ -69,6 +69,23 @@ fn only_the_folder_of_a_run_is_borrowed() {
     }
     let elsewhere = RunFolder::borrow(&folder.0.join("documents"), folder.0.join("cmdime-run-1"));
     assert!(elsewhere.is_err(), "not where the runs of this tool are");
+}
+
+#[test]
+fn j03_a_decoy_that_was_typed_into_is_still_read_and_shows_it() {
+    let text = "do not touch";
+    let shown = |shown: &str, decoy| added_at_the_end(shown, text, decoy);
+    for decoy in [false, true] {
+        assert_eq!(shown("do not touch", decoy).as_deref(), Some(""));
+        assert_eq!(shown("do not touch\r", decoy).as_deref(), Some("\r"), "what the program adds");
+        assert_eq!(shown("", decoy), None, "not there yet");
+        assert_eq!(shown("something else", decoy), None);
+    }
+    // Notepad puts the cursor in front of the text.
+    for typed in ["hdo not touch", "do not touchh", "do not touch ", "do nhot touchdo not touch"] {
+        assert_eq!(shown(typed, true).as_deref(), Some(""), "nothing of {typed:?} is taken away");
+    }
+    assert_eq!(shown("hdo not touch", false), None);
 }
 
 #[test]

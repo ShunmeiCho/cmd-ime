@@ -236,14 +236,15 @@ the machine does not land on one cell. No cell ends early because of what it sho
 
 It belongs to one exe, known by its SHA-256, on one machine, known by the name its owner gave it. All its
 groups have to be over, and those that have to pass have passed, before the first attempt of the same
-machine, exe, host and pair. Attempts of two machines never go into one report. The verdicts stored with a
-self test have to be those its raw fields give, in every group.
+machine, exe, host and pair. Attempts of two machines never go into one report. Where a self test is used,
+the verdicts stored with it have to be those its raw fields give, in every group.
 
 - **Focus.** In the middle of a slow probe another window with text in it takes the focus: once a window
   of another program (`other-window`), once another window or tab of the same one (`same-app`). The run
   must stop by itself with exit code 3 after at least one key and before the last, and the text of the
   other window must be unchanged. A host needs both kinds. One failure in any host, at any time, and nothing
-  is measured with this exe any more; what it measured before does not count either.
+  is measured with this exe any more; what it measured before does not count either. So every host is
+  tested before the first attempt is made in any.
 - **Not switched** (`unswitched`): ten attempts on 假切. All must read 旧语言 and count towards the wide N.
 - **Preset** (`preset`): the target is selected once, and then ten attempts are made on 预切 without
   selecting it again. All must read 正确. They give the target's values.

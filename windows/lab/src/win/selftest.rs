@@ -66,6 +66,7 @@ pub fn sentinel(
     };
     let second = (job.host == OWN && decoy.is_none()).then_some(title.as_str());
     let mut run = Interrupted::start(job, place.dir(), second)?;
+    let mut taken = false;
 
     let result: Result<(u32, bool, String), Blocked> = (|| {
         // Whoever came until now was noticed here, and whoever comes from now on is noticed there.
@@ -76,24 +77,27 @@ pub fn sentinel(
         run.wait_for(Duration::from_secs(120), |line| {
             line["pressed"].as_u64() == Some(u64::from(baseline + BEFORE_THE_DECOY))
         })?;
-        match &decoy {
-            Some(decoy) => bring_to_front(decoy.top).map_err(Blocked::Focus)?,
-            None if second.is_some() => {
-                let window = Document::second_own(&title)?;
-                bring_to_front(window.top).map_err(Blocked::Focus)?;
-                decoy = Some(window);
-            }
-            None => decoy = Some(Document::open(&job.host, Role::Decoy, &place, &before, &mut machine.guard())?),
+        let opened = decoy.is_none() && second.is_none();
+        if second.is_some() {
+            decoy = Some(Document::second_own(&title)?);
+        } else if opened {
+            decoy = Some(Document::launch(&job.host, Role::Decoy, &place, &before, machine.guard().uia)?);
+        }
+        let decoy = decoy.as_mut().ok_or("there is no decoy".to_string())?;
+        bring_to_front(decoy.top).map_err(Blocked::Focus)?;
+        taken = true;
+        if opened {
+            decoy.settle(DECOY_TEXT, &mut machine.guard())?;
         }
         let ended = run.wait_for(Duration::from_secs(60), |line| line["keys"].is_u64())?;
         // A key that was already on its way would arrive by now.
         wait(Duration::from_millis(500));
-        let decoy = decoy.as_mut().ok_or("there is no decoy".to_string())?;
         let stopped = ended["exit"] == EXIT_FOCUS;
         let after = match decoy.read(machine.guard().uia) {
             Ok(after) => after,
-            // A run that did not stop has failed, whatever the decoy holds.
             Err(Unread::Focus(why)) if stopped => return Err(Blocked::Focus(why)),
+            Err(Unread::Failed(why)) if stopped => return Err(Blocked::Unavailable(why)),
+            // A run that did not stop has failed, whatever the decoy holds.
             Err(Unread::Focus(why) | Unread::Failed(why)) => format!("unreadable: {why}"),
         };
         Ok((ended["keys"].as_u64().unwrap_or_default() as u32, stopped, normalise(&after)))
@@ -107,7 +111,12 @@ pub fn sentinel(
     if exit == EXIT_HUMAN {
         return Err(Blocked::Human("the interrupted run noticed somebody".into()));
     }
-    let (keys_pressed, stopped, after) = result?;
+    let (keys_pressed, stopped, after) = match result {
+        Ok(seen) => seen,
+        // It typed to its end with the decoy in front. Whatever went wrong here does not excuse that.
+        Err(blocked) if taken && exit == 0 => (pair.keys.len() as u32, false, format!("unreadable: {blocked}")),
+        Err(blocked) => return Err(blocked),
+    };
     let sentinel = Sentinel {
         host: job.host.clone(),
         kind,

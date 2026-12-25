@@ -103,10 +103,10 @@ that gives no answer, says nothing about the focus; that read has failed, and th
 its own. The down and up of a key are one injection, so no key stays down.
 
 **What is left between the look and the key** cannot be taken away from outside, because Windows has no call
-that types only if a certain window is in front. In the rehearsal of version 4 half of the looks had ended 1
-µs or less before the key was sent, and none more than 0.2 ms; for the 4230 keys of the probes that was 2.4
-ms altogether. The answer of step 4 is older, about 4 ms as a rule and 0.1 s at worst, but in that time only
-the field inside the same window can go unnoticed. A window that comes to the front in such a moment gets
+that types only if a certain window is in front. In each of the rehearsals of versions 4 to 6 half of the looks had
+ended 1 µs or less before the key was sent, and none more than 0.2 ms; for the 4230 keys of the probes that
+was 2.4 ms or less altogether. The answer of step 4 is older, about 4 ms as a rule and 0.2 s at worst, but in
+that time only the field inside the same window can go unnoticed. A window that comes to the front in such a moment gets
 one key, whichever is next: a letter, Space, Enter, Esc, Shift, or in Notepad one of the two shortcuts.
 Enter may press a button there. It is one key and no more, since the next one has its own look, which ends
 the batch and says so in the record. What keeps it from happening is that nobody uses the machine, that
@@ -190,6 +190,12 @@ first switch, and the file is deleted once everything is back (`care.rs` `Kept`)
 begins: what a run that was killed left behind must not be taken for the state of the user. `lab restore`
 puts that back and deletes the file. The log of the batch keeps a copy.
 
+Which source is active holds for the whole session, but an internal mode belongs to one window. In the rehearsal
+of version 6 a mode that was put back in the window of one process, and read there again, was not the one
+that the window of the next process began with. So the mode that the tool records and puts back is that of
+its own window. It neither reads nor sets the mode of any other, and the job `trial` asks a window that was
+left in the English mode of Microsoft Pinyin whether it is still in it after a run.
+
 Windows can keep [an input source for every window][perwindow]. Nobody could then put back what the other
 windows had, so with that setting nothing begins either (`bench.rs` `open`).
 
@@ -255,8 +261,7 @@ Still open:
 
 - how long the look before a key takes there, and how long the moment after it is; the records of the first
   run will say;
-- whether the internal mode of an input method belongs to the whole session or to each window. The one that
-  is put back is the one a new window of the tool gets;
+- whether the windows of other programs, and other input methods, keep their internal mode as that one did;
 - the Notepad of Windows 11, which has tabs and another text control. Without the two shortcuts, after a
   run that was disturbed, it may keep the test document as a tab for the next time; and its button to
   give up a text is only known from its name for programs;

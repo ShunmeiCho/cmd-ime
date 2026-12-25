@@ -205,7 +205,7 @@ fn test_all(
                     test.sentinels.push(sentinel);
                     store(test, path)?;
                     if !passed {
-                        return Ok(false);
+                        return Err(Blocked::Unavailable("nothing more is typed with this exe".into()));
                     }
                 }
                 Err(Blocked::Unavailable(why)) => {

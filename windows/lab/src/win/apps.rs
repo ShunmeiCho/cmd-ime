@@ -23,7 +23,7 @@ use super::windows_on_screen::{
 };
 use super::{handle, input, registry, say, sink};
 use crate::batch::Blocked;
-use crate::care::{Held, RUN, RunFolder};
+use crate::care::{Held, RUN, RunFolder, added_at_the_end};
 use crate::clock::Stamp;
 use crate::engine::{Depth, Focus, Unread};
 use crate::protocol::OWN;
@@ -107,7 +107,7 @@ impl Guard<'_> {
 
     /// Polls until the closure returns something. It ends early when somebody is at the machine or
     /// this window is no longer in front, if only for a moment.
-    fn wait_for<T>(
+    pub fn wait_for<T>(
         &mut self,
         top: HWND,
         limit: Duration,
@@ -119,6 +119,11 @@ impl Guard<'_> {
             Err(blocked) => Some(Err(blocked)),
         });
         found.transpose()
+    }
+
+    /// Waits, and ends early like that.
+    pub fn stay(&mut self, top: HWND, time: Duration) -> Result<(), Blocked> {
+        self.wait_for(top, time, |_| None::<()>).map(|_| ())
     }
 }
 
@@ -189,7 +194,7 @@ impl Document {
         Ok(document)
     }
 
-    fn launch(host: &str, role: Role, place: &Place, before: &Before, uia: &Uia) -> Result<Document, String> {
+    pub fn launch(host: &str, role: Role, place: &Place, before: &Before, uia: &Uia) -> Result<Document, String> {
         // Where a program is found depends on entries and folders the user can write to. Nothing
         // from there is started with more rights than the user has.
         if tool_elevated() {
@@ -231,10 +236,10 @@ impl Document {
     }
 
     /// Waits for the text field to have the focus and remembers which one it is.
-    fn settle(&mut self, text: &str, guard: &mut Guard) -> Result<(), Blocked> {
+    pub fn settle(&mut self, text: &str, guard: &mut Guard) -> Result<(), Blocked> {
         guard.alone()?;
         bring_to_front(self.top).map_err(Blocked::Focus)?;
-        guard.wait_for(self.top, Duration::from_millis(1500), |_| None::<()>)?;
+        guard.stay(self.top, Duration::from_millis(1500))?;
         if let Reader::Element(..) = self.reader {
             self.reader = guard
                 .wait_for(self.top, Duration::from_secs(15), |uia| self.find_text(text, uia))?
@@ -245,7 +250,7 @@ impl Document {
             Some(self.lasting_field(guard)?.ok_or_else(|| self.lacks("no field in its window keeps the focus"))?);
         if self.role == Role::Main && matches!(self.host.as_str(), "notepad" | "vscode") {
             self.shortcut(guard, KEY_END)?;
-            wait(Duration::from_millis(300));
+            guard.stay(self.top, Duration::from_millis(300))?;
         }
         self.focused(guard.uia)
     }
@@ -286,12 +291,9 @@ impl Document {
         }
         let element = self.focused_element(uia)?;
         [Pattern::Value, Pattern::Text].into_iter().find_map(|pattern| {
-            let whole = read_element(&element, pattern).ok()?;
-            let rest = whole.strip_prefix(text)?;
-            let only_space = rest.chars().all(|letter| letter.is_whitespace());
-            // Somebody may have typed into a decoy by now; that must stay visible.
-            let excess = if only_space { rest.to_string() } else { String::new() };
-            (only_space || self.role == Role::Decoy).then_some(Reader::Element(pattern, excess))
+            let shown = read_element(&element, pattern).ok()?;
+            let excess = added_at_the_end(&shown, text, self.role == Role::Decoy)?;
+            Some(Reader::Element(pattern, excess))
         })
     }
 
@@ -434,11 +436,11 @@ impl Document {
     fn save_and_close(&self, guard: &mut Guard) -> Result<(), Blocked> {
         guard.alone()?;
         bring_to_front(self.top).map_err(Blocked::Focus)?;
-        wait(Duration::from_millis(300));
-        for key in [KEY_S, KEY_W] {
-            self.shortcut(guard, key)?;
-            wait(Duration::from_millis(700));
-        }
+        guard.stay(self.top, Duration::from_millis(300))?;
+        self.shortcut(guard, KEY_S)?;
+        guard.stay(self.top, Duration::from_millis(700))?;
+        self.shortcut(guard, KEY_W)?;
+        wait(Duration::from_millis(700));
         Ok(())
     }
 

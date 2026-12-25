@@ -5,7 +5,7 @@ use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
 use serde_json::Value;
-use windows::Win32::Foundation::WIN32_ERROR;
+use windows::Win32::Foundation::{HWND, WIN32_ERROR};
 
 use super::apps::{Document, Guard, Place};
 use super::env::per_window;
@@ -103,16 +103,13 @@ impl Machine {
         Ok(())
     }
 
-    fn show(&mut self, host: &str) -> Result<(), Blocked> {
+    fn bring(&mut self, host: &str) -> Result<HWND, Blocked> {
         self.in_front = false;
         self.open_document(host)?;
         self.host = host.into();
         let top = self.document()?.top;
         bring_to_front(top).map_err(Blocked::Focus)?;
-        wait(Duration::from_millis(300));
-        self.focused()?;
-        self.in_front = true;
-        Ok(())
+        Ok(top)
     }
 
     fn focused(&mut self) -> Result<(), Blocked> {
@@ -166,6 +163,7 @@ impl Machine {
             self.guard().alone()?;
             self.select_profile(&profile)?;
             let mode = self.settled_mode()?;
+            self.focused()?;
             snapshot.modes.insert(profile.id, mode);
         }
         Ok(self.back_to(snapshot)?)
@@ -192,7 +190,11 @@ impl Machine {
     /// Puts modes and input source back, whoever is at the machine. Nothing is typed for it, but the
     /// own window is in front for as long as it takes.
     pub fn restore(&mut self, snapshot: &Snapshot) -> Result<(), String> {
-        if let Err(why) = self.show(OWN) {
+        let shown = self.bring(OWN).and_then(|_| {
+            wait(Duration::from_millis(300));
+            self.focused()
+        });
+        if let Err(why) = shown {
             self.back_from_behind(snapshot)?;
             return Err(format!("the internal modes were not looked at: {why}"));
         }
@@ -394,6 +396,10 @@ impl Bench for Machine {
         if self.in_front {
             self.focused()?;
         }
-        self.show(host)
+        let top = self.bring(host)?;
+        self.guard().stay(top, Duration::from_millis(300))?;
+        self.focused()?;
+        self.in_front = true;
+        Ok(())
     }
 }
