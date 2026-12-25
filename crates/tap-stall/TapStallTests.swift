@@ -6,7 +6,8 @@
 // names the listener's API, so a new listener changes that section and nothing else.
 //
 // Nothing here creates an event tap, posts a key, calls start() or switches a real input source:
-// every event is made up and the input source service is a fake.
+// every event is made up and the input source service is a fake. That start() puts the tap on the run
+// loop the events are fed to here is what ListenerThreadTests checks.
 //
 // How it measures: the test adds its own CFRunLoopSource, in the common modes, to the run loop the
 // listener puts its tap on. A sender thread queues an event under a lock and signals the source; the
@@ -27,32 +28,23 @@ import XCTest
 private enum TapStallAdapter {
     typealias Listener = EventTapMonitor
 
-    /// start() adds the tap's run loop source to the same run loop as `listenerRunLoop` returns.
-    /// Written from the start() source; the test prints the line it reads it from.
+    /// start() puts the tap on the run loop `listenerRunLoop` returns. Written from the start() source;
+    /// the test prints the line it reads it from.
     static let startSameLoop = true
     /// Where start() is, relative to this file's directory once copied into the tests.
     static let startSourcePath = "../../Sources/KeyboardSwitcherCore/EventTapMonitor.swift"
-    static let startSourceMarker = "CFRunLoopAddSource("
+    static let startSourceMarker = "keys.add(to: "
 
     /// The run loop the listener puts its tap on, and the mode it adds the tap's source in.
     static func listenerRunLoop(_ listener: Listener) -> CFRunLoop {
-        CFRunLoopGetMain()
+        listener.runLoop
     }
 
     static let listenerRunLoopMode = CFRunLoopMode.commonModes
 
-    /// Hands one event to the handler, the way the tap callback does (handleEvent dispatches by type).
+    /// Hands one event to the handler, the way the tap's callback does.
     static func deliver(_ event: CGEvent, type: CGEventType, to listener: Listener) {
-        switch type {
-        case .flagsChanged:
-            listener.handleFlagsChangedForTesting(event)
-        case .keyDown:
-            listener.handleKeyDownForTesting(event)
-        case .keyUp:
-            listener.handleKeyUpForTesting(event)
-        default:
-            preconditionFailure("the test makes keyboard events only")
-        }
+        _ = listener.handle(type, event)
     }
 
     /// A listener as the app builds one, never started. Bindings the events rely on: a single tap of
@@ -75,9 +67,9 @@ private enum TapStallAdapter {
                 InputRole.chinese.rawValue: RoleInputSourcePreference(preferredIDs: [chinese.id], languagePrefixes: ["zh"], nameContains: ["Pinyin"]),
             ]
         )
-        let listener = Listener(config: config, inputSources: FakeSources(sources: [english, chinese], onSelect: onSelect))
-        listener.onSwitch = { _, _ in onSwitchDone() }
-        return listener
+        let switcher = InputSourceSwitcher(config: config, inputSources: FakeSources(sources: [english, chinese], onSelect: onSelect), postKana: nil)
+        switcher.onSwitch = { _, _ in onSwitchDone() }
+        return Listener(switcher: switcher)
     }
 
     /// Never calls TIS: selecting only remembers the id, which the next read reports.

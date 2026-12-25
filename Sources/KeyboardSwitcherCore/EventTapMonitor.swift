@@ -69,7 +69,7 @@ public final class EventTapMonitor: @unchecked Sendable {
     init(
         switcher: InputSourceSwitcher,
         access: EventTapAccess,
-        loop: TapLoop = TapLoop(CFRunLoopGetMain()),
+        loop: TapLoop = TapLoop(threadName: "CmdIME listener"),
         now: @escaping () -> TimeInterval = { ProcessInfo.processInfo.systemUptime }
     ) {
         self.switcher = switcher
@@ -241,7 +241,7 @@ public final class EventTapMonitor: @unchecked Sendable {
     /// modifier's flag clears both its keys. The bits that name the key are not looked at.
     private var seenDown: Set<Int64> = []
 
-    /// The flags of a modifier event as those keys make them.
+    /// The flags of a modifier event, or of a letter's release, as those keys make them.
     private func flagsAsSeen(_ event: CGEvent) -> UInt64 {
         let modifiers: [(flag: CGEventFlags, keys: [(code: Int64, bit: UInt64)])] = [
             (.maskCommand, [(55, 0x8), (54, 0x10)]), (.maskShift, [(56, 0x2), (60, 0x4)]),
@@ -270,7 +270,7 @@ public final class EventTapMonitor: @unchecked Sendable {
         let key = KeyEvent(
             kind: kind,
             keyCode: event.getIntegerValueField(.keyboardEventKeycode),
-            flags: kind == .flagsChanged ? flagsAsSeen(event) : event.flags.rawValue,
+            flags: kind == .keyDown ? event.flags.rawValue : flagsAsSeen(event),
             isRepeat: event.getIntegerValueField(.keyboardEventAutorepeat) != 0,
             isOwn: isOwn,
             typed: kind == .keyDown && arbiter.wantsText ? Self.character(of: event) : nil,
