@@ -1,0 +1,13 @@
+diff --git a/Sources/KeyboardSwitcherCore/EventTapMonitor.swift b/Sources/KeyboardSwitcherCore/EventTapMonitor.swift
+index 9172ab2..0037d68 100644
+--- a/Sources/KeyboardSwitcherCore/EventTapMonitor.swift
++++ b/Sources/KeyboardSwitcherCore/EventTapMonitor.swift
+@@ -355,7 +355,7 @@ public final class EventTapMonitor: @unchecked Sendable {
+ 
+     private func onMain(in run: Int, _ work: @escaping @Sendable (EventTapMonitor) -> Void) {
+         DispatchQueue.main.async { [weak self] in
+-            guard let self, self.turn.withLock({ self.run == run }) else { return }
++            guard let self else { return }
+             work(self)
+         }
+     }

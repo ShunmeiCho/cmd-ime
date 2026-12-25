@@ -1,0 +1,12 @@
+diff --git a/Sources/KeyboardSwitcherCore/ConfigStore.swift b/Sources/KeyboardSwitcherCore/ConfigStore.swift
+index 5bddbed..f96bef8 100644
+--- a/Sources/KeyboardSwitcherCore/ConfigStore.swift
++++ b/Sources/KeyboardSwitcherCore/ConfigStore.swift
+@@ -182,7 +182,6 @@ public struct ConfigStore: Sendable {
+     /// their own (an import's) in their place.
+     @discardableResult
+     func save(_ config: SwitcherConfig, as importedText: String?) throws -> URL? {
+-        if let fault = config.coreFault { throw fault }
+         try FileManager.default.createDirectory(
+             at: url.deletingLastPathComponent(),
+             withIntermediateDirectories: true

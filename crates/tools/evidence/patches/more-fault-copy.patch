@@ -1,0 +1,12 @@
+diff --git a/Sources/KeyboardSwitcherCore/ConfigStore.swift b/Sources/KeyboardSwitcherCore/ConfigStore.swift
+index 5bddbed..737a1b9 100644
+--- a/Sources/KeyboardSwitcherCore/ConfigStore.swift
++++ b/Sources/KeyboardSwitcherCore/ConfigStore.swift
+@@ -92,7 +92,6 @@ public struct ConfigStore: Sendable {
+         do {
+             opened = try SettingsFile.open(fileData)
+         } catch {
+-            _ = try backUpBeforeReset()
+             throw error
+         }
+         switch opened {
