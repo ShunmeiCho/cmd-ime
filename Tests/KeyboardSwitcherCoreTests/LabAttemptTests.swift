@@ -264,20 +264,22 @@ final class LabAttemptTests: XCTestCase {
         XCTAssertTrue(inTheOtherApp.events.contains { $0.kind == .modifier })
     }
 
-    func testAnAttemptIsOneLineOfJSONWithEveryKey() throws {
-        let config = SwitcherConfig.default
-        let slot = try XCTUnwrap(config.slot(.chinese))
-        func line(_ mac: FakeMac) throws -> [String: Any] {
-            let text = LabLine(try record(.chinese, on: mac), of: slot, attempt: 1, client: "TextEdit", macOS: "15").text
+    // MARK: - The report as JSON
+
+    private func lines(_ results: [LabSlotResult], attemptsPerSlot: Int = 1) throws -> [[String: Any]] {
+        try LabReport(results, attemptsPerSlot: attemptsPerSlot, client: "TextEdit", macOS: "15").lines.map { text in
             XCTAssertFalse(text.contains("\n"))
             return try XCTUnwrap(try JSONSerialization.jsonObject(with: Data(text.utf8)) as? [String: Any])
         }
+    }
 
-        let passed = try line(mac(config))
+    func testAnAttemptIsOneLineOfJSONWithEveryKey() throws {
+        let passed = try XCTUnwrap(try lines([try attempt(.chinese, on: mac(.default))]).first)
         XCTAssertEqual(Set(passed.keys), [
-            "slot", "name", "source", "attempt", "tries", "route", "trigger", "gesture", "start", "start_is_target",
+            "kind", "slot", "name", "source", "attempt", "tries", "route", "trigger", "gesture", "start", "start_is_target",
             "verdict", "reason", "matched", "expected_text", "typed_text", "reported", "client", "macos",
         ])
+        XCTAssertEqual(passed["kind"] as? String, "attempt")
         XCTAssertEqual(passed["route"] as? String, "app")
         XCTAssertEqual(passed["start_is_target"] as? Bool, false)
         XCTAssertEqual(passed["matched"] as? Bool, true)
@@ -286,12 +288,63 @@ final class LabAttemptTests: XCTestCase {
         XCTAssertEqual(passed["verdict"] as? String, "pass")
         XCTAssertTrue(passed["reason"] is NSNull)
 
-        let broken = mac(config)
+        let broken = mac(.default)
         broken.appSwitches = false
-        let failed = try line(broken)
+        let failed = try XCTUnwrap(try lines([try attempt(.chinese, on: broken)]).first)
         XCTAssertEqual(failed["verdict"] as? String, "fail")
         XCTAssertEqual(failed["matched"] as? Bool, false)
         XCTAssertEqual(failed["typed_text"] as? String, "nihao ")
         XCTAssertEqual(failed["expected_text"] as? String, "你好")
+    }
+
+    /// What 0.18.4 gave as one object: the slots under the names they had there, and the run after them.
+    func testEachSlotFollowsItsAttemptsAndTheRunIsLast() throws {
+        let broken = mac(.default)
+        broken.appSwitches = false
+        var withoutTriggers = SwitcherConfig.default
+        withoutTriggers.bindings = []
+        let results = [
+            try attempt(.chinese, on: mac(.default)) { $0.attempts = 2 },
+            try attempt(.japanese, on: broken) { $0.attempts = 2 },
+            try attempt(.chinese, on: mac(withoutTriggers), config: withoutTriggers) { $0.attempts = 2 },
+        ]
+        let lines = try lines(results, attemptsPerSlot: 2)
+
+        XCTAssertEqual(lines.map { $0["kind"] as? String }, [
+            "attempt", "attempt", "slot", "attempt", "attempt", "slot", "attempt", "attempt", "slot", "run",
+        ])
+        XCTAssertEqual(lines.prefix(2).map { $0["attempt"] as? Int }, [1, 2])
+
+        let slots = lines.filter { $0["kind"] as? String == "slot" }
+        for (slot, result) in zip(slots, results) {
+            XCTAssertEqual(Set(slot.keys), [
+                "kind", "slot", "name", "sourceID", "trigger", "verdicts", "run", "attempts", "failures",
+                "longestFailureStreak", "longestPassStreak", "shape", "notes",
+            ])
+            XCTAssertEqual(slot["slot"] as? String, result.slot.id.rawValue)
+            XCTAssertEqual(slot["name"] as? String, result.slot.name)
+            XCTAssertEqual(slot["sourceID"] as? String, result.plan.target.id)
+            XCTAssertEqual(slot["trigger"] as? String, result.plan.trigger)
+            XCTAssertEqual(slot["notes"] as? [String], result.records.map(\.note))
+            XCTAssertEqual(slot["shape"] as? String, LabRunShape(verdicts: result.verdicts).clustering.summary)
+        }
+        XCTAssertEqual(slots.map { $0["run"] as? String }, ["..", "xx", "~~"])
+        XCTAssertEqual(slots.map { $0["attempts"] as? Int }, [2, 2, 0])
+        XCTAssertEqual(slots.map { $0["failures"] as? Int }, [0, 2, 0])
+        XCTAssertEqual(slots.map { $0["longestFailureStreak"] as? Int }, [0, 2, 0])
+        XCTAssertEqual(slots.map { $0["longestPassStreak"] as? Int }, [2, 0, 0])
+        XCTAssertEqual(slots[0]["verdicts"] as? [String], ["pass", "pass"])
+        let failure = try XCTUnwrap(lines[3]["reason"] as? String)
+        XCTAssertEqual(slots[1]["verdicts"] as? [String], ["FAIL: \(failure)", "FAIL: \(failure)"])
+        let reason = "not through the app: the lab selected the source itself"
+        XCTAssertEqual(slots[2]["verdicts"] as? [String], [reason, reason])
+
+        let run = try XCTUnwrap(lines.last)
+        XCTAssertEqual(Set(run.keys), ["kind", "client", "macOS", "attemptsPerSlot", "passed", "judged"])
+        XCTAssertEqual(run["client"] as? String, "TextEdit")
+        XCTAssertEqual(run["macOS"] as? String, "15")
+        XCTAssertEqual(run["attemptsPerSlot"] as? Int, 2)
+        XCTAssertEqual(run["passed"] as? Int, 1)
+        XCTAssertEqual(run["judged"] as? Int, 2)
     }
 }
