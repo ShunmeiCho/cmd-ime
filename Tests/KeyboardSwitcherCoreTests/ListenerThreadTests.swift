@@ -74,6 +74,7 @@ final class ListenerThreadTests: XCTestCase {
         XCTAssertFalse(taps.keys === first)
         XCTAssertFalse(taps.keys.isRemoved)
         XCTAssertEqual(taps.keys.modifier(55).wait(), true, "the release of a Command pressed before the stop is no tap")
+        XCTAssertFalse(listener.switcher.isSwitchPending, "asked of the queue here, since the next trigger takes its place")
         XCTAssertEqual(taps.keys.press(38, flags: .maskAlternate).wait(), false)
         runMainLoop { !sources.selectedIDs.isEmpty }
         XCTAssertEqual(sources.selectedIDs, [RememberingSources.kana.id])
@@ -123,6 +124,24 @@ final class ListenerThreadTests: XCTestCase {
         RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.05))
 
         XCTAssertEqual(sources.selectedIDs, [])
+    }
+
+    /// Held for longer than a tap may last, Command is no tap whatever comes, and no event says when that is.
+    func testClicksAreNotWatchedOnceTheKeyIsHeldTooLongForATap() throws {
+        try startListener()
+        let pressedAt = ProcessInfo.processInfo.systemUptime
+        XCTAssertEqual(taps.keys.modifier(55, flags: .leftCommand).wait(), true)
+        XCTAssertTrue(taps.pointer.isOn)
+
+        runMainLoop { !taps.pointer.isOn }
+        XCTAssertFalse(taps.pointer.isOn)
+        XCTAssertGreaterThanOrEqual(ProcessInfo.processInfo.systemUptime - pressedAt, 0.8, "it could still have been a tap")
+        XCTAssertEqual(taps.keys.modifier(55).wait(), true)
+        RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.05))
+        XCTAssertEqual(sources.selectedIDs, [])
+
+        XCTAssertEqual(taps.keys.modifier(55, flags: .leftCommand).wait(), true)
+        XCTAssertTrue(taps.pointer.isOn, "the next press is a new gesture")
     }
 
     func testClicksAreWatchedWhileASpaceIsToCome() throws {
@@ -326,6 +345,54 @@ final class SwitchQueueTests: XCTestCase {
         let waited = wait(for: queue).seconds
         XCTAssertGreaterThanOrEqual(waited, 0.09)
         XCTAssertLessThan(waited, 5)
+    }
+
+    /// Both limits hold whatever the alarm does: no wait asks for more than what is left of them.
+    func testTheLimitsHoldWhenTheAlarmIsLateOrDoesNotCome() {
+        let whatHappens: [(String, (TimeInterval) -> TimeInterval)] = [
+            ("nothing wakes the key", { $0 }),
+            ("something else wakes it early", { $0 > 0.001 ? $0 / 2 : $0 }),
+            ("the wait takes longer than asked", { $0 + 0.1 }),
+        ]
+        for (name, slept) in whatHappens {
+            for (isTakenUp, limit) in [(false, 0.015), (true, 0.05)] {
+                var clock: TimeInterval = 1_000
+                var ends: [TimeInterval] = []
+                let queue = SwitchQueue(now: { clock }, pause: { _, seconds in
+                    ends.append(clock + seconds)
+                    clock += slept(seconds)
+                })
+                let number = queue.add(askedAt: 1)
+                if isTakenUp { queue.mainThread(isAt: number) }
+                queue.waitForMainThread()
+
+                XCTAssertFalse(ends.isEmpty, name)
+                XCTAssertLessThanOrEqual(ends.max() ?? .infinity, 1_000 + limit + 1e-6, "\(name), taken up: \(isTakenUp)")
+                XCTAssertGreaterThanOrEqual(clock, 1_000 + limit - 1e-6, "\(name): given up early")
+            }
+        }
+    }
+
+    /// The time before the main thread took the switch up counts towards the time given to both.
+    func testASwitchTakenUpDuringTheWaitGetsTheRestOfTheLongerLimit() {
+        var clock: TimeInterval = 1_000
+        var asked: [TimeInterval] = []
+        let taker = Recorded<() -> Void>()
+        // Parts of a second that a Double holds exactly.
+        let part = 1.0 / 128
+        let queue = SwitchQueue(patience: 2 * part, patienceWhileSelecting: 5 * part, now: { clock }, pause: { condition, seconds in
+            asked.append(seconds)
+            clock += part
+            // As in a real wait, others get the lock meanwhile.
+            condition.unlock()
+            taker.values.popLast()?()
+            condition.lock()
+        })
+        let number = queue.add(askedAt: 1)
+        taker.values = [{ queue.mainThread(isAt: number) }]
+        queue.waitForMainThread()
+
+        XCTAssertEqual(asked, [2 * part, 4 * part, 3 * part, 2 * part, part])
     }
 
     func testARetiredSwitchIsNotWaitedFor() {

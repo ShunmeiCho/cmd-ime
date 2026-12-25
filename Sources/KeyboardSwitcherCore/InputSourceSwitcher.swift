@@ -399,9 +399,20 @@ final class SwitchQueue: @unchecked Sendable {
     private var deadline: Date?
     private var lastAskedAt: TimeInterval?
 
-    init(patience: TimeInterval = 0.015, patienceWhileSelecting: TimeInterval = 0.05) {
+    /// Seconds of system uptime.
+    private let now: () -> TimeInterval
+    /// Waits for something to change, for so many seconds at most.
+    private let pause: (NSCondition, TimeInterval) -> Void
+
+    init(
+        patience: TimeInterval = 0.015, patienceWhileSelecting: TimeInterval = 0.05,
+        now: @escaping () -> TimeInterval = { ProcessInfo.processInfo.systemUptime },
+        pause: @escaping (NSCondition, TimeInterval) -> Void = { $0.wait(until: Date(timeIntervalSinceNow: $1)) }
+    ) {
         self.patience = patience
         self.patienceWhileSelecting = patienceWhileSelecting
+        self.now = now
+        self.pause = pause
         alarm.setEventHandler { [weak self] in
             self?.locked { self?.condition.broadcast() }
         }
@@ -481,17 +492,17 @@ final class SwitchQueue: @unchecked Sendable {
         locked {
             let awaited = last
             guard done < awaited, givenUpOn < awaited else { return }
-            let begunAt = DispatchTime.now()
+            let begunAt = now()
             while done < awaited {
                 let isSelecting = takenUp >= awaited
-                let end = begunAt + (isSelecting ? patienceWhileSelecting : patience)
-                guard DispatchTime.now() < end else {
+                let left = begunAt + (isSelecting ? patienceWhileSelecting : patience) - now()
+                guard left > 0 else {
                     givenUpOn = awaited
                     return
                 }
-                alarm.schedule(deadline: end, leeway: .nanoseconds(0))
-                // The timeout is for an alarm that does not come at all.
-                condition.wait(until: Date(timeIntervalSinceNow: 2 * patienceWhileSelecting))
+                alarm.schedule(deadline: .now() + left, leeway: .nanoseconds(0))
+                // The timeout is for an alarm that comes late or not at all.
+                pause(condition, left)
             }
         }
     }

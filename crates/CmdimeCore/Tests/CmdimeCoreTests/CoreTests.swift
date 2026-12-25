@@ -121,7 +121,7 @@ struct ArbiterTests {
                 }
             }
         }
-        arbiter.stop()
+        arbiter.interrupted()
         _ = arbiter.handle(press)
         #expect(arbiter.handle(release).fired.count == 1)
     }

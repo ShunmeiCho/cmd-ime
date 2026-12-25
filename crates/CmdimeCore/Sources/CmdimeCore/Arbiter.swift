@@ -128,9 +128,11 @@ public final class Arbiter: Sendable {
         cmdime_arbiter_wants_text(number)
     }
 
-    /// Whether a click or a scroll would cancel something.
-    public var watchesPointer: Bool {
-        cmdime_arbiter_watches_pointer(number)
+    /// Until when a click or a scroll would cancel something, as things stand at this time: nil when there
+    /// is nothing to cancel, and `infinity` when that has no end of its own.
+    public func watchesPointer(from now: TimeInterval) -> TimeInterval? {
+        let end = cmdime_arbiter_watches_pointer_until(number, now)
+        return end > 0 ? end : nil
     }
 
     /// A mouse button went down, or the user scrolled.
@@ -151,13 +153,10 @@ public final class Arbiter: Sendable {
         cmdime_arbiter_set_capturing(number, isCapturing)
     }
 
-    /// Events may have gone by unseen: the tap was off, the Mac slept or the screen was locked.
+    /// Events may have gone by unseen: the listener was stopped, the tap was off, the Mac slept or the screen
+    /// was locked. Nothing half done counts any more.
     public func interrupted() {
         cmdime_arbiter_interrupted(number)
-    }
-
-    public func stop() {
-        cmdime_arbiter_stop(number)
     }
 
     public func seedCapsLock(isOn: Bool) {
