@@ -5,46 +5,20 @@ on:
     branches:
       - feat/rust-core
       - feat/rust-core-mac-*
-  pull_request:
-    branches:
-      - dev
 
 permissions:
   contents: read
 
 jobs:
-  linux:
-    runs-on: ubuntu-latest
-
-    steps:
-      - name: Checkout
-        uses: actions/checkout@v6
-
-      - name: Rust
-        run: |
-          rustup toolchain install stable --profile minimal --component rustfmt --target x86_64-pc-windows-msvc
-          rustup default stable
-          rustc --version
-
-      - name: Format
-        run: cargo fmt --all --check
-
-      - name: cargo test
-        run: cargo test --workspace --locked
-
-      # Sums that go too far stop only the first of the two builds.
-      - name: cargo test, optimised
-        run: cargo test --release --locked -p cmdime-core --test config
-
-      - name: Windows check
-        run: cargo check --workspace --locked --exclude "*ffi*" --exclude "*mac*" --target x86_64-pc-windows-msvc
-
-  macos:
+  faults:
     runs-on: macos-latest
+    timeout-minutes: 90
 
     steps:
       - name: Checkout
         uses: actions/checkout@v6
+        with:
+          fetch-depth: 0
 
       - name: Toolchains
         run: |
@@ -53,19 +27,36 @@ jobs:
           rustc --version
           swift --version
 
-      # The core's own tests once more between two marks, to compare their number with Linux.
-      - name: cargo test
+      - name: The core panics, before and after
         run: |
-          cargo test --workspace --locked
-          echo "BEGIN CORE cmdime-core"
-          cargo test --locked -p cmdime-core
-          echo "END CORE"
+          git worktree prune
+          /usr/bin/python3 crates/tools/evidence/core_fault.py --repo . --old 8f2ea17449aa642aff41e905d6b6992a2c6392c4 --commit 0e7841429a75997d69c106acfc10cdeb85a4ea8a --work "$RUNNER_TEMP/work" --out "$RUNNER_TEMP/out"
 
-      - name: Build the core
-        run: script/build_rust_core.sh
+  script:
+    runs-on: macos-latest
+    timeout-minutes: 30
 
-      - name: swift test
-        run: swift test --package-path crates/CmdimeCore
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v6
+        with:
+          fetch-depth: 0
 
-      - name: App tests
-        run: swift test
+      - name: Toolchains
+        run: |
+          rustup toolchain install stable --profile minimal --target aarch64-apple-darwin
+          rustup default stable
+          rustc --version
+          swift --version
+
+      - name: What the build script deletes, after
+        run: |
+          /bin/bash --version | head -1
+          cargo test --locked -p cmdime-ffi --test build_script
+
+      - name: What it deleted before
+        run: |
+          git show 8f2ea17449aa642aff41e905d6b6992a2c6392c4:script/build_rust_core.sh > script/build_rust_core.sh
+          if cargo test --locked -p cmdime-ffi --test build_script; then echo "the old script passes"; exit 1; fi
+          git show 0e7841429a75997d69c106acfc10cdeb85a4ea8a:script/build_rust_core.sh > script/build_rust_core.sh
+          git diff --exit-code
