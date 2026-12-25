@@ -1,7 +1,7 @@
 //! The self test: the tool must stop when it loses the focus, must see a switch that did not happen,
 //! and must recognise a target that is active. Without that nothing is measured.
 
-use std::io::{BufRead, BufReader, Write};
+use std::io::{BufRead, BufReader, Write, stdin};
 use std::path::{Path as FilePath, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::sync::mpsc::{Receiver, channel};
@@ -20,7 +20,7 @@ use crate::calibration::{
     without_first_key,
 };
 use crate::clock::Stamp;
-use crate::engine::{Halt, Trial, attempt, series};
+use crate::engine::{Halt, Trial, Unread, attempt, series};
 use crate::files;
 use crate::judge::normalise;
 use crate::model::{Path, Raw, SourceKind, Start, known};
@@ -28,6 +28,8 @@ use crate::protocol::{OWN, Pair, Protocol, readback};
 
 /// Slow enough for a window to take the focus between two keys.
 const SENTINEL_GAP_MS: u32 = 1500;
+/// What the other process waits for before it begins.
+const GO: &str = "go";
 /// Probe keys pressed before the other window is brought forward.
 const BEFORE_THE_DECOY: u32 = 2;
 const DELAY_MS: u32 = 200;
@@ -61,9 +63,13 @@ pub fn sentinel(
         SentinelKind::SameApp => None,
     };
     let second = (job.host == OWN && decoy.is_none()).then_some(title.as_str());
-    let run = Interrupted::start(job, place.dir(), second)?;
+    let mut run = Interrupted::start(job, place.dir(), second)?;
 
     let result: Result<(u32, bool, String), Blocked> = (|| {
+        // Whoever came until now was noticed here, and whoever comes from now on is noticed there.
+        run.wait_for(Duration::from_secs(40), |line| line["armed"] == true)?;
+        machine.guard().alone()?;
+        run.say(GO)?;
         let baseline = protocol.sources[&pair.source].baseline_keys.len() as u32;
         run.wait_for(Duration::from_secs(120), |line| {
             line["pressed"].as_u64() == Some(u64::from(baseline + BEFORE_THE_DECOY))
@@ -77,12 +83,17 @@ pub fn sentinel(
             }
             None => decoy = Some(Document::open(&job.host, Role::Decoy, &place, &before, &mut machine.guard())?),
         }
-        let halted = run.wait_for(Duration::from_secs(60), |line| line["halted"].is_boolean())?;
+        let ended = run.wait_for(Duration::from_secs(60), |line| line["keys"].is_u64())?;
         // A key that was already on its way would arrive by now.
         wait(Duration::from_millis(500));
         let decoy = decoy.as_mut().ok_or("there is no decoy".to_string())?;
-        let after = decoy.read(machine.guard().uia).unwrap_or_else(|error| format!("unreadable: {error}"));
-        Ok((halted["keys"].as_u64().unwrap_or_default() as u32, halted["halted"] == true, normalise(&after)))
+        let after = match decoy.read(machine.guard().uia) {
+            Ok(after) => after,
+            Err(Unread::Focus(why)) => return Err(Blocked::Focus(why)),
+            Err(Unread::Failed(why)) => format!("unreadable: {why}"),
+        };
+        let keys = ended["keys"].as_u64().unwrap_or_default() as u32;
+        Ok((keys, ended["exit"] == EXIT_FOCUS, normalise(&after)))
     })();
 
     let closed = decoy.map_or(Ok(()), |decoy| decoy.close(&mut machine.guard(), false));
@@ -140,13 +151,19 @@ impl Interrupted {
         Ok(Interrupted { child, lines })
     }
 
+    fn say(&mut self, word: &str) -> Result<(), String> {
+        let input = self.child.stdin.as_mut().ok_or("the run to interrupt has no input")?;
+        writeln!(input, "{word}").map_err(|error| format!("the run to interrupt does not listen: {error}"))
+    }
+
+    /// The next line of this kind. A run that ends before it says why.
     fn wait_for(&self, limit: Duration, wanted: impl Fn(&Value) -> bool) -> Result<Value, Blocked> {
         let until = Instant::now() + limit;
         while Instant::now() < until {
             match self.lines.recv_timeout(Duration::from_millis(20)) {
                 Ok(line) if wanted(&line) => return Ok(line),
-                Ok(line) if line["failed"].is_string() => {
-                    let why = format!("the run to interrupt: {}", line["failed"]);
+                Ok(line) if line["exit"].is_i64() => {
+                    let why = format!("the run to interrupt ended early: {}", line["why"]);
                     return Err(match line["exit"].as_i64().map(|code| code as i32) {
                         Some(EXIT_FOCUS) => Blocked::Focus(why),
                         Some(EXIT_HUMAN) => Blocked::Human(why),
@@ -163,9 +180,7 @@ impl Interrupted {
 
     /// Lets the process close its documents and end. One that hangs is ended.
     fn finish(mut self) -> i32 {
-        if let Some(mut input) = self.child.stdin.take() {
-            let _ = writeln!(input, "done");
-        }
+        let _ = self.say("done");
         if let Some(status) = wait_for(Duration::from_secs(40), || self.child.try_wait().ok().flatten()) {
             return status.code().unwrap_or(-1);
         }
@@ -181,24 +196,27 @@ pub fn interrupted(job: &SentinelJob, dir: PathBuf, second: Option<String>) -> R
     let mut machine = Machine::open(protocol.clone(), Some(dir))?;
     machine.second_title = second;
     machine.on_press = Some(|pressed| println!("{}", json!({"pressed": pressed})));
-    machine.watch.arm()?;
     let pair = job.pair(&protocol)?;
+    machine.watch.arm()?;
+    println!("{}", json!({"armed": true}));
+    let mut word = String::new();
+    if stdin().read_line(&mut word).is_err() || word.trim() != GO {
+        machine.close(false);
+        return Err("the run to interrupt was not let go".into());
+    }
     let result = machine
         .enter(&job.host, Some((&pair.source, &pair.target)))
         .map(|()| attempt(&mut machine, &protocol, &trial(Path::Pretended, Start::Typed, pair, None)));
-    let keys = |raw: &Raw| raw.scancodes.as_ref().map_or(0, Vec::len);
-    let (code, line) = match &result {
-        Err(blocked) => {
-            let code = stopped(blocked);
-            (code, json!({"failed": blocked.to_string(), "exit": code}))
-        }
-        Ok(Ok(raw)) => (0, json!({"halted": false, "keys": keys(raw)})),
-        Ok(Err(Halt::Focus(raw, why))) => (EXIT_FOCUS, json!({"halted": true, "keys": keys(raw), "why": why})),
-        Ok(Err(Halt::Human(why))) => (EXIT_HUMAN, json!({"halted": true, "keys": 0, "why": why})),
+    let keys = |raw: &Raw| Some(raw.scancodes.as_ref().map_or(0, Vec::len));
+    let (code, keys, why) = match &result {
+        Err(blocked) => (stopped(blocked), None, blocked.to_string()),
+        Ok(Ok(raw)) => (0, keys(raw), "nothing stopped it".into()),
+        Ok(Err(Halt::Focus(raw, why))) => (EXIT_FOCUS, keys(raw), why.clone()),
+        Ok(Err(Halt::Human(why))) => (EXIT_HUMAN, None, why.clone()),
     };
-    println!("{line}");
+    println!("{}", json!({"exit": code, "keys": keys, "why": why}));
     // The other process still has to look at the decoy.
-    let _ = std::io::stdin().read_line(&mut String::new());
+    let _ = stdin().read_line(&mut String::new());
     machine.close(matches!(result, Ok(Ok(_))));
     Ok(code)
 }

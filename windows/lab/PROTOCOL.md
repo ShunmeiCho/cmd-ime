@@ -22,7 +22,7 @@ methods of one language), which always takes path 乙.
 
 The tool was rehearsed on a build machine in the cloud before this version. That showed how long text
 can take to arrive and what an editor shows during a composition, and the rules for reading the
-text were changed for it. A later rehearsal made one of 690 attempts that produced no text, which left
+text were changed for it. A later rehearsal made one of 691 attempts that produced no text, which left
 its cell with 29 attempts of the wide N and no way to a conclusion; since version 4 such attempts are
 made up for, by a rule that does not ask which language came out. No rule for a conclusion was chosen
 after looking at a result, and nothing typed in a rehearsal counts as data.
@@ -107,14 +107,17 @@ commit key. Reading also goes on while the host says that the text is still bein
 | `terminal` | the text was delivered to a console program, which only happens to committed text |
 | `notepad`, `vscode` | they do not say. Once the text has settled, Enter is pressed once more. An open composition takes that key for itself, so the text is committed when the document then holds the same text and one line end after it, and nothing else. This has to be read within `settle.timeout_ms` of that key |
 
-That Enter key is not part of the probe. When it was sent is stored in `enter_time`, and what the document
-held after it in `after_enter`. A key sent before the last read of the text proves nothing.
+That Enter key is not part of the probe. When it was sent is stored in `enter_time`, how many of its two
+events were injected in `enter_events`, and what the document held after it in `after_enter`. A key that was
+sent before the last read of the text, or not injected whole, proves nothing, neither here nor in the self
+test.
 Where there is no text, or it did not settle, nothing counts as committed, whatever the host says.
 
 **Focus.** Before every key, at the start and at the end, four things have to be those of the test
 document: the window in front, the focused control, the document it shows, and, in every host but
 `lab`, whose window has one field only, the focused field inside the window. While waiting, the first three
-are looked at every 10 ms.
+are looked at every 10 ms. A read that finds another field in focus, or another document in the window, is
+a failed check as well, even when the next one finds everything in its place again.
 
 ## Judging an attempt
 
@@ -137,6 +140,10 @@ beside it.
 | 没有调用 none | path 对照; or path 产品 when nothing was triggered |
 | 成功 success | 甲: the message was posted (not 0). 乙: exactly `S_OK`, 0. 丙: both. 产品: it reports success (not 0) |
 | 被拒 rejected | everything else, `S_FALSE` included |
+
+The baseline failed when its text is not `baseline_text`, and for 没打过 when a reading that its source has
+says something else than in the self test, or 读不到. A reading that is not there at all is a missing raw
+field.
 
 | State before typing (`pre_state`) | When |
 |---|---|
@@ -202,7 +209,9 @@ blocks break that assumption, so the bound is the best case and not a promise.
 2. Main cells with a wide failure, and those of the hosts in `expand.hosts`, go on to `expand.n`, from
    `expand.min_boots` boots with `expand.per_boot` each. If the owner of the machine says no to a
    restart, the answer is written down and one boot has to do. Two boot times less than two minutes
-   apart are the same boot.
+   apart are the same boot. A boot gets its `expand.per_boot` even when the boots before it already hold
+   most of `expand.n`: after 70 and 20 attempts a third boot adds 30, which makes 120. The tool says how
+   many it will add before it begins.
 
 Cells take turns, `block` attempts each, and every second round runs backwards, so that a slow change of
 the machine does not land on one cell. No cell ends early because of what it shows.
@@ -216,7 +225,8 @@ the machine does not land on one cell. No cell ends early because of what it sho
   version. An interrupted attempt or a bad line starts the count again.
 - One batch starts at most twice the missing attempts plus `stop_after_bad` per cell.
 - A cell whose host is missing, or whose host and pair passed no self test, is not run. Its conclusion is
-  测不了, and the reason is stored. A batch that leaves such a cell behind ends with exit code 1.
+  测不了, and the reason is stored. A batch that skips or gives up a cell ends with exit code 1, also when
+  its time was up.
 
 ## Self test
 
@@ -235,9 +245,10 @@ into one report.
 - **Without the commit key** (`unsubmitted`), where the target is an input method: three attempts on
   预切 with the last key left out, so that the letters stay in composition. Each must show that they are
   not taken for typed text, in one of two ways. Where the host shows nothing yet: 没出字. Where it shows
-  the letters: 判不了, with settled text whose commitment was not confirmed. In `notepad` and `vscode` the
-  second way needs a read that succeeded when the extra Enter key had had its whole time and that ends
-  without a line end; a read that failed shows nothing.
+  the letters: 判不了, with every raw field there and settled text whose commitment was not confirmed. In
+  `notepad` and `vscode` the second way needs a whole Enter key sent after the last read of the text, and a
+  read that succeeded when that key had had its whole time and that ends without a line end. An attempt that
+  is 判不了 for another reason shows nothing.
 - **To learn from**, three attempts each where they apply: the preset target without the first key
   (`without_first_key`), and the preset target in its internal English mode (`latin_mode`).
 
@@ -280,7 +291,7 @@ writes its start line before anything is done and its end line afterwards.
 
 | Raw field | Content |
 |---|---|
-| `permission` | `target not above tool` or `target above tool` |
+| `permission` | `target not above tool` or `target above tool`; any other word is none |
 | `focus` | list of checks: `step`, `ok`, `window`, `control`, `document` |
 | `baseline_text` | what the baseline keys produced; the start state 没打过 does without it |
 | `baseline_state` | the state before the switch; only 没打过 is judged by it |
@@ -292,6 +303,7 @@ writes its start line before anything is done and its end line afterwards.
 | `reads` | `time`, `ok` and `text` of every read; the text is what was added since the switch |
 | `stable`, `committed`, `commit_evidence` | whether it settled, whether it was committed, and the proof |
 | `enter_time` | `notepad` and `vscode` only: when the extra Enter key was sent |
+| `enter_events` | the same hosts: how many events of that key were injected; two are the whole key |
 | `after_enter` | the same hosts: `time`, `ok` and `text` of the last read after that key |
 
   Beside them, for people: `calls`, `key_times`, `composition`, `mode_numbers`.
@@ -328,8 +340,8 @@ verdict. Everywhere else a verdict has to be there and to be the one the raw fie
 
 ```json
 {
-  "version": "4",
-  "changes": "Since version 3: attempts of the first round that do not belong to the wide N are made up for, up to a quarter more than n. Since version 2: the focused field inside the window is checked before the first key as well. The extra Enter key has a time of its own, and the line end has to be read within the time for reading after it. The preset target is selected once for a whole group. A self test only holds on the machine it was made on, and every attempt names its machine. In the group without the commit key a failed read after the Enter key no longer counts as noticed.",
+  "version": "5",
+  "changes": "Since version 4: the extra Enter key proves something only when the whole key was injected, and how many events that were is stored. The group without the commit key needs every raw field. A baseline state that lacks a reading is a missing field and no failed baseline. A read that finds something else in focus ends the batch. Since version 3: attempts of the first round that do not belong to the wide N are made up for, up to a quarter more than n. Since version 2: the focused field inside the window is checked before the first key as well. The extra Enter key has a time of its own, and the line end has to be read within the time for reading after it. The preset target is selected once for a whole group. A self test only holds on the machine it was made on, and every attempt names its machine. In the group without the commit key a failed read after the Enter key no longer counts as noticed.",
   "sources": {
     "latin": {"kind":"layout","name":"US keyboard","id":"0409:00000409","baseline_keys":["enter","a","b","c"],"baseline_text":"\nabc"},
     "zh": {"kind":"ime","name":"Microsoft Pinyin","id":"0804:{81D4E9C9-1D3B-41BC-9E6C-4B40BF79E35E}{FA550B04-5AD7-411F-A5AC-CA038EC515D7}","baseline_keys":["enter","n","i","h","a","o","space"],"baseline_text":"\n你好","mode_key":"lshift"},
@@ -349,29 +361,29 @@ verdict. Everywhere else a verdict has to be there and to be the one the raw fie
   "stop_after_bad": 20,
   "block": 10,
   "cells": [
-    {"id":"A-lab","version":"4","path":"甲","source":"latin","target":"zh","host":"lab","state":"刚打过拉丁字母","delay":200,"direction":"拉丁到中文","main":true,"n":30},
-    {"id":"B-lab","version":"4","path":"乙","source":"latin","target":"zh","host":"lab","state":"刚打过拉丁字母","delay":200,"direction":"拉丁到中文","main":true,"n":30},
-    {"id":"C-lab","version":"4","path":"丙","source":"latin","target":"zh","host":"lab","state":"刚打过拉丁字母","delay":200,"direction":"拉丁到中文","main":true,"factors":["delay","state","direction"],"n":30},
-    {"id":"A-notepad","version":"4","path":"甲","source":"latin","target":"zh","host":"notepad","state":"刚打过拉丁字母","delay":200,"direction":"拉丁到中文","main":true,"n":30},
-    {"id":"B-notepad","version":"4","path":"乙","source":"latin","target":"zh","host":"notepad","state":"刚打过拉丁字母","delay":200,"direction":"拉丁到中文","main":true,"n":30},
-    {"id":"C-notepad","version":"4","path":"丙","source":"latin","target":"zh","host":"notepad","state":"刚打过拉丁字母","delay":200,"direction":"拉丁到中文","main":true,"n":30},
-    {"id":"A-chromium","version":"4","path":"甲","source":"latin","target":"zh","host":"chromium","state":"刚打过拉丁字母","delay":200,"direction":"拉丁到中文","main":true,"n":30},
-    {"id":"B-chromium","version":"4","path":"乙","source":"latin","target":"zh","host":"chromium","state":"刚打过拉丁字母","delay":200,"direction":"拉丁到中文","main":true,"n":30},
-    {"id":"C-chromium","version":"4","path":"丙","source":"latin","target":"zh","host":"chromium","state":"刚打过拉丁字母","delay":200,"direction":"拉丁到中文","main":true,"n":30},
-    {"id":"A-vscode","version":"4","path":"甲","source":"latin","target":"zh","host":"vscode","state":"刚打过拉丁字母","delay":200,"direction":"拉丁到中文","main":true,"n":30},
-    {"id":"B-vscode","version":"4","path":"乙","source":"latin","target":"zh","host":"vscode","state":"刚打过拉丁字母","delay":200,"direction":"拉丁到中文","main":true,"n":30},
-    {"id":"C-vscode","version":"4","path":"丙","source":"latin","target":"zh","host":"vscode","state":"刚打过拉丁字母","delay":200,"direction":"拉丁到中文","main":true,"n":30},
-    {"id":"A-terminal","version":"4","path":"甲","source":"latin","target":"zh","host":"terminal","state":"刚打过拉丁字母","delay":200,"direction":"拉丁到中文","main":true,"n":30},
-    {"id":"B-terminal","version":"4","path":"乙","source":"latin","target":"zh","host":"terminal","state":"刚打过拉丁字母","delay":200,"direction":"拉丁到中文","main":true,"n":30},
-    {"id":"C-terminal","version":"4","path":"丙","source":"latin","target":"zh","host":"terminal","state":"刚打过拉丁字母","delay":200,"direction":"拉丁到中文","main":true,"n":30},
-    {"id":"C-lab-0ms","version":"4","path":"丙","source":"latin","target":"zh","host":"lab","state":"刚打过拉丁字母","delay":0,"direction":"拉丁到中文","factors":["delay"],"n":30},
-    {"id":"C-lab-50ms","version":"4","path":"丙","source":"latin","target":"zh","host":"lab","state":"刚打过拉丁字母","delay":50,"direction":"拉丁到中文","factors":["delay"],"n":30},
-    {"id":"C-lab-500ms","version":"4","path":"丙","source":"latin","target":"zh","host":"lab","state":"刚打过拉丁字母","delay":500,"direction":"拉丁到中文","factors":["delay"],"n":30},
-    {"id":"C-lab-fresh","version":"4","path":"丙","source":"latin","target":"zh","host":"lab","state":"没打过","delay":200,"direction":"拉丁到中文","factors":["state"],"n":30},
-    {"id":"C-lab-english-mode","version":"4","path":"丙","source":"latin","target":"zh","host":"lab","state":"输入法停在内部英文模式","delay":200,"direction":"拉丁到中文","factors":["state"],"n":30},
-    {"id":"C-lab-zh-latin","version":"4","path":"丙","source":"zh","target":"latin","host":"lab","state":"刚打过拉丁字母","delay":200,"direction":"中文到拉丁","factors":["direction"],"n":30},
-    {"id":"C-lab-latin-ja","version":"4","path":"丙","source":"latin","target":"ja","host":"lab","state":"刚打过拉丁字母","delay":200,"direction":"拉丁到日文","factors":["direction"],"n":30},
-    {"id":"C-lab-latin-ru","version":"4","path":"丙","source":"latin","target":"ru","host":"lab","state":"刚打过拉丁字母","delay":200,"direction":"拉丁到俄文","factors":["direction"],"n":30}
+    {"id":"A-lab","version":"5","path":"甲","source":"latin","target":"zh","host":"lab","state":"刚打过拉丁字母","delay":200,"direction":"拉丁到中文","main":true,"n":30},
+    {"id":"B-lab","version":"5","path":"乙","source":"latin","target":"zh","host":"lab","state":"刚打过拉丁字母","delay":200,"direction":"拉丁到中文","main":true,"n":30},
+    {"id":"C-lab","version":"5","path":"丙","source":"latin","target":"zh","host":"lab","state":"刚打过拉丁字母","delay":200,"direction":"拉丁到中文","main":true,"factors":["delay","state","direction"],"n":30},
+    {"id":"A-notepad","version":"5","path":"甲","source":"latin","target":"zh","host":"notepad","state":"刚打过拉丁字母","delay":200,"direction":"拉丁到中文","main":true,"n":30},
+    {"id":"B-notepad","version":"5","path":"乙","source":"latin","target":"zh","host":"notepad","state":"刚打过拉丁字母","delay":200,"direction":"拉丁到中文","main":true,"n":30},
+    {"id":"C-notepad","version":"5","path":"丙","source":"latin","target":"zh","host":"notepad","state":"刚打过拉丁字母","delay":200,"direction":"拉丁到中文","main":true,"n":30},
+    {"id":"A-chromium","version":"5","path":"甲","source":"latin","target":"zh","host":"chromium","state":"刚打过拉丁字母","delay":200,"direction":"拉丁到中文","main":true,"n":30},
+    {"id":"B-chromium","version":"5","path":"乙","source":"latin","target":"zh","host":"chromium","state":"刚打过拉丁字母","delay":200,"direction":"拉丁到中文","main":true,"n":30},
+    {"id":"C-chromium","version":"5","path":"丙","source":"latin","target":"zh","host":"chromium","state":"刚打过拉丁字母","delay":200,"direction":"拉丁到中文","main":true,"n":30},
+    {"id":"A-vscode","version":"5","path":"甲","source":"latin","target":"zh","host":"vscode","state":"刚打过拉丁字母","delay":200,"direction":"拉丁到中文","main":true,"n":30},
+    {"id":"B-vscode","version":"5","path":"乙","source":"latin","target":"zh","host":"vscode","state":"刚打过拉丁字母","delay":200,"direction":"拉丁到中文","main":true,"n":30},
+    {"id":"C-vscode","version":"5","path":"丙","source":"latin","target":"zh","host":"vscode","state":"刚打过拉丁字母","delay":200,"direction":"拉丁到中文","main":true,"n":30},
+    {"id":"A-terminal","version":"5","path":"甲","source":"latin","target":"zh","host":"terminal","state":"刚打过拉丁字母","delay":200,"direction":"拉丁到中文","main":true,"n":30},
+    {"id":"B-terminal","version":"5","path":"乙","source":"latin","target":"zh","host":"terminal","state":"刚打过拉丁字母","delay":200,"direction":"拉丁到中文","main":true,"n":30},
+    {"id":"C-terminal","version":"5","path":"丙","source":"latin","target":"zh","host":"terminal","state":"刚打过拉丁字母","delay":200,"direction":"拉丁到中文","main":true,"n":30},
+    {"id":"C-lab-0ms","version":"5","path":"丙","source":"latin","target":"zh","host":"lab","state":"刚打过拉丁字母","delay":0,"direction":"拉丁到中文","factors":["delay"],"n":30},
+    {"id":"C-lab-50ms","version":"5","path":"丙","source":"latin","target":"zh","host":"lab","state":"刚打过拉丁字母","delay":50,"direction":"拉丁到中文","factors":["delay"],"n":30},
+    {"id":"C-lab-500ms","version":"5","path":"丙","source":"latin","target":"zh","host":"lab","state":"刚打过拉丁字母","delay":500,"direction":"拉丁到中文","factors":["delay"],"n":30},
+    {"id":"C-lab-fresh","version":"5","path":"丙","source":"latin","target":"zh","host":"lab","state":"没打过","delay":200,"direction":"拉丁到中文","factors":["state"],"n":30},
+    {"id":"C-lab-english-mode","version":"5","path":"丙","source":"latin","target":"zh","host":"lab","state":"输入法停在内部英文模式","delay":200,"direction":"拉丁到中文","factors":["state"],"n":30},
+    {"id":"C-lab-zh-latin","version":"5","path":"丙","source":"zh","target":"latin","host":"lab","state":"刚打过拉丁字母","delay":200,"direction":"中文到拉丁","factors":["direction"],"n":30},
+    {"id":"C-lab-latin-ja","version":"5","path":"丙","source":"latin","target":"ja","host":"lab","state":"刚打过拉丁字母","delay":200,"direction":"拉丁到日文","factors":["direction"],"n":30},
+    {"id":"C-lab-latin-ru","version":"5","path":"丙","source":"latin","target":"ru","host":"lab","state":"刚打过拉丁字母","delay":200,"direction":"拉丁到俄文","factors":["direction"],"n":30}
   ]
 }
 ```

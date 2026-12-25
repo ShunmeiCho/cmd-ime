@@ -32,6 +32,20 @@ pub struct Commit {
     pub evidence: String,
 }
 
+/// Why the test document cannot be asked.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Unread {
+    /// Something else turned out to have the focus, even if only for that moment.
+    Focus(String),
+    Failed(String),
+}
+
+impl From<String> for Unread {
+    fn from(why: String) -> Unread {
+        Unread::Failed(why)
+    }
+}
+
 pub trait Desk {
     /// The time of day when the run began, plus a clock that is never set.
     fn now(&mut self) -> Stamp;
@@ -52,9 +66,9 @@ pub trait Desk {
     /// The state of the target thread, and the numbers behind its mode where there are any.
     fn state(&mut self) -> (Reading, Option<Value>);
     /// The whole test document.
-    fn read(&mut self) -> Result<String, String>;
+    fn read(&mut self) -> Result<String, Unread>;
     /// None for an application that does not say.
-    fn commit(&mut self) -> Option<Commit>;
+    fn commit(&mut self) -> Result<Option<Commit>, Unread>;
     /// Composition messages since the last call; None for an application that does not report them.
     fn composition(&mut self) -> Option<Vec<Value>>;
     /// Replaces the text field by one that was never typed into.
@@ -160,10 +174,16 @@ impl Run<'_> {
 
     /// Stops for a person first, then for a lost focus. Nothing is pressed without passing here.
     fn check(&mut self, step: &str, depth: Depth) -> Result<(), Halt> {
+        self.look(step, depth, None)
+    }
+
+    /// A focus that was found elsewhere counts as lost, also when it is back by now.
+    fn look(&mut self, step: &str, depth: Depth, found: Option<String>) -> Result<(), Halt> {
         if let Some(why) = self.desk.human() {
             return Err(Halt::Human(why));
         }
         let Focus { window, control, document, problem } = self.desk.focus(depth);
+        let problem = found.or(problem);
         let time = Some(self.desk.now());
         let check = FocusCheck {
             step: Some(step.into()),
@@ -179,6 +199,20 @@ impl Run<'_> {
             None => Ok(()),
             Some(why) => Err(Halt::Focus(Box::new(self.raw.clone()), why)),
         }
+    }
+
+    /// What the document answered; None when it could not be asked.
+    fn answer<T>(&mut self, step: &str, answer: Result<T, Unread>) -> Result<Option<T>, Halt> {
+        match answer {
+            Ok(value) => Ok(Some(value)),
+            Err(Unread::Failed(_)) => Ok(None),
+            Err(Unread::Focus(why)) => self.look(step, Depth::Quick, Some(why)).map(|()| None),
+        }
+    }
+
+    fn read(&mut self, step: &str) -> Result<Option<String>, Halt> {
+        let answer = self.desk.read();
+        self.answer(step, answer)
     }
 
     fn wait_until(&mut self, step: &str, until: Stamp) -> Result<(), Halt> {
@@ -222,7 +256,7 @@ impl Run<'_> {
         }
         self.wait("prepare", PREPARE_US)?;
 
-        let Ok(mut document) = self.desk.read() else { return Ok(None) };
+        let Some(mut document) = self.read("prepare")? else { return Ok(None) };
         let mut good = true;
         if !preset && self.trial.start != Start::Fresh {
             let source = &self.protocol.sources[source];
@@ -248,7 +282,7 @@ impl Run<'_> {
     fn watch_baseline(&mut self, before: &str, wanted: &str) -> Result<Option<String>, Halt> {
         let until = self.desk.now().after(u64::from(self.protocol.settle.timeout_ms) * 1000);
         loop {
-            let added = self.added(before);
+            let added = self.added("baseline", before)?;
             let done = added.as_deref().map(normalise).as_deref() == Some(wanted);
             if done || self.desk.now() >= until {
                 return Ok(added);
@@ -257,8 +291,8 @@ impl Run<'_> {
         }
     }
 
-    fn added(&mut self, before: &str) -> Option<String> {
-        self.desk.read().ok()?.strip_prefix(before).map(str::to_string)
+    fn added(&mut self, step: &str, before: &str) -> Result<Option<String>, Halt> {
+        Ok(self.read(step)?.and_then(|document| document.strip_prefix(before).map(str::to_string)))
     }
 
     fn gap(&self) -> u64 {
@@ -314,10 +348,14 @@ impl Run<'_> {
                 None => (not_yet("the text did not settle"), late),
                 // A host may hold back what is being composed, so its word does not count here.
                 Some("") => (not_yet("there is no text"), late),
-                Some(text) => match self.desk.commit() {
-                    Some(commit) => (commit, late),
-                    None => (self.press_enter(before, text)?, true),
-                },
+                Some(text) => {
+                    let said = self.desk.commit();
+                    match self.answer("read", said)? {
+                        Some(Some(commit)) => (commit, late),
+                        Some(None) => (self.press_enter(before, text)?, true),
+                        None => (not_yet("the application did not answer"), late),
+                    }
+                }
             };
             if confirmed || last {
                 self.raw.stable = Some(settled.is_some());
@@ -331,15 +369,16 @@ impl Run<'_> {
 
     fn next_read(&mut self, step: &str, before: &str) -> Result<ReadBack, Halt> {
         self.wait(step, u64::from(self.protocol.settle.poll_ms) * 1000)?;
-        let text = self.added(before);
+        let text = self.added(step, before)?;
         Ok(ReadBack { time: self.desk.now(), ok: text.is_some(), text: text.unwrap_or_default() })
     }
 
     /// Asks an application that does not say whether it still composes: only committed text lets the
     /// Enter key through to it.
     fn press_enter(&mut self, before: &str, text: &str) -> Result<Commit, Halt> {
-        let (_, pressed, _) = self.press("enter", "confirm")?;
+        let (_, pressed, injected) = self.press("enter", "confirm")?;
         self.raw.enter_time = Some(pressed);
+        self.raw.enter_events = Some(injected);
         let until = pressed.after(u64::from(self.protocol.settle.timeout_ms) * 1000);
         loop {
             let read = self.next_read("confirm", before)?;

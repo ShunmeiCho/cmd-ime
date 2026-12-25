@@ -2,7 +2,7 @@ mod common;
 
 use common::mock::{Event, Mock, Thief};
 use common::{pinyin_pair, protocol};
-use lab::engine::{Depth, Halt, Trial, attempt, series};
+use lab::engine::{Depth, Halt, Trial, Unread, attempt, series};
 use lab::judge::{Expect, judge};
 use lab::model::{Path, Raw, Start, TextResult};
 use lab::protocol::Protocol;
@@ -84,6 +84,26 @@ fn j03_no_key_is_pressed_after_the_focus_changed_at_any_step() {
                 assert_eq!(verdict(&protocol, &trial, &raw), TextResult::Invalid);
                 assert!(thief == Thief::Field || desk.checks == at + 1, "it stopped at the first failed check: {what}");
             }
+        }
+    }
+}
+
+#[test]
+fn j03_a_focus_that_was_away_only_while_the_document_was_asked_ends_the_run_too() {
+    let protocol = protocol();
+    for (desk, trial) in situations(&protocol) {
+        let mut whole = desk.clone();
+        attempt(&mut whole, &protocol, &trial).expect("nothing interferes");
+        for at in 1..=whole.asked {
+            let mut desk = Mock { no_answer_at: Some((at, Unread::Focus("another field".into()))), ..desk.clone() };
+            let halted = attempt(&mut desk, &protocol, &trial);
+            let lost = desk.log.iter().position(|event| *event == Event::Lost).unwrap();
+            let what = format!("{:?} {:?} question {at}: {:?}", trial.path, trial.start, desk.log);
+            assert_eq!(desk.presses_after(lost), 0, "{what}");
+            let Err(Halt::Focus(raw, why)) = halted else { panic!("it went on: {what}") };
+            assert_eq!(why, "another field");
+            assert_eq!(raw.focus.as_ref().unwrap().last().unwrap().why.as_ref(), Some(&why));
+            assert_eq!(verdict(&protocol, &trial, &raw), TextResult::Invalid);
         }
     }
 }

@@ -19,7 +19,7 @@ use super::{apps, input, pump_messages};
 use crate::batch::{Bench, Blocked};
 use crate::care::Snapshot;
 use crate::clock::Stamp;
-use crate::engine::{Commit, Depth, Desk, Focus};
+use crate::engine::{Commit, Depth, Desk, Focus, Unread};
 use crate::model::{Call, PERMISSION_NOT_ABOVE, PERMISSION_TARGET_ABOVE, Path, Reading, SourceKind, known, reading};
 use crate::protocol::{OWN, Protocol};
 
@@ -127,9 +127,9 @@ impl Machine {
     fn is_active(&mut self, profile: &Profile) -> bool {
         let (state, _) = self.state();
         let same_layout = profile.hkl.map(hkl_text).as_deref() == known(&state, "hkl");
-        // Only the own window can tell two text services of one language apart.
-        let same_service = !profile.is_tip || self.host != OWN || known(&state, "tsf") == Some(&profile.id);
-        same_layout && same_service
+        // A layout and the text services on it look the same from outside; the own window knows.
+        let same_source = self.host != OWN || known(&state, "tsf") == Some(&profile.id);
+        same_layout && same_source
     }
 
     /// Reads which input source is active and makes sure that it could be put back. Switches nothing.
@@ -137,9 +137,8 @@ impl Machine {
         self.enter(OWN, None)?;
         wait(Duration::from_millis(500));
         let (now, _) = self.state();
-        let value = |key: &str| known(&now, key).map(str::to_string);
-        let snapshot = Snapshot { source: value("tsf"), hkl: value("hkl"), modes: BTreeMap::new() };
-        snapshot.before(&self.profiles)?;
+        let snapshot = Snapshot { source: known(&now, "tsf").map(str::to_string), modes: BTreeMap::new() };
+        self.source_before(&snapshot)?;
         Ok(snapshot)
     }
 
@@ -160,8 +159,12 @@ impl Machine {
         services.filter_map(|source| self.profile_by_id(&source.id)).collect()
     }
 
+    fn source_before(&self, snapshot: &Snapshot) -> Result<Profile, String> {
+        snapshot.before(&self.profiles, |profile| &profile.id).cloned()
+    }
+
     fn back_to(&mut self, snapshot: &Snapshot) -> Result<(), String> {
-        let profile = snapshot.before(&self.profiles)?.clone();
+        let profile = self.source_before(snapshot)?;
         self.select_profile(&profile)
     }
 
@@ -181,7 +184,7 @@ impl Machine {
 
     /// Without a window in front the source can still be set for the whole session.
     fn back_from_behind(&mut self, snapshot: &Snapshot) -> Result<(), String> {
-        let profile = snapshot.before(&self.profiles)?.clone();
+        let profile = self.source_before(snapshot)?;
         let _ = self.sources.activate(&profile);
         let is_back = || (layout_of(owner(foreground()).0) == profile.hkl).then_some(());
         wait_for(Duration::from_secs(2), is_back)
@@ -338,15 +341,14 @@ impl Desk for Machine {
         (reading(layout_of(thread).map(hkl_text), None, None), None)
     }
 
-    fn read(&mut self) -> Result<String, String> {
-        let document = self.documents.get_mut(&self.host).ok_or("no test document is open")?;
+    fn read(&mut self) -> Result<String, Unread> {
+        let document = self.documents.get_mut(&self.host).ok_or_else(|| "no test document is open".to_string())?;
         document.read(&self.uia)
     }
 
-    fn commit(&mut self) -> Option<Commit> {
-        let no_document = || Some((false, "no document"));
-        let said = self.document().map_or_else(|_| no_document(), Document::commit);
-        said.map(|(confirmed, evidence)| Commit { confirmed, evidence: evidence.into() })
+    fn commit(&mut self) -> Result<Option<Commit>, Unread> {
+        let said = self.document()?.commit()?;
+        Ok(said.map(|(confirmed, evidence)| Commit { confirmed, evidence: evidence.into() }))
     }
 
     fn composition(&mut self) -> Option<Vec<Value>> {

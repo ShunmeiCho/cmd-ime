@@ -249,6 +249,27 @@ fn a_batch_stops_between_attempts_when_its_time_is_up() {
 }
 
 #[test]
+fn j04_time_that_is_up_does_not_hide_a_cell_that_was_left_behind() {
+    let shut = || [("notepad".to_string(), Blocked::Unavailable("already running".into()))].into();
+    let mut desk = Mock { source: "latin".into(), shut: shut(), ..Mock::default() };
+    let (ended, lines) = go(&mut desk, &[job("A-notepad", 5), job("C-lab", 30)], Stamp(6_000_000));
+    assert!((1..30).contains(&lines.started().len()), "the time was up");
+    assert_eq!(ended, Ended::Incomplete(vec!["A-notepad".into()]));
+
+    // Given up after bad attempts instead of skipped.
+    let mut desk = Mock { source: "latin".into(), deaf_to: Some("zh".into()), ..Mock::default() };
+    let nearly = Job { bad_in_a_row: 19, ..job("back-lab", 30) };
+    let (ended, lines) = go(&mut desk, &[nearly, job("C-lab", 30)], Stamp(30_000_000));
+    assert_eq!((lines.noted("stop_cell").len(), lines.started_in("back-lab")), (1, 1));
+    assert_eq!(ended, Ended::Incomplete(vec!["back-lab".into()]));
+
+    // A person or a lost focus still comes first.
+    let mut desk = Mock { source: "latin".into(), shut: shut(), human_at: Some(60), ..Mock::default() };
+    let (ended, _) = go(&mut desk, &[job("A-notepad", 5), job("C-lab", 30)], NEVER);
+    assert!(matches!(ended, Ended::Human(_)), "{ended:?}");
+}
+
+#[test]
 fn the_plan_asks_for_what_is_missing() {
     let protocol = protocol();
     let mut summary = empty_summary();

@@ -1,5 +1,22 @@
 //! Command line arguments: "--name value", "--switch" and plain words. Unknown ones are refused.
 
+/// The options of a command: those with a value, and the switches. One that belongs to another command
+/// is as wrong as one that nobody knows; it would be ignored, and what was asked for not done.
+fn options(command: &str) -> Option<(&'static [&'static str], &'static [&'static str])> {
+    Some(match command {
+        "report" => (&["--out"], &["--json"]),
+        "env" => (&["--out"], &[]),
+        "selftest" => (&["--machine", "--protocol", "--folder", "--host", "--pair"], &[]),
+        "run" => (
+            &["--machine", "--protocol", "--selftests", "--attempts", "--group", "--host", "--cell", "--minutes"],
+            &["--expand", "--resume"],
+        ),
+        "restore" => (&["--snapshot", "--protocol"], &[]),
+        "interrupted" => (&["--protocol", "--host", "--pair", "--dir", "--second"], &[]),
+        _ => return None,
+    })
+}
+
 #[derive(Debug, Default)]
 pub struct Args {
     values: Vec<(String, String)>,
@@ -8,11 +25,8 @@ pub struct Args {
 }
 
 impl Args {
-    pub fn parse(
-        args: impl IntoIterator<Item = String>,
-        with_value: &[&str],
-        switches: &[&str],
-    ) -> Result<Args, String> {
+    pub fn parse(command: &str, args: impl IntoIterator<Item = String>) -> Result<Args, String> {
+        let (with_value, switches) = options(command).ok_or_else(|| format!("unknown command {command}"))?;
         let mut parsed = Args::default();
         let mut args = args.into_iter();
         while let Some(arg) = args.next() {
@@ -22,7 +36,7 @@ impl Args {
             } else if switches.contains(&arg.as_str()) {
                 parsed.switches.push(arg);
             } else if arg.starts_with("--") {
-                return Err(format!("unknown option {arg}"));
+                return Err(format!("{command} has no option {arg}"));
             } else {
                 parsed.words.push(arg);
             }

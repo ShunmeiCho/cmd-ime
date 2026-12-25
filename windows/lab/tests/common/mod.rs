@@ -186,6 +186,7 @@ pub fn raw_json(text: &str) -> Value {
 pub fn confirmed(mut raw: Value) -> Value {
     let last = raw["reads"].as_array().and_then(|reads| reads.last()).cloned().unwrap_or_default();
     raw["enter_time"] = last["time"].clone();
+    raw["enter_events"] = json!(2);
     raw["after_enter"] = read_at(700, &format!("{}\n", last["text"].as_str().unwrap_or_default()));
     raw
 }

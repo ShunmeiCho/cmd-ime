@@ -198,7 +198,16 @@ struct Progress {
 
 impl Progress {
     fn goes_on(&self) -> bool {
-        self.missing > 0 && self.room > 0 && self.starts_left > 0
+        self.wants_more() && self.starts_left > 0
+    }
+
+    fn wants_more(&self) -> bool {
+        self.missing > 0 && self.room > 0
+    }
+
+    /// No attempt is made any more, although some are wanted.
+    fn left_behind(&self) -> bool {
+        self.wants_more() && self.starts_left == 0
     }
 }
 
@@ -242,6 +251,18 @@ impl Batch<'_> {
                 self.protocol.cell(&job.cell).map(|cell| (cell, left))
             })
             .collect::<Vec<_>>();
+        let ended = self.rounds(&mut todo)?;
+        todo.retain(|(_, progress)| progress.left_behind());
+        let mut short = todo.into_iter().map(|(cell, _)| cell.dims.id.clone()).collect::<Vec<_>>();
+        short.sort_unstable();
+        Ok(match ended {
+            // Time that is up must not hide what no other batch would make up for.
+            Ended::Done | Ended::OutOfTime if !short.is_empty() => Ended::Incomplete(short),
+            ended => ended,
+        })
+    }
+
+    fn rounds(&mut self, todo: &mut [(&Cell, Progress)]) -> Result<Ended, String> {
         while todo.iter().any(|(_, progress)| progress.goes_on()) {
             for (cell, progress) in todo.iter_mut().filter(|(_, progress)| progress.goes_on()) {
                 if let Some(ended) = self.block(cell, progress)? {
@@ -250,10 +271,7 @@ impl Batch<'_> {
             }
             todo.reverse();
         }
-        todo.retain(|(_, progress)| progress.missing > 0 && progress.room > 0);
-        let mut short = todo.into_iter().map(|(cell, _)| cell.dims.id.clone()).collect::<Vec<_>>();
-        short.sort_unstable();
-        Ok(if short.is_empty() { Ended::Done } else { Ended::Incomplete(short) })
+        Ok(Ended::Done)
     }
 
     fn block(&mut self, cell: &Cell, progress: &mut Progress) -> Result<Option<Ended>, String> {

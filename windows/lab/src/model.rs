@@ -295,6 +295,9 @@ pub struct Raw {
     /// When one more Enter key was pressed, in hosts that do not say what is committed.
     #[serde(default, deserialize_with = "lenient", skip_serializing_if = "Option::is_none")]
     pub enter_time: Option<Stamp>,
+    /// How many events of that key were injected; two are the whole key.
+    #[serde(default, deserialize_with = "lenient", skip_serializing_if = "Option::is_none")]
+    pub enter_events: Option<u32>,
     /// What the document held after that key.
     #[serde(default, deserialize_with = "lenient", skip_serializing_if = "Option::is_none")]
     pub after_enter: Option<ReadBack>,

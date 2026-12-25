@@ -8,8 +8,6 @@ use std::path::{Path, PathBuf};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-use crate::clock::Stamp;
-
 type Point = (i32, i32);
 
 /// Watches for a person. One who was noticed once stays noticed, also when the mouse is back where
@@ -60,22 +58,6 @@ impl Held {
     }
 }
 
-/// The program file of a process and when it was started.
-#[derive(Clone, Debug, PartialEq)]
-pub struct Started {
-    pub program: String,
-    pub time: Stamp,
-}
-
-impl Started {
-    /// Only a program of this name that was started after that moment can be one the tool started.
-    /// Windows of any other are left alone, their titles included.
-    pub fn may_be_ours(&self, program: &str, after: Stamp) -> bool {
-        // The start of a process is recorded by a clock that ticks 64 times in a second.
-        self.program.eq_ignore_ascii_case(program) && self.time.after(100_000) >= after
-    }
-}
-
 /// How the folder of every run is called.
 pub const RUN: &str = "cmdime-run-";
 
@@ -116,31 +98,16 @@ impl RunFolder {
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct Snapshot {
     pub source: Option<String>,
-    pub hkl: Option<String>,
     /// Raw mode readings of the text services the protocol uses, by profile id.
     pub modes: BTreeMap<String, Value>,
 }
 
-/// What tells input sources apart.
-pub trait Source {
-    fn id(&self) -> &str;
-    fn hkl(&self) -> Option<String>;
-    /// It is a text service, which shares its layout with others.
-    fn is_service(&self) -> bool;
-}
-
 impl Snapshot {
-    /// The input source to go back to. A guess would be put in place of what the user had, so a
-    /// recorded identity has to be found again, and a layout alone never stands for a text service.
-    pub fn before<'a, S: Source>(&self, sources: &'a [S]) -> Result<&'a S, String> {
-        let (found, what) = match (&self.source, &self.hkl) {
-            (Some(id), _) => (sources.iter().find(|source| source.id().eq_ignore_ascii_case(id)), id),
-            (None, Some(hkl)) => {
-                let same = |source: &&S| !source.is_service() && source.hkl().as_ref() == Some(hkl);
-                (sources.iter().find(same), hkl)
-            }
-            (None, None) => return Err("the input source from before the run is not known".into()),
-        };
-        found.ok_or_else(|| format!("the input source from before the run is not to be found: {what}"))
+    /// The input source to go back to. One that could not be named, or is not to be found again, would
+    /// have to be guessed, and the guess would take the place of what the user had.
+    pub fn before<'a, S>(&self, sources: &'a [S], id: impl Fn(&S) -> &str) -> Result<&'a S, String> {
+        let before = self.source.as_ref().ok_or("the input source from before the run cannot be named")?;
+        let found = sources.iter().find(|source| id(source).eq_ignore_ascii_case(before));
+        found.ok_or_else(|| format!("the input source from before the run is not to be found: {before}"))
     }
 }

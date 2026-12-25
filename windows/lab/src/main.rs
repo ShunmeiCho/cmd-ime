@@ -77,7 +77,7 @@ enum Failure {
 }
 
 fn report(args: Vec<String>) -> Result<i32, Failure> {
-    let args = Args::parse(args, &["--out"], &["--json"]).map_err(Failure::Usage)?;
+    let args = Args::parse("report", args).map_err(Failure::Usage)?;
     let out = args.optional("--out").map_err(Failure::Usage)?;
     let paths = args.words.iter().map(PathBuf::from).collect::<Vec<_>>();
     let (protocol, tests, intake) = match paths.as_slice() {
@@ -153,24 +153,6 @@ mod windows_commands {
 
     use super::Failure;
 
-    const VALUES: [&str; 14] = [
-        "--machine",
-        "--protocol",
-        "--selftests",
-        "--attempts",
-        "--out",
-        "--folder",
-        "--host",
-        "--pair",
-        "--group",
-        "--cell",
-        "--minutes",
-        "--snapshot",
-        "--dir",
-        "--second",
-    ];
-    const SWITCHES: [&str; 2] = ["--expand", "--resume"];
-
     pub fn dispatch(command: &str, args: Vec<String>) -> Result<i32, Failure> {
         // The two helpers take plain words, which may look like anything.
         match (command, args.as_slice()) {
@@ -181,7 +163,10 @@ mod windows_commands {
             ("sink", [out]) => return sink::serve(&PathBuf::from(out)).map(|()| 0).map_err(Failure::Work),
             _ => {}
         }
-        let args = Args::parse(args, &VALUES, &SWITCHES).map_err(Failure::Usage)?;
+        if command.is_empty() {
+            return Err(Failure::Usage("a command is needed".into()));
+        }
+        let args = Args::parse(command, args).map_err(Failure::Usage)?;
         if let Some(word) = args.words.first() {
             return Err(Failure::Usage(format!("unexpected word {word}")));
         }
@@ -209,7 +194,6 @@ mod windows_commands {
                 let second = args.optional("--second").map_err(Failure::Usage)?;
                 interrupted(&job, path(&args, "--dir")?, second).map_err(Failure::Work)
             }
-            "" => Err(Failure::Usage("a command is needed".into())),
             _ => Err(Failure::Usage(format!("unknown command {command}"))),
         }
     }

@@ -3,8 +3,8 @@
 //! The text alone decides whether the switch worked. What the system reported is kept beside it.
 
 use crate::model::{
-    CallResult, FocusCheck, Judged, OffTarget, PERMISSION_TARGET_ABOVE, Path, Raw, ReadBack, Reading, SourceKind,
-    Start, StateResult, TextResult, known,
+    CallResult, FocusCheck, Judged, OffTarget, PERMISSION_NOT_ABOVE, PERMISSION_TARGET_ABOVE, Path, Raw, ReadBack,
+    Reading, SourceKind, Start, StateResult, TextResult, known,
 };
 use crate::protocol::{Pair, Protocol, Settle, says_committed};
 
@@ -114,27 +114,29 @@ fn baseline_failed(raw: &Raw, expect: &Expect) -> bool {
         Start::Typed | Start::LatinMode => {
             raw.baseline_text.as_deref().is_some_and(|text| normalise(text) != expect.baseline_text)
         }
+        // A reading that is not there at all is a missing field and proves no failure.
         Start::Fresh => raw.baseline_state.as_ref().is_some_and(|state| {
-            compare(Some(state), &expect.calibrated.source_state, expect.source_kind) != StateResult::Target
+            let mut there = required(expect.source_kind).iter().filter(|key| state.contains_key(**key));
+            there.any(|key| agree(Some(state), &expect.calibrated.source_state, key) != Some(true))
         }),
     }
 }
 
 fn is_complete(raw: &Raw, expect: &Expect) -> bool {
+    let asked = |state: &Option<Reading>, kind: SourceKind| {
+        state.as_ref().is_some_and(|state| required(kind).iter().all(|key| state.contains_key(*key)))
+    };
     let has_baseline = match (expect.path, expect.start) {
         (Path::Preset, _) => true,
-        (_, Start::Fresh) => raw.baseline_state.is_some(),
+        (_, Start::Fresh) => asked(&raw.baseline_state, expect.source_kind),
         _ => raw.baseline_text.is_some(),
-    };
-    let asked = |state: &Option<Reading>| {
-        state.as_ref().is_some_and(|state| required(expect.target_kind).iter().all(|key| state.contains_key(*key)))
     };
     let keys = expect.pair.scan_codes();
     has_baseline
-        && raw.permission.is_some()
+        && raw.permission.as_deref() == Some(PERMISSION_NOT_ABOVE)
         && raw.returns.is_some()
-        && asked(&raw.pre)
-        && asked(&raw.post)
+        && asked(&raw.pre, expect.target_kind)
+        && asked(&raw.post, expect.target_kind)
         && raw.scancodes.as_ref() == Some(&keys)
         && raw.expected_events == Some(2 * keys.len() as u32)
         && raw.injected_events.is_some()
@@ -154,20 +156,35 @@ fn is_first_key_leak(text: &str, expect: &Expect) -> bool {
     }
 }
 
-/// The Enter key pressed once the text had settled added a line break and nothing else, while there
-/// was time. An open composition takes that key for itself.
+/// What the document held after the extra Enter key, and how long after. None unless the whole key was
+/// injected, once the text had settled, and the document could be read then: anything less proves
+/// nothing, neither that a line began nor that none did.
+fn after_enter(raw: &Raw) -> Option<(String, u64)> {
+    let (pressed, read) = (raw.enter_time?, raw.after_enter.as_ref()?);
+    let settled = raw.reads.as_ref()?.last()?.time <= pressed;
+    let proves = settled && raw.enter_events == Some(2) && read.ok && pressed <= read.time;
+    proves.then(|| (normalise(&read.text), read.time.since(pressed)))
+}
+
+/// The Enter key added a line break and nothing else, while there was time. An open composition takes
+/// that key for itself.
 pub fn starts_new_line(raw: &Raw, text: &str, settle: &Settle) -> bool {
-    let (Some(pressed), Some(read)) = (raw.enter_time, &raw.after_enter) else { return false };
-    let settled = raw.reads.iter().flatten().last().is_some_and(|last| last.time <= pressed);
-    let in_time = pressed <= read.time && read.time.since(pressed) <= u64::from(settle.timeout_ms) * 1000;
-    settled && in_time && read.ok && normalise(&read.text) == format!("{text}\n")
+    let limit = u64::from(settle.timeout_ms) * 1000;
+    after_enter(raw).is_some_and(|(held, waited)| waited <= limit && held == format!("{text}\n"))
 }
 
 /// The Enter key had all its time, and no line began: the input method kept it.
-pub fn keeps_enter(raw: &Raw, settle: &Settle) -> bool {
-    let (Some(pressed), Some(read)) = (raw.enter_time, &raw.after_enter) else { return false };
-    let waited = read.time.since(pressed) >= u64::from(settle.timeout_ms) * 1000;
-    waited && read.ok && !normalise(&read.text).ends_with('\n')
+fn keeps_enter(raw: &Raw, settle: &Settle) -> bool {
+    let limit = u64::from(settle.timeout_ms) * 1000;
+    after_enter(raw).is_some_and(|(held, waited)| waited >= limit && !held.ends_with('\n'))
+}
+
+/// Settled text that was found not to be committed, and nothing else about the attempt is in doubt.
+pub fn waits_for_commit(raw: &Raw, expect: &Expect) -> bool {
+    raw.committed == Some(false)
+        && is_complete(raw, expect)
+        && settled_text(raw, expect.settle).is_some()
+        && (says_committed(expect.host) || keeps_enter(raw, expect.settle))
 }
 
 /// The text once it stopped changing: the same in enough reads at the end, over enough time. None

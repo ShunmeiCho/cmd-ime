@@ -4,7 +4,7 @@ use std::collections::BTreeMap;
 
 use lab::batch::Blocked;
 use lab::clock::Stamp;
-use lab::engine::{Commit, Depth, Desk, Focus};
+use lab::engine::{Commit, Depth, Desk, Focus, Unread};
 use lab::model::{Call, PERMISSION_NOT_ABOVE, Path, Reading, reading};
 use serde_json::{Value, json};
 
@@ -45,6 +45,9 @@ pub struct Mock {
     /// The focus is gone after so many checks.
     pub lose_focus_at: Option<usize>,
     pub thief: Thief,
+    /// This question to the document gets no answer, and afterwards everything is as before.
+    pub no_answer_at: Option<(usize, Unread)>,
+    pub asked: usize,
     pub human_at: Option<usize>,
     pub asked_human: usize,
     pub log: Vec<Event>,
@@ -58,6 +61,8 @@ pub struct Mock {
     pub late_submit_us: u64,
     /// The Enter key after the probe does.
     pub late_enter_us: u64,
+    /// The Enter key after the probe is not injected.
+    pub swallows_enter: bool,
     /// Something else goes on writing into the document after the switch.
     pub restless: bool,
     pub waiting: Vec<(Stamp, u16)>,
@@ -121,6 +126,17 @@ impl Mock {
         }
     }
 
+    fn ask(&mut self) -> Result<(), Unread> {
+        self.asked += 1;
+        let Some((_, why)) = self.no_answer_at.clone().filter(|(at, _)| *at == self.asked) else {
+            return Ok(());
+        };
+        if let Unread::Focus(_) = why {
+            self.log.push(Event::Lost);
+        }
+        Err(why)
+    }
+
     pub fn presses_after(&self, index: usize) -> usize {
         self.log[index..].iter().filter(|event| matches!(event, Event::Press(_))).count()
     }
@@ -166,6 +182,9 @@ impl Desk for Mock {
         self.log.push(Event::Press(scan));
         // Only the probe is late; the baseline was typed before the switch.
         let probing = self.log.iter().any(|event| matches!(event, Event::Switch(_)));
+        if probing && scan == 0x1c && self.swallows_enter {
+            return 0;
+        }
         let late = match scan {
             0x39 => self.late_us.max(self.late_submit_us),
             0x1c => self.late_us.max(self.late_enter_us),
@@ -210,18 +229,20 @@ impl Desk for Mock {
         };
         (state, Some(json!(1)))
     }
-    fn read(&mut self) -> Result<String, String> {
+    fn read(&mut self) -> Result<String, Unread> {
         self.catch_up();
+        self.ask()?;
         if self.restless && self.log.iter().any(|event| matches!(event, Event::Switch(_))) {
             self.document.push('.');
         }
         let shown = if self.holds_back { "" } else { &self.composing };
         Ok(format!("{}{shown}", self.document))
     }
-    fn commit(&mut self) -> Option<Commit> {
+    fn commit(&mut self) -> Result<Option<Commit>, Unread> {
         self.catch_up();
-        (!self.silent)
-            .then(|| Commit { confirmed: self.holds_back || self.composing.is_empty(), evidence: "mock".into() })
+        self.ask()?;
+        let confirmed = self.holds_back || self.composing.is_empty();
+        Ok((!self.silent).then(|| Commit { confirmed, evidence: "mock".into() }))
     }
     fn composition(&mut self) -> Option<Vec<Value>> {
         Some(std::mem::take(&mut self.messages))

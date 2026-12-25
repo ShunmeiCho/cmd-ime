@@ -1,5 +1,5 @@
-//! Finding our own windows and checking that they still have the focus. Of windows of other programs
-//! only handle, class and process are looked at; their titles and contents are not read.
+//! Finding our own windows and checking that they still have the focus. Of other windows only handle,
+//! class and process are looked at; their titles and contents are not read.
 
 use std::time::{Duration, Instant};
 
@@ -12,41 +12,34 @@ use windows::Win32::UI::WindowsAndMessaging::{
 };
 use windows::core::{BOOL, PCWSTR};
 
-use super::session::started;
+use super::uia::Uia;
 use super::{input, pump_messages, wide};
-use crate::clock::Stamp;
 
-/// What was there at some moment, to tell what came later.
-pub struct Before {
-    windows: Vec<HWND>,
-    time: Stamp,
-}
+/// The windows that were there at some moment, to tell which ones came later.
+pub struct Before(Vec<HWND>);
 
 impl Before {
     pub fn now() -> Before {
-        Before { windows: visible_windows(), time: Stamp::now() }
+        Before(visible_windows())
     }
 
     pub fn had(&self, class: &str) -> bool {
-        self.windows.iter().any(|hwnd| class_of(*hwnd) == class)
+        self.0.iter().any(|hwnd| class_of(*hwnd) == class)
     }
 
     fn new_ones(&self, class: &str) -> impl Iterator<Item = HWND> {
-        visible_windows().into_iter().filter(move |hwnd| !self.windows.contains(hwnd) && class_of(*hwnd) == class)
+        visible_windows().into_iter().filter(move |hwnd| !self.0.contains(hwnd) && class_of(*hwnd) == class)
     }
 
-    /// The window with this mark in its title, among those of this program that came later. The title
-    /// is read only after the process turned out to be one that was started since.
-    pub fn new_window(&self, class: &str, program: &str, mark: &str) -> Option<HWND> {
-        let ours = |hwnd: &HWND| started(owner(*hwnd).1).is_some_and(|start| start.may_be_ours(program, self.time));
-        self.new_ones(class).filter(ours).find(|hwnd| title_of(*hwnd).contains(mark))
+    /// The window with this mark in its title, among those that came later. Nothing else on the machine
+    /// has the mark, so whatever shows it is ours.
+    pub fn new_window(&self, uia: &Uia, class: &str, mark: &str) -> Option<HWND> {
+        self.new_ones(class).find(|hwnd| uia.is_named(*hwnd, mark))
     }
 
-    /// How many windows of this class came later, and how many of them are of that program.
-    pub fn count(&self, class: &str, program: &str) -> (usize, usize) {
-        let new = self.new_ones(class).map(|hwnd| started(owner(hwnd).1)).collect::<Vec<_>>();
-        let ours = new.iter().flatten().filter(|start| start.may_be_ours(program, self.time)).count();
-        (new.len(), ours)
+    /// How many windows of this class came later.
+    pub fn count(&self, class: &str) -> usize {
+        self.new_ones(class).count()
     }
 }
 

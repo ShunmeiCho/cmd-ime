@@ -40,7 +40,8 @@ fn unsubmitted(host: &str) -> Value {
         row["scancodes"].as_array_mut().unwrap().pop();
         row["committed"] = json!(false);
         if host == "notepad" {
-            (row["enter_time"], row["after_enter"]) = (after_commit(500), read_at(3500, "nihao"));
+            (row["enter_time"], row["enter_events"]) = (after_commit(500), json!(2));
+            row["after_enter"] = read_at(3500, "nihao");
         }
     }
     group
@@ -329,6 +330,44 @@ fn j04_an_enter_key_nobody_saw_the_effect_of_calibrates_nothing() {
     assert!(evaluate(&|row| row["after_enter"] = json!(null)).is_err(), "it was never read");
     assert!(evaluate(&|row| row["after_enter"] = read_at(3499, "nihao")).is_err(), "it could still have come");
     assert!(evaluate(&|row| row["after_enter"] = read_at(3600, "nihao\n")).is_err(), "it came, only late");
+    for events in [json!(0), json!(1), json!(null), json!("2")] {
+        assert!(evaluate(&|row| row["enter_events"] = events.clone()).is_err(), "injected: {events}");
+    }
+    // The last read was 500 ms after the last letter.
+    let early = |row: &mut Value| row["enter_time"] = after_commit(499);
+    assert!(evaluate(&early).is_err(), "it was pressed before the letters had settled");
+}
+
+#[test]
+fn j04_letters_that_waited_count_only_with_every_raw_field() {
+    for (index, host) in ["lab", "notepad"].into_iter().enumerate() {
+        let evaluate = |edit: &dyn Fn(&mut Value)| {
+            let mut calibration = selftest_json()["calibrations"][index].take();
+            edit(&mut calibration["unsubmitted"]["trials"][1]);
+            serde_json::from_value::<Calibration>(calibration).unwrap().evaluate(&protocol())
+        };
+        assert!(evaluate(&|_| {}).is_ok());
+        for key in [
+            "permission",
+            "focus",
+            "returns",
+            "pre",
+            "post",
+            "scancodes",
+            "expected_events",
+            "injected_events",
+            "submit_time",
+            "reads",
+            "stable",
+            "committed",
+            "commit_evidence",
+        ] {
+            assert!(evaluate(&|row| row[key] = json!(null)).is_err(), "{host}: no {key}");
+        }
+        assert!(evaluate(&|row| row["scancodes"][0] = json!(0x32)).is_err(), "{host}: another key");
+        assert!(evaluate(&|row| row["scancodes"][4] = json!(0x39)).is_err(), "{host}: the commit key");
+        assert!(evaluate(&|row| row["pre"] = json!({"hkl": "0x08040804"})).is_err(), "{host}: a state half recorded");
+    }
 }
 
 #[test]

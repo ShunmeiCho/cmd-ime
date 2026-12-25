@@ -3,9 +3,9 @@
 use serde::{Deserialize, Serialize};
 
 use crate::clock::Stamp;
-use crate::judge::{Calibrated, Expect, judge, keeps_enter, settled_text};
+use crate::judge::{Calibrated, Expect, judge, settled_text, waits_for_commit};
 use crate::model::{Judged, Path, Raw, Reading, SourceKind, Start, TextResult, UNREAD, known, reading};
-use crate::protocol::{HOSTS, Pair, Protocol, readback, says_committed};
+use crate::protocol::{HOSTS, Pair, Protocol, readback};
 
 /// Attempts in each of the two required groups.
 pub const GROUP: usize = 10;
@@ -173,14 +173,12 @@ impl Calibration {
     /// Letters that wait for the commit key were not taken for typed text.
     fn check_unsubmitted(&self, protocol: &Protocol, pair: &Pair) -> Result<(), String> {
         let group = self.unsubmitted.as_ref().ok_or("nothing was typed without the commit key")?;
-        let judged = group.judged(protocol, Path::Preset, &self.host, &without_commit_key(pair))?;
+        let open = without_commit_key(pair);
+        let judged = group.judged(protocol, Path::Preset, &self.host, &open)?;
+        let expect = group_expect(protocol, Path::Preset, &self.host, &open);
         let noticed = group.trials.iter().zip(&judged).filter(|(trial, judged)| match judged.text {
             TextResult::Empty => true,
-            TextResult::Undecided => {
-                trial.raw.committed == Some(false)
-                    && settled_text(&trial.raw, &protocol.settle).is_some()
-                    && (says_committed(&self.host) || keeps_enter(&trial.raw, &protocol.settle))
-            }
+            TextResult::Undecided => waits_for_commit(&trial.raw, &expect),
             _ => false,
         });
         match noticed.count() {

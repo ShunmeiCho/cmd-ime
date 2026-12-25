@@ -6,8 +6,9 @@ use windows::Win32::System::Ole::{SafeArrayDestroy, SafeArrayGetElement, SafeArr
 use windows::Win32::System::Variant::VARIANT;
 use windows::Win32::UI::Accessibility::{
     CUIAutomation8, IUIAutomation, IUIAutomation2, IUIAutomationElement, IUIAutomationInvokePattern,
-    IUIAutomationTextPattern, IUIAutomationValuePattern, TreeScope_Descendants, UIA_AutomationIdPropertyId,
-    UIA_InvokePatternId, UIA_TextPatternId, UIA_ValuePatternId,
+    IUIAutomationTextPattern, IUIAutomationValuePattern, PropertyConditionFlags_MatchSubstring, TreeScope_Descendants,
+    TreeScope_Element, UIA_AutomationIdPropertyId, UIA_InvokePatternId, UIA_NamePropertyId, UIA_TextPatternId,
+    UIA_ValuePatternId,
 };
 use windows::core::{BSTR, Interface};
 
@@ -65,6 +66,23 @@ impl Uia {
             }
         }
         None
+    }
+
+    /// Whether the title of a window contains this text. The system compares and says yes or no; the
+    /// title of a window that is not ours never comes into this program.
+    pub fn is_named(&self, window: HWND, part: &str) -> bool {
+        let part = VARIANT::from(BSTR::from(part));
+        // SAFETY: the handle may be stale, which only makes this fail.
+        unsafe {
+            let condition = self.automation.CreatePropertyConditionEx(
+                UIA_NamePropertyId,
+                &part,
+                PropertyConditionFlags_MatchSubstring,
+            );
+            let found = condition
+                .and_then(|named| self.automation.ElementFromHandle(window)?.FindFirst(TreeScope_Element, &named));
+            found.is_ok()
+        }
     }
 
     /// Presses the first button with one of these ids inside a window of ours.

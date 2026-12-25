@@ -1,7 +1,7 @@
 mod common;
 
 use common::*;
-use lab::judge::{Expect, hkl_on_target, judge, off_target};
+use lab::judge::{Calibrated, Expect, hkl_on_target, judge, off_target};
 use lab::model::{CallResult, OffTarget, Path, SourceKind, Start, StateResult, TextResult, UNREAD};
 use lab::protocol::Protocol;
 use serde_json::{Value, json};
@@ -54,6 +54,34 @@ fn j01_text_invalid_when_an_untyped_start_was_not_on_the_source() {
     let unasked = |key: &str| judge(&raw(without(raw_json("你好"), key)), &fresh(&protocol)).text;
     assert_eq!(unasked("baseline_text"), TextResult::Correct);
     assert_eq!(unasked("baseline_state"), TextResult::Undecided);
+}
+
+#[test]
+fn j01_a_start_state_with_a_reading_missing_is_undecided_and_one_that_differs_is_invalid() {
+    let protocol = protocol();
+    let latin = fresh(&protocol);
+    let started =
+        |state: Value, expect: &Expect| judge(&raw(with(raw_json("你好"), "baseline_state", state)), expect).text;
+    let unread = with(on_latin(), "hkl", json!(UNREAD));
+    for state in [without(on_latin(), "hkl"), with(on_latin(), "hkl", json!(1033)), json!({}), json!("0x04090409")] {
+        assert_eq!(started(state.clone(), &latin), TextResult::Undecided, "{state}");
+    }
+    assert_eq!(started(unread, &latin), TextResult::Invalid, "it was asked for and could not be read");
+    assert_eq!(started(json!({"hkl": "0x04090409"}), &latin), TextResult::Correct, "a layout has no other reading");
+
+    // A source that is an input method has three.
+    let service = Expect { source_kind: SourceKind::Tip, ..fresh(&protocol) };
+    let service = Expect { calibrated: Calibrated { source_state: state(on_pinyin()), ..calibrated() }, ..service };
+    assert_eq!(started(on_pinyin(), &service), TextResult::Correct);
+    for key in ["hkl", "tsf", "mode"] {
+        assert_eq!(started(without(on_pinyin(), key), &service), TextResult::Undecided, "{key}");
+        assert_eq!(started(with(on_pinyin(), key, json!(UNREAD)), &service), TextResult::Invalid, "{key}");
+        let others = ["hkl", "tsf", "mode"].into_iter().filter(|other| *other != key);
+        for other in others {
+            let state = with(without(on_pinyin(), key), other, json!("another"));
+            assert_eq!(started(state, &service), TextResult::Invalid, "{other} differs beside a missing {key}");
+        }
+    }
 }
 
 #[test]
@@ -172,6 +200,11 @@ fn j01_text_undecided_when_a_raw_field_is_missing_or_mistyped() {
         assert_eq!(text_of(without(raw_json("nihao "), field)), TextResult::Undecided, "{field} missing");
         assert_eq!(text_of(with(raw_json("nihao "), field, json!(-1))), TextResult::Undecided, "{field} mistyped");
     }
+    assert_eq!(
+        text_of(with(raw_json("nihao "), "permission", json!("unknown"))),
+        TextResult::Undecided,
+        "no such word"
+    );
     assert_eq!(text_of(with(raw_json("nihao "), "focus", json!([]))), TextResult::Undecided, "no focus check");
     assert_eq!(text_of(with(raw_json("nihao "), "commit_evidence", json!(""))), TextResult::Undecided, "no evidence");
     for key in ["hkl", "tsf", "mode"] {

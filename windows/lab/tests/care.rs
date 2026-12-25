@@ -3,8 +3,7 @@ mod common;
 use std::fs;
 
 use common::Folder;
-use lab::care::{Held, RunFolder, Snapshot, Source, Started, Vigil};
-use lab::clock::Stamp;
+use lab::care::{Held, RunFolder, Snapshot, Vigil};
 
 #[test]
 fn a_person_who_was_noticed_stays_noticed() {
@@ -44,17 +43,6 @@ fn j03_whatever_changes_is_a_reason_to_press_nothing() {
 }
 
 #[test]
-fn j03_only_a_program_started_by_the_run_is_looked_at() {
-    let launch = Stamp(1_000_000_000);
-    let started = |program: &str, us: i64| Started { program: program.into(), time: Stamp(launch.0 + us) };
-    assert!(started("msedge.exe", 300_000).may_be_ours("msedge.exe", launch));
-    assert!(started("Notepad.exe", 0).may_be_ours("notepad.exe", launch));
-    assert!(started("Code.exe", -100_000).may_be_ours("Code.exe", launch), "the clocks differ a little");
-    assert!(!started("msedge.exe", -100_001).may_be_ours("msedge.exe", launch), "the browser of the user");
-    assert!(!started("chrome.exe", 300_000).may_be_ours("msedge.exe", launch), "another program");
-}
-
-#[test]
 fn only_a_folder_that_was_made_here_is_deleted() {
     let folder = Folder::new("run-folder");
     let run = RunFolder::create(&folder.0, "cmdime-run-1").unwrap();
@@ -83,37 +71,16 @@ fn only_the_folder_of_a_run_is_borrowed() {
     assert!(elsewhere.is_err(), "not where the runs of this tool are");
 }
 
-struct Known(&'static str, Option<&'static str>, bool);
-
-impl Source for Known {
-    fn id(&self) -> &str {
-        self.0
-    }
-    fn hkl(&self) -> Option<String> {
-        self.1.map(str::to_string)
-    }
-    fn is_service(&self) -> bool {
-        self.2
-    }
-}
-
 #[test]
 fn the_input_source_from_before_is_found_again_or_the_run_does_not_start() {
-    let services = [
-        Known("0804:{one}{a}", Some("0x08040804"), true),
-        Known("0804:{two}{b}", Some("0x08040804"), true),
-        Known("0409:00000409", Some("0x04090409"), false),
-        Known("0804:00000804", Some("0x08040804"), false),
-    ];
-    let before = |source: Option<&str>, hkl: Option<&str>| {
-        let text = |value: Option<&str>| value.map(str::to_string);
-        let snapshot = Snapshot { source: text(source), hkl: text(hkl), ..Snapshot::default() };
-        snapshot.before(&services).map(|found| found.0)
+    let sources = ["0804:{one}{a}", "0804:{two}{b}", "0409:00000409", "0804:00000804"].map(str::to_string);
+    let before = |source: Option<&str>| {
+        let snapshot = Snapshot { source: source.map(str::to_string), ..Snapshot::default() };
+        snapshot.before(&sources, |source| source).map(String::as_str)
     };
-    assert_eq!(before(Some("0804:{TWO}{B}"), Some("0x08040804")), Ok("0804:{two}{b}"));
-    assert_eq!(before(None, Some("0x04090409")), Ok("0409:00000409"));
-    assert_eq!(before(None, Some("0x08040804")), Ok("0804:00000804"), "a layout, not one of its services");
-    assert!(before(Some("0804:{gone}{c}"), Some("0x08040804")).is_err(), "another service would be a guess");
-    assert!(before(None, Some("0x04110411")).is_err());
-    assert!(before(None, None).is_err());
+    assert_eq!(before(Some("0804:{TWO}{B}")), Ok("0804:{two}{b}"));
+    assert_eq!(before(Some("0804:00000804")), Ok("0804:00000804"), "a layout, not one of its services");
+    assert!(before(Some("0804:{gone}{c}")).unwrap_err().contains("not to be found"));
+    // It may be a service on a layout that is known, and nobody can say which.
+    assert!(before(None).unwrap_err().contains("cannot be named"));
 }

@@ -25,7 +25,7 @@ use super::{handle, input, registry, sink};
 use crate::batch::Blocked;
 use crate::care::{Held, RUN, RunFolder};
 use crate::clock::Stamp;
-use crate::engine::{Depth, Focus};
+use crate::engine::{Depth, Focus, Unread};
 use crate::protocol::OWN;
 
 /// What the window that takes the focus away contains, before and after.
@@ -138,27 +138,11 @@ pub struct Document {
     reader: Reader,
 }
 
-/// How a test document is opened, and how its window is told from all others.
+/// How a test document is opened, and the class of the window it shows up in.
 struct Launch {
     program: PathBuf,
     args: Vec<String>,
-    /// The class of its windows, and the program they belong to when that is not the one started.
     class: &'static str,
-    owner: Option<&'static str>,
-    /// The whole title, where the application lets it be chosen.
-    title: Option<String>,
-}
-
-impl Launch {
-    fn find(&self, mark: &str, before: &Before) -> Option<HWND> {
-        let titled = self.title.as_ref().and_then(|title| window_titled(self.class, title));
-        titled.or_else(|| before.new_window(self.class, &self.owner(), mark))
-    }
-
-    fn owner(&self) -> String {
-        let program = || self.program.file_name().unwrap_or_default().to_string_lossy().into_owned();
-        self.owner.map_or_else(program, str::to_string)
-    }
 }
 
 impl Document {
@@ -187,7 +171,7 @@ impl Document {
         before: &Before,
         guard: &mut Guard,
     ) -> Result<Document, Blocked> {
-        let mut document = Document::launch(host, role, place, before)?;
+        let mut document = Document::launch(host, role, place, before, guard.uia)?;
         let text = if role == Role::Main { FIRST_TEXT } else { DECOY_TEXT };
         if let Err(blocked) = document.settle(text, guard) {
             if let Err(left) = document.close(guard, false) {
@@ -198,7 +182,7 @@ impl Document {
         Ok(document)
     }
 
-    fn launch(host: &str, role: Role, place: &Place, before: &Before) -> Result<Document, String> {
+    fn launch(host: &str, role: Role, place: &Place, before: &Before, uia: &Uia) -> Result<Document, String> {
         // Where a program is found depends on entries and folders the user can write to. Nothing
         // from there is started with more rights than the user has.
         if tool_elevated() {
@@ -227,13 +211,9 @@ impl Document {
             .spawn()
             .map_err(|error| format!("it did not start: {error}"))?;
 
-        let top = wait_for(Duration::from_secs(40), || launch.find(&mark, before)).ok_or_else(|| {
-            let (new, ours) = before.count(launch.class, &launch.owner());
-            format!(
-                "no window showed the test document; new ones of the class {}: {new}, of {}: {ours}",
-                launch.class,
-                launch.owner()
-            )
+        let class = launch.class;
+        let top = wait_for(Duration::from_secs(40), || before.new_window(uia, class, &mark)).ok_or_else(|| {
+            format!("no window showed the test document; new ones of the class {class}: {}", before.count(class))
         })?;
         let reader = match host {
             "vscode" => Reader::File(file),
@@ -271,6 +251,11 @@ impl Document {
     /// The focused element, when it is in the window of this document.
     fn focused_element(&self, uia: &Uia) -> Option<IUIAutomationElement> {
         uia.focused().filter(|element| uia.window_of(element) == Some(self.top))
+    }
+
+    /// The text field of this document, as long as it has the focus.
+    fn field(&self, uia: &Uia) -> Option<IUIAutomationElement> {
+        uia.focused().filter(|element| self.element.is_some() && runtime_id(element) == self.element)
     }
 
     /// The focused field, once it has been the same one for a while. Programs that build their
@@ -317,8 +302,7 @@ impl Document {
             field: None,
         };
         let look = depth == Depth::Full && self.element.is_some() && held.problem().is_none();
-        let field = || uia.focused().and_then(|element| runtime_id(&element)) == self.element;
-        let problem = Held { field: look.then(field), ..held }.problem();
+        let problem = Held { field: look.then(|| self.field(uia).is_some()), ..held }.problem();
         let number = |hwnd: HWND| format!("0x{:x}", handle(hwnd));
         Focus {
             window: number(window),
@@ -367,40 +351,40 @@ impl Document {
     }
 
     /// The whole document.
-    pub fn read(&mut self, uia: &Uia) -> Result<String, String> {
-        match &mut self.reader {
+    pub fn read(&mut self, uia: &Uia) -> Result<String, Unread> {
+        let text = match &mut self.reader {
             Reader::Own(own) => own.read(),
             Reader::Edit(control) => text_of_control(*control).ok_or_else(|| "the window did not answer".into()),
             Reader::File(path) | Reader::Sink(path) => fs::read_to_string(path).map_err(|error| error.to_string()),
             Reader::Element(pattern, excess) => {
-                let element = uia.focused().ok_or("nothing has the focus")?;
-                if self.element.is_none() || runtime_id(&element) != self.element {
-                    return Err("another field has the focus".into());
-                }
-                let text = read_element(&element, *pattern)?;
-                Ok(text.strip_suffix(excess.as_str()).map(str::to_string).unwrap_or(text))
+                let (pattern, excess) = (*pattern, excess.clone());
+                let field = self.field(uia).ok_or_else(|| Unread::Focus("another field has the focus".into()))?;
+                read_element(&field, pattern)
+                    .map(|text| text.strip_suffix(excess.as_str()).map(str::to_string).unwrap_or(text))
             }
-        }
+        };
+        Ok(text?)
     }
 
     /// Whether the text is no longer being composed, and what says so. None when the application
     /// does not say.
-    pub fn commit(&mut self) -> Option<(bool, &'static str)> {
+    pub fn commit(&mut self) -> Result<Option<(bool, &'static str)>, Unread> {
         if let Reader::Own(own) = &mut self.reader {
-            return Some((own.committed(), "composition messages of the own window"));
+            return Ok(Some((own.committed(), "composition messages of the own window")));
         }
-        match self.host.as_str() {
+        Ok(match self.host.as_str() {
             "terminal" => Some((true, "the terminal delivered it to the program")),
-            "chromium" => Some((self.page_composes() == Some(false), "composition events of the page")),
+            "chromium" => Some((!self.page_composes()?, "composition events of the page")),
             _ => None,
-        }
+        })
     }
 
     /// The page shows in its title whether something is being composed.
-    fn page_composes(&self) -> Option<bool> {
+    fn page_composes(&self) -> Result<bool, Unread> {
         let title = title_of(self.top);
-        let state = title.split_once(&self.mark)?.1;
-        if state.starts_with("c0") { Some(false) } else { state.starts_with("c1").then_some(true) }
+        let shown = title.split_once(&self.mark);
+        let (_, state) = shown.ok_or_else(|| Unread::Focus("the window shows another document".into()))?;
+        Ok(!state.starts_with("c0"))
     }
 
     pub fn is_open(&self) -> bool {
@@ -462,7 +446,7 @@ fn text_arg(path: &Path) -> String {
 
 fn notepad(program: PathBuf, file: &Path, text: &str) -> std::io::Result<Launch> {
     fs::write(file, text)?;
-    Ok(Launch { program, args: vec![text_arg(file)], class: NOTEPAD, owner: None, title: None })
+    Ok(Launch { program, args: vec![text_arg(file)], class: NOTEPAD })
 }
 
 /// The page keeps the state of the composition in its title, right after the mark.
@@ -491,7 +475,7 @@ field.setSelectionRange(field.value.length, field.value.length);
         "--force-renderer-accessibility".into(),
         format!("file:///{}", text_arg(&page).replace('\\', "/")),
     ];
-    Ok(Launch { program, args, class: "Chrome_WidgetWin_1", owner: None, title: None })
+    Ok(Launch { program, args, class: "Chrome_WidgetWin_1" })
 }
 
 /// Read back from the file, which the editor saves a moment after every change.
@@ -531,8 +515,7 @@ fn vscode(program: PathBuf, place: &Place, file: &Path, text: &str, role: Role) 
         if role == Role::Main { "--new-window" } else { "--reuse-window" }.into(),
         text_arg(file),
     ];
-    let title = file.file_name().map(|name| name.to_string_lossy().into_owned());
-    Ok(Launch { program, args, class: "Chrome_WidgetWin_1", owner: None, title })
+    Ok(Launch { program, args, class: "Chrome_WidgetWin_1" })
 }
 
 /// Runs this tool inside the terminal; it stores what the terminal hands to it.
@@ -544,8 +527,7 @@ fn terminal(program: PathBuf, place: &Place, mark: &str, file: &Path, role: Role
         .into_iter()
         .chain([text_arg(&lab), "sink".into(), text_arg(file)])
         .collect();
-    let (owner, title) = (Some("WindowsTerminal.exe"), Some(mark.to_string()));
-    Ok(Launch { program, args, class: "CASCADIA_HOSTING_WINDOW_CLASS", owner, title })
+    Ok(Launch { program, args, class: "CASCADIA_HOSTING_WINDOW_CLASS" })
 }
 
 /// The program of a host, when it is on the machine.

@@ -5,7 +5,7 @@ mod common;
 
 use common::mock::{Event, Mock};
 use common::*;
-use lab::engine::{Trial, attempt};
+use lab::engine::{Trial, Unread, attempt};
 use lab::judge::{Expect, judge};
 use lab::model::{Path, Raw, Start, TextResult};
 use lab::protocol::{HOSTS, Pair, Protocol, says_committed};
@@ -95,6 +95,22 @@ fn j01_a_stored_confirmation_has_to_show_the_new_line() {
     assert_eq!(timed(after_commit(600), 599), TextResult::Undecided, "read before the key");
     assert_eq!(timed(after_commit(499), 700), TextResult::Undecided, "pressed before the text had settled");
     assert_eq!(timed(json!(null), 700), TextResult::Undecided, "nobody knows when it was pressed");
+    for events in [json!(0), json!(1), json!(null)] {
+        assert_eq!(judge(with(confirmed(raw_json("你好")), "enter_events", events)), TextResult::Undecided);
+    }
+}
+
+#[test]
+fn j01_the_record_says_whether_the_enter_key_was_injected() {
+    let protocol = protocol();
+    for (swallows_enter, events, wanted) in [(false, 2, TextResult::Correct), (true, 0, TextResult::Undecided)] {
+        let mut desk = Mock { silent: true, swallows_enter, ..Mock::default() };
+        let (raw, text) = run(&mut desk, &protocol, pinyin_pair(&protocol));
+        assert_eq!((&serde_json::to_value(&raw).unwrap()["enter_events"], text), (&json!(events), wanted));
+        let mut desk = Mock { silent: true, swallows_enter, ..Mock::default() };
+        let (raw, _) = run(&mut desk, &protocol, &unsubmitted(pinyin_pair(&protocol)));
+        assert_eq!(serde_json::to_value(&raw).unwrap()["enter_events"], events);
+    }
 }
 
 #[test]
@@ -125,6 +141,20 @@ fn j01_a_composition_that_stands_still_is_waited_for() {
     let (raw, text) = run(&mut desk, &protocol, pinyin_pair(&protocol));
     assert_eq!(raw.reads.unwrap()[5].text, "nihao", "it would count as settled");
     assert_eq!(text, TextResult::Correct);
+}
+
+#[test]
+fn j01_an_application_that_gave_no_answer_is_asked_again() {
+    let protocol = protocol();
+    let mut whole = Mock::default();
+    run(&mut whole, &protocol, pinyin_pair(&protocol));
+    for at in 1..=whole.asked {
+        let mut desk = Mock { no_answer_at: Some((at, Unread::Failed("busy".into()))), ..Mock::default() };
+        let (raw, text) = run(&mut desk, &protocol, pinyin_pair(&protocol));
+        // Nothing is typed into a document that could not be read at the start.
+        let wanted = if at == 1 { ("not reached", TextResult::Invalid) } else { ("mock", TextResult::Correct) };
+        assert_eq!((raw.commit_evidence.as_deref().unwrap(), text), wanted, "question {at}");
+    }
 }
 
 #[test]

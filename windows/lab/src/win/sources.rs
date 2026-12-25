@@ -15,7 +15,6 @@ use windows::Win32::UI::WindowsAndMessaging::{PostMessageW, WM_INPUTLANGCHANGERE
 use windows::core::{GUID, HRESULT, Interface};
 
 use super::registry;
-use crate::care::Source;
 
 /// All threads of the desktop, whatever language is active now. Never the flags that enable or
 /// disable a profile: those write to the registry.
@@ -43,18 +42,6 @@ impl Profile {
 
     pub fn profile_text(&self) -> Option<String> {
         self.is_tip.then(|| braced(&self.guid))
-    }
-}
-
-impl Source for Profile {
-    fn id(&self) -> &str {
-        &self.id
-    }
-    fn hkl(&self) -> Option<String> {
-        self.hkl.map(hkl_text)
-    }
-    fn is_service(&self) -> bool {
-        self.is_tip
     }
 }
 

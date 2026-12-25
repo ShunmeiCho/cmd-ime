@@ -93,21 +93,28 @@ Before every key the controller compares what has the focus with the one documen
 Every key goes through all of them, the first one of the probe included. Step 4 asks another program and
 can take milliseconds, so while waiting only steps 1 to 3 are repeated. One difference ends the batch
 before another key is sent, and so does an application that does not come to the front between two
-attempts (`batch.rs` `Blocked`). The down and up of a key are one injection, so no key stays down.
+attempts (`batch.rs` `Blocked`). A read asks for the focused field too. When that is another one, or the
+browser's window shows another page, the batch ends there and then, although the next check might find
+everything in its place again (`engine.rs` `Unread`). The down and up of a key are one injection, so no key
+stays down.
 
-**Whose window it is** is settled before anything in it is read (`windows_on_screen.rs`). A window whose
-whole title is known, that of the test window, the editor and the terminal, is [found by Windows
-itself][findwindow], which compares the titles and gives back one handle. Otherwise only windows count
-that were not there before, of the expected class, and of a process that runs the expected program and
-[was started][started] after the tool looked around (`care.rs` `may_be_ours`); their titles are then
-compared with the name of the document. An element of UI Automation is read only when the [window it is
+**Whose window it is** is settled before anything in it is read (`windows_on_screen.rs`). Every document has
+a name that nothing else on the machine has. The tool looks at the windows that were not there before and
+have the expected class, and asks UI Automation of each whether its name, which is its title, [contains that
+of the document][substring] (`uia.rs` `is_named`). The system compares and answers yes or no, which takes
+Windows 10 1809 or later; the title of a window that is not ours never comes into the tool, and which
+program a window belongs to plays no part. The second test window of a self test is [found by its whole
+title][findwindow] in the same way. An element of UI Automation is read only when the [window it is
 in][uiahandle] is the one that was found (`uia.rs` `window_of`). Of any other window the record holds
 handles and nothing else.
 
 **A person** is noticed by [raw input][rawinput] that names a device, by the pointer having moved, or by a
 modifier key that is held or Caps Lock (`watch.rs`, `input.rs` `blocked`). Whoever was noticed once stays
 noticed until the process ends (`care.rs` `Vigil`), and where the pointer cannot be read nothing begins. A run
-starts with a countdown of five seconds, and a banner at the top of the screen says how to stop it.
+starts with a countdown of five seconds, and a banner at the top of the screen says how to stop it. The run
+that a self test interrupts is a process of its own with a watch of its own. It says when that watch has
+begun and then waits; the first process looks once more and only then lets it go on (`selftest.rs`
+`sentinel`). So there is no moment that neither of them watches.
 
 **Shortcuts** are two. Ctrl and End puts the cursor behind the first text of a document in Notepad and the
 editor. Ctrl and S, then W, ends a test document in Notepad after a run that nothing disturbed, because a
@@ -133,14 +140,18 @@ An editor may show letters that are still being composed as part of its text, an
 for a moment before they are committed. Reading alone cannot tell the difference, and neither `notepad`
 nor `vscode` says it. So after the text has settled the tool presses Enter once more (`engine.rs`
 `press_enter`). An input method that is still composing takes that key for itself, and no line end
-appears. The key and the read after it have times, and the judge wants them in order and within the time
-for reading (`judge.rs` `starts_new_line`).
+appears. The record holds when the key was sent, how many of its events were injected, and when the document
+was read after it. Unless the whole key went in, after the text had settled, and the read after it succeeded,
+it proves nothing. One function decides that for both uses (`judge.rs` `after_enter`): a line that began
+within the time for reading means committed text, and none after all of that time means an open composition.
 
 No document says that every input method keeps that key. The self test leaves the commit key out (the
 group `unsubmitted`) and accepts either of two outcomes, which prove different things
 (`calibration.rs` `check_unsubmitted`):
 
-- the host shows the letters, the key is pressed, and no line end comes: the input method keeps the key;
+- the host shows the letters, the whole key is pressed, and no line end comes in all of its time: the input
+  method keeps the key. The attempt has to be complete otherwise, so that nothing but the missing commitment
+  leaves it undecided (`judge.rs` `waits_for_commit`);
 - the host shows no text at all before it is committed: then text that can be read is committed already,
   and the key was never pressed. This proves nothing about the key and needs no proof either.
 
@@ -149,13 +160,14 @@ Windows 11 may be either.
 
 ## What a run leaves behind
 
-Before anything is switched, the active input source is read and looked up among the installed ones. When
-it cannot be found again, nothing begins (`care.rs` `before`); another service of the same layout is no
-replacement. It is written to `before-run.json` first. Then each input method of the protocol is selected
-for a moment and its internal mode added to the file (`bench.rs` `record_source`, `record_modes`). An input
-method reports its mode late after it is selected, so a mode is read, and put back, only once it has not
-moved for a second. One that cannot be read, or still moves after five seconds, ends the run before the
-first key (`settled_mode`).
+Before anything is switched, the active input source is read in the test window, which knows its identity,
+and looked up among the installed ones. When it has none or cannot be found again, nothing begins (`care.rs`
+`before`): a layout and the text services on it share one HKL, so the HKL would only allow a guess. Putting
+it back is checked by the same identity (`bench.rs` `is_active`). It is written to `before-run.json` first.
+Then each input method of the protocol is selected for a moment and its internal mode added to the file
+(`bench.rs` `record_source`, `record_modes`). An input method reports its mode late after it is selected, so
+a mode is read, and put back, only once it has not moved for a second. One that cannot be read, or still
+moves after five seconds, ends the run before the first key (`settled_mode`).
 
 Windows can keep [an input source for every window][perwindow]. Nobody could then put back what the other
 windows had, so with that setting nothing begins either (`bench.rs` `open`).
@@ -183,8 +195,10 @@ still counted. An end line torn by one is moved to `bad` and replaced by a line 
 decides. Every attempt and every self test names its machine, as given on the command line. A self test of
 another machine does not count, so the one of a rehearsal cannot let anything be measured elsewhere.
 
-A command that was asked for something it cannot find, a host, a pair or a cell, refuses to begin. One that
-ends with cells still short says so with exit code 1, unless only the time was up.
+A command that was asked for something it cannot find, a host, a pair or a cell, refuses to begin, and so
+does one that is given an option of another command (`cli.rs` `options`). One that ends with cells still
+short says so with exit code 1, unless only the time was up. A cell that was skipped or given up counts as
+short in any case (`batch.rs` `left_behind`).
 
 Two boot times less than two minutes apart are one boot, because the value moves when the clock is
 corrected. With Fast Startup, "Shut down" does not start the count again; "Restart" does.
@@ -205,11 +219,12 @@ used. It answered these questions for that machine, and the self test asks them 
 - the test window comes to the front although the tool runs in a console. Windows lets [the process that
   received the last input][setfront] do it, so the tool first injects a mouse event that moves nothing,
   and then checks which window is in front;
-- the whole check before the first key costs 3 to 4 ms in the four other programs: of 200 ms asked for, half
-  of the attempts kept less than 204 ms, and the slowest 214 ms. In the test window it costs nothing;
-- once in 90 attempts Windows Terminal gave nothing to its program for three seconds, and handed the text
-  over while the next attempt typed its baseline. The first attempt then reads 没出字 and the second 无效, so
-  neither passes for a result of the switch.
+- the whole check before the first key costs 3 to 4 ms in the four other programs. In the rehearsal of
+  version 4, of 200 ms asked for, half of the attempts kept less than 204 ms; the slowest took 280 ms, in the
+  browser. In the test window it costs nothing;
+- once in about 90 attempts Windows Terminal gave nothing to its program for three seconds, and handed the
+  text over while the next attempt typed its baseline. The first attempt then reads 没出字, or 无效 where the
+  baseline was what came late, and the second 无效. Neither passes for a result of the switch.
 
 Still open:
 
@@ -237,7 +252,7 @@ Still open:
 [front]: https://learn.microsoft.com/en-us/windows/win32/api/winuser/nf-winuser-getforegroundwindow
 [gui]: https://learn.microsoft.com/en-us/windows/win32/api/winuser/nf-winuser-getguithreadinfo
 [findwindow]: https://learn.microsoft.com/en-us/windows/win32/api/winuser/nf-winuser-findwindowexw
-[started]: https://learn.microsoft.com/en-us/windows/win32/api/processthreadsapi/nf-processthreadsapi-getprocesstimes
+[substring]: https://learn.microsoft.com/en-us/windows/win32/api/uiautomationclient/ne-uiautomationclient-propertyconditionflags
 [uiahandle]: https://learn.microsoft.com/en-us/windows/win32/api/uiautomationclient/nf-uiautomationclient-iuiautomationelement-get_currentnativewindowhandle
 [perwindow]: https://learn.microsoft.com/en-us/windows/win32/api/winuser/nf-winuser-systemparametersinfow
 [setfront]: https://learn.microsoft.com/en-us/windows/win32/api/winuser/nf-winuser-setforegroundwindow
