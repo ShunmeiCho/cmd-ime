@@ -37,9 +37,12 @@ Up to three processes take part:
 
 **What `S_OK` can mean on path 乙.** When the current input language is not the profile's,
 `TF_IPPMF_DONTCARECURRENTINPUTLANGUAGE` only [marks the profile to be activated once that language is
-switched to][activate]. Without the flag the call fails. So between two languages 乙 may report success and
-change nothing, and that is what its documentation says. A report that counts such failures has to
+switched to][activate]. Without the flag, the documentation says, the call fails. So between two languages 乙 may
+report success and change nothing, and that is what its documentation says. A report that counts such failures has to
 quote this sentence beside them. Path 丙 supplies the missing half, the change of language.
+
+In the cloud that held only where the target was a keyboard layout (see "Still open"). Where it was an input method,
+every window switched at once, although the languages differed. And without the flag the call succeeded just the same.
 
 The binding's own method turns `S_FALSE` into success, so the call goes through the vtable and the
 HRESULT is stored as it came. The flags that enable or disable a profile write to the registry and are
@@ -361,6 +364,13 @@ last six rehearsals. The tool noticed it every time and measured nothing there.
   known. The test window did not come to the front afterwards, so the internal modes were not put back, the file with
   the state from before stayed, and every later run of that rehearsal refused to begin.
 
+**A self test that does not pass in the tool's own window.** Seen once, from the US layout to Russian, in the group that
+does not switch. The group before it ends in the Japanese input method with text that was not submitted. The window
+needed 3.3 s from the request for the US layout until it had it, and only then the text went into the field and into
+what was typed before the switch. So the first of ten attempts was not valid, and nothing was measured there. In the four
+rehearsals before it, the whole way from the start of such an attempt to its first key took 0.8 s. Why it took so long
+is not known.
+
 What the review proposes, as the least that is needed: drop notes only where the tool itself has moved the focus, and
 hand a program that has just been opened straight to the check (1, 2); keep "the work is done" apart from the exit
 code, and allow the event only after work that is done (3 to 5); never inject in `lab restore` (6, 8); let the other
@@ -408,13 +418,18 @@ Still open:
   window in front, even after a layout was selected there, might lose it to a run;
 - the Notepad of Windows 11, which has tabs and another text control: whether it keeps the test documents
   as tabs, and whether its button to give up a text has the name for programs that the tool looks for;
-- what path 乙 does from an input method to a layout. The protocol has it only from the layout to Pinyin. In the cloud
-  a call from Pinyin to the US layout reported `S_OK` every time, and the windows stayed in Pinyin; only the thread that
-  called had switched. That is no result of the protocol, and nothing was typed after it;
-- which paths leave the internal mode of a window behind alone, and whether the mode of another program can be put back
-  from outside. In the cloud it could be read, and in a test window of the tool also be written, when both of its
-  numbers were. The job `modes` tries this and the point before on windows and test documents of the tool only, with
-  `windows/rehearsal/modes.ps1`; the tool itself does nothing of the kind;
+- path 乙 from an input method to a layout. The protocol has it only from the layout to Pinyin. In the cloud the call
+  alone was tried in eight directions, three times each, always from a new program. To Pinyin and to Japanese it switched
+  every time, whatever was active before. To the US and to the Russian layout it never did: it reported `S_OK`, and only
+  the thread that called had switched. What was typed after such a call from Pinyin to the US layout was Chinese. That was
+  one machine and two windows of the tool, and it is no result of the protocol;
+- whether the mode of another program can be put back from outside. In the cloud, in test windows of the tool, every path
+  and the keys of the system lose the mode of the window that is switched away and back. 乙 and 丙 take the windows behind
+  along to an input method, and one that was taken to Japanese and back had lost its mode; the message alone left it as it
+  was. The mode could be read from outside, and written when both of its numbers were. The job `modes` now tries that in
+  Notepad, Edge, Visual Studio Code and the terminal: it reads the mode, switches away and back by the message alone,
+  writes what it had read and types. It opens the test documents for it itself, on the cloud machine only, with
+  `windows/rehearsal/modes.ps1`; the tool does nothing of the kind;
 - whether injected scan codes are treated like those of a real keyboard by every input method. Only a
   person who types the same probe can show that.
 

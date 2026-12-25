@@ -1,6 +1,7 @@
 # Looks from outside at the internal mode of input methods, Chinese or English, and at what every way to switch does
-# to it. Part own uses two windows of the tool, part hosts the test documents that a self test opens in every
-# program, and part restore runs lab restore after a run that ended, one that was stopped and one that was killed.
+# to it. Part own uses two windows of the tool. Part hosts reads in the test documents that a self test opens in every
+# program, and then writes the mode back in documents that it opens itself in four of them. Part restore runs lab restore
+# after a run that ended, one that was stopped and one that was killed.
 #
 # Only for the cloud desktop. It types and switches without looking for a person, and the tool must not do what it
 # tries out here. Nothing of it is a measurement for the protocol.
@@ -12,8 +13,10 @@ param(
   [Parameter(Mandatory)] [string] $Out,
   [string] $Lab = "$PWD/lab.exe",
   [string] $Protocol = 'windows/lab/PROTOCOL.md',
-  [int] $Times = 3,
-  [int] $Writes = 1
+  [int] $Times = 1,
+  [int] $Writes = 1,
+  [int] $Backs = 5,
+  [int] $Untouched = 3
 )
 $ErrorActionPreference = 'Stop'
 $null = New-Item -ItemType Directory -Force $Out
@@ -48,10 +51,20 @@ namespace Lab {
     [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr window, out uint process);
     [DllImport("user32.dll")] static extern bool GetGUIThreadInfo(uint thread, ref GuiThread info);
     [DllImport("user32.dll")] static extern IntPtr GetKeyboardLayout(uint thread);
+    [DllImport("user32.dll", CharSet = CharSet.Unicode, EntryPoint = "SendMessageTimeoutW")] static extern IntPtr SendForText(IntPtr window, uint message, IntPtr room, StringBuilder text, uint how, uint limit, out IntPtr answer);
+    delegate bool Each(IntPtr window, IntPtr value);
+    [DllImport("user32.dll")] static extern bool EnumWindows(Each each, IntPtr value);
+    [DllImport("user32.dll")] static extern bool IsWindowVisible(IntPtr window);
     [DllImport("imm32.dll")] static extern IntPtr ImmGetDefaultIMEWnd(IntPtr window);
 
     public static uint ProcessOf(IntPtr window) { uint process; GetWindowThreadProcessId(window, out process); return process; }
-    public static string TitleOf(IntPtr window) { var text = new StringBuilder(300); GetWindowTextW(window, text, 300); return text.ToString(); }
+    public static string TitleOf(IntPtr window) { var text = new StringBuilder(1000); GetWindowTextW(window, text, 1000); return text.ToString(); }
+    // The window that shows a test document. Titles are compared here and go nowhere.
+    public static IntPtr Find(string mark) {
+      var found = IntPtr.Zero;
+      EnumWindows((window, value) => { if (IsWindowVisible(window) && TitleOf(window).Contains(mark)) found = window; return found == IntPtr.Zero; }, IntPtr.Zero);
+      return found;
+    }
     public static bool BannerIsUp() {
       return FindWindowW("STATIC", "  CmdIME lab is typing. Press any key or move the mouse to stop it.") != IntPtr.Zero;
     }
@@ -66,6 +79,12 @@ namespace Lab {
     public static long LayoutOf(IntPtr window) {
       uint process;
       return GetKeyboardLayout(GetWindowThreadProcessId(FocusIn(window), out process)).ToInt64() & 0xffffffff;
+    }
+    // The text of the control that has the focus. Null when there was no answer in time.
+    public static string TextOf(IntPtr window) {
+      IntPtr length;
+      var text = new StringBuilder(2000);
+      return SendForText(FocusIn(window), 0xd, new IntPtr(2000), text, 2, 2000, out length) == IntPtr.Zero ? null : text.ToString();
     }
     public static long InputWindowOf(IntPtr window) { return ImmGetDefaultIMEWnd(FocusIn(window)).ToInt64(); }
 
@@ -94,10 +113,12 @@ function Ask($window, $what) {
 function Pause-For($milliseconds) { Start-Sleep -Milliseconds $milliseconds }
 
 # A program of its own that calls ActivateProfile. Like the tool it is not elevated and handles messages; neither made a
-# difference when both were tried, elevated or not and with messages or without. For csc.exe of Windows, so in C# 5.
+# difference when both were tried, elevated or not and with messages or without. What it starts is not elevated either.
+# For csc.exe of Windows, so in C# 5.
 $caller_source = @'
 using System;
 using System.Collections.Generic;
+using System.Diagnostics;
 using System.Runtime.InteropServices;
 using System.Threading;
 
@@ -149,6 +170,15 @@ static class Caller {
 
   static void Say(long number) { Console.WriteLine("0x{0:x8}", number & 0xffffffff); }
 
+  // Through the shell, so that nothing it starts keeps the pipes of this program. Says the number of the process.
+  static void Begin(string program, string words) {
+    try {
+      using (var begun = Process.Start(new ProcessStartInfo(program, words) { UseShellExecute = true })) Say(begun == null ? 0 : begun.Id);
+    } catch (Exception problem) {
+      Console.WriteLine("failed: " + problem.Message.Replace("\r", "").Replace("\n", " "));
+    }
+  }
+
   [STAThread]
   static void Main() {
     const string none = "00000000-0000-0000-0000-000000000000";
@@ -162,6 +192,7 @@ static class Caller {
       // The flags of the tool. After "plain" without the one for whatever language is active.
       uint flags = 0x20000004;
       if (line != null && line.StartsWith("plain ")) { line = line.Substring(6); flags = 0x20000000; }
+      if (line != null && line.StartsWith("start\t")) { var words = line.Split('\t'); Begin(words[1], words[2]); continue; }
       switch (line) {
         case null: Thread.Sleep(5); break;
         case "level": Say(Level()); break;
@@ -169,6 +200,7 @@ static class Caller {
         case "us": Say(Activate(manager, 0x409, none, none, 0x04090409, flags)); break;
         case "ru": Say(Activate(manager, 0x419, none, none, 0x04190419, flags)); break;
         case "pinyin": Say(Activate(manager, 0x804, "81d4e9c9-1d3b-41bc-9e6c-4b40bf79e35e", "fa550b04-5ad7-411f-a5ac-ca038ec515d7", 0, flags)); break;
+        case "wubi": Say(Activate(manager, 0x804, "6a498709-e00b-4c45-a018-8f9e4081ae40", "82590c13-f4dd-44f4-ba1d-8667246fdf8e", 0, flags)); break;
         case "ja": Say(Activate(manager, 0x411, "03b5835f-f03c-411b-9ce2-aa23e1171e36", "a76c93d9-5523-4e90-aafa-4db112f9ac76", 0, flags)); break;
         default: return;
       }
@@ -197,6 +229,110 @@ function Tell($caller, $line) {
   $said = $caller.StandardOutput.ReadLine()
   if (-not $said) { throw "the program that calls ActivateProfile ended at $line" }
   $said
+}
+
+# The page says in its title what its field contains and whether something is being composed.
+$page = @'
+<!doctype html><meta charset="utf-8"><title>MARKc0:|</title>
+<textarea autofocus autocomplete="off" autocorrect="off" spellcheck="false" writingsuggestions="false"
+ style="width:90%;height:80vh"></textarea>
+<script>
+const field = document.querySelector("textarea");
+let composing = 0;
+const say = () => { document.title = "MARKc" + composing + ":" + encodeURIComponent(field.value) + "|"; };
+field.addEventListener("compositionstart", () => { composing = 1; say(); });
+field.addEventListener("compositionend", () => { composing = 0; say(); });
+field.addEventListener("input", say);
+field.focus();
+</script>
+'@
+
+function Word($text) { if ($text -like '* *') { "`"$text`"" } else { $text } }
+
+# Opens a new and empty test document in one of the four programs, with the words and settings of the tool (apps.rs) and
+# like there not elevated. Every document gets a program of its own that was not running before.
+$script:opened = 0
+function Open-App($name) {
+  if (-not $script:program) { throw 'there is no program that opens the others' }
+  $mark = "cmdime-a-w$PID-$script:opened-"
+  $script:opened++
+  $folder = "$([IO.Path]::GetTempPath().TrimEnd('\'))\cmdime-apps\$mark"
+  $null = New-Item -ItemType Directory -Force $folder
+  $file = "$folder\$mark.txt"
+  [IO.File]::WriteAllText($file, '')
+  switch ($name) {
+    'notepad' { $app, $words = "$env:windir\System32\notepad.exe", (Word $file) }
+    'chromium' {
+      [IO.File]::WriteAllText("$folder\$mark.html", $page.Replace('MARK', $mark))
+      $app = (Get-ItemProperty 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\App Paths\msedge.exe').'(default)'.Trim('"')
+      $words = (Word "--user-data-dir=$folder\browser"), '--no-first-run', '--no-default-browser-check', '--disable-extensions', '--disable-sync',
+        '--force-renderer-accessibility', (Word "file:///$("$folder\$mark.html".Replace('\', '/'))")
+    }
+    'vscode' {
+      $null = New-Item -ItemType Directory -Force "$folder\editor\User"
+      $settings = [ordered]@{
+        'window.title' = '${activeEditorShort}'; 'files.autoSave' = 'afterDelay'; 'files.autoSaveDelay' = 50; 'files.hotExit' = 'off'
+        'files.insertFinalNewline' = $false; 'files.trimTrailingWhitespace' = $false; 'editor.accessibilitySupport' = 'off'
+        'editor.quickSuggestions' = $false; 'editor.suggestOnTriggerCharacters' = $false; 'editor.wordBasedSuggestions' = 'off'
+        'editor.inlineSuggest.enabled' = $false; 'editor.autoIndent' = 'none'; 'editor.formatOnType' = $false; 'chat.disableAIFeatures' = $true
+        'security.workspace.trust.enabled' = $false; 'workbench.startupEditor' = 'none'; 'workbench.enableExperiments' = $false
+        'telemetry.telemetryLevel' = 'off'; 'update.mode' = 'none'
+      }
+      [IO.File]::WriteAllText("$folder\editor\User\settings.json", ($settings | ConvertTo-Json))
+      $app = "$env:ProgramFiles\Microsoft VS Code\Code.exe"
+      $words = (Word "--user-data-dir=$folder\editor"), (Word "--extensions-dir=$folder\extensions"), '--disable-extensions', '--skip-welcome',
+        '--skip-release-notes', '--force-renderer-accessibility', '--new-window', (Word $file)
+    }
+    'terminal' {
+      $app = "$env:LOCALAPPDATA\Microsoft\WindowsApps\wt.exe".Replace('/', '\')
+      $words = '-w', $mark, 'new-tab', '--title', $mark, '--suppressApplicationTitle', (Word ([IO.Path]::GetFullPath($Lab))), 'sink', (Word $file)
+    }
+  }
+  $began = [DateTime]::Now
+  $starter = Start-Caller $script:program
+  try {
+    $is = Tell $starter level
+    if ($is -ne '0x00002000') { throw "the program that opens the others runs at level $is" }
+    $number = Tell $starter "start`t$app`t$($words -join ' ')"
+    if ($number -notlike '0x*') { throw "$name did not start: $number" }
+  } finally { $starter.StandardInput.WriteLine('quit') }
+  for ($n = 0; $n -lt 240; $n++) {
+    $top = [Lab.Native]::Find($mark)
+    if ($top -ne [IntPtr]::Zero) { return [pscustomobject]@{ name = $name; top = $top; mark = $mark; folder = $folder; file = $file; began = $began; process = [Lab.Native]::ProcessOf($top) } }
+    Pause-For 250
+  }
+  Stop-Tree ([int] $number) $began
+  throw "no window of $name showed its test document"
+}
+
+# The whole text of a test document. Null when it cannot be read now or something is being composed.
+function Read-App($app) {
+  switch ($app.name) {
+    'notepad' { [Lab.Native]::TextOf($app.top) }
+    'chromium' {
+      if ([Lab.Native]::TitleOf($app.top) -match "$([regex]::Escape($app.mark))c0:([^|]*)\|") { [Uri]::UnescapeDataString($Matches[1]) }
+    }
+    default {
+      # The program that writes it has it open.
+      try {
+        $reader = [IO.StreamReader]::new([IO.File]::Open($app.file, 'Open', 'Read', 'ReadWrite, Delete'))
+        try { $reader.ReadToEnd() } finally { $reader.Dispose() }
+      } catch [IO.IOException] { }
+    }
+  }
+}
+
+# Never a program that was there before this script opened one.
+function Stop-Tree($number, $began) {
+  try {
+    $process = [Diagnostics.Process]::GetProcessById($number)
+    if ($number -gt 4 -and $process.StartTime -ge $began) { $process.Kill($true) }
+  } catch { }
+}
+function Close-App($app) {
+  Stop-Tree $app.process $app.began
+  for ($n = 0; $n -lt 40 -and [Lab.Native]::Find($app.mark) -ne [IntPtr]::Zero; $n++) { Pause-For 250 }
+  Remove-Item $app.folder -Recurse -Force -ErrorAction Ignore
 }
 #endregion
 
@@ -327,11 +463,12 @@ function Say-Kept($seen) {
   if (Is-English $seen) { 'still English' } elseif (Is-Chinese $seen) { 'back in Chinese' } else { throw 'Pinyin is not active at the end' }
 }
 
+$probe = (0x4e, 0x31), (0x49, 0x17), (0x48, 0x23), (0x41, 0x1e), (0x4f, 0x18), (0x20, 0x39)
 # Types the probe into the window in front. What comes out says which mode it really was in.
 function Type-Probe($window) {
   $top = Top $window
   $before = (Ask $window read).text
-  foreach ($key in (0x4e, 0x31), (0x49, 0x17), (0x48, 0x23), (0x41, 0x1e), (0x4f, 0x18), (0x20, 0x39)) {
+  foreach ($key in $probe) {
     if ([Lab.Native]::GetForegroundWindow() -ne $top) { throw 'the window lost the front while the probe was typed' }
     Press $key[0] $key[1]
     Pause-For 80
@@ -376,14 +513,18 @@ function Try-Call($from, $to, $plain) {
   "gave $called, in front $did$typed; behind $behind then $after; itself $itself then $(Tell $script:caller layout)"
 }
 
-# Asks the input method window to change the mode. The numbers are those that the window itself had in it.
-function Write-Mode($window, $numbers, $commands) {
-  $input_window = [Lab.Native]::InputWindowOf((Top $window))
+# Asks the input method window to change the mode. The numbers are those that were read before.
+function Send-Mode($top, $numbers, $commands) {
+  $input_window = [Lab.Native]::InputWindowOf($top)
   $answers = [ordered]@{}
   if ('open' -in $commands) { $answers.open = [Lab.Native]::Control($input_window, $setOpen, [int] [bool] $numbers.open) }
   if ('conversion' -in $commands) { $answers.conversion = [Lab.Native]::Control($input_window, $setConversion, [long] $numbers.conversion) }
   Record @{ cell = $script:cell; step = 'write'; open = $numbers.open; conversion = $numbers.conversion; commands = $commands; answers = $answers }
   if ($answers.Values -contains $null) { throw 'the input method window did not answer' }
+  $answers
+}
+function Write-Mode($window, $numbers, $commands) {
+  $null = Send-Mode (Top $window) $numbers $commands
   Settle $window
 }
 
@@ -588,6 +729,159 @@ function Measure-Hosts {
   }
 }
 
+# ---- part hosts, the mode written back
+
+# What another process gets to know about a program, once that has stayed the same for two seconds.
+function Rest($app, $step) {
+  $last, $same = '', 0
+  for ($n = 0; $n -lt 60 -and $same -lt 8; $n++) {
+    Pause-For 250
+    $seen = Outside $app.top
+    $now = $seen | ConvertTo-Json -Compress
+    $last, $same = $now, $(if ($now -eq $last) { $same + 1 } else { 0 })
+  }
+  Record @{ cell = $script:cell; step = $step; program = $app.name; front = [Lab.Native]::GetForegroundWindow() -eq $app.top; outside = $seen; rests = $same -ge 8 }
+  if ($same -lt 8) { throw "what it answers does not come to rest ($step)" }
+  # Without an input method there may be nobody to answer.
+  if ($seen.layout -eq '0x08040804' -and ($null -eq $seen.open -or $null -eq $seen.conversion)) { throw "it does not answer ($step)" }
+  $seen
+}
+
+function Need-Front($app, $step) {
+  if ([Lab.Native]::GetForegroundWindow() -ne $app.top) { throw "the test document is not in front ($step)" }
+}
+
+function Bring($app, $step) {
+  [Lab.Native]::mouse_event(1, 0, 0, 0, 0)
+  $null = [Lab.Native]::SetForegroundWindow($app.top)
+  $seen = Rest $app $step
+  Need-Front $app $step
+  $seen
+}
+
+# The path that only sends a message.
+function Send-To($app, $source) {
+  Need-Front $app "to $source"
+  $null = [Lab.Native]::PostMessageW($app.top, 0x50, 0, $layouts[$source])
+  for ($n = 0; $n -lt 80 -and [Lab.Native]::LayoutOf($app.top) -ne $layouts[$source]; $n++) { Pause-For 125 }
+  $seen = Rest $app "message to $source"
+  if ($seen.layout -ne ('0x{0:x8}' -f $layouts[$source])) { throw "a message did not switch it to $source" }
+  Need-Front $app "to $source"
+  $seen
+}
+
+# Types the probe, and waits for it longer than an editor was ever seen to take before its file has it.
+function Type-Into($app) {
+  $before = Read-App $app
+  if ($null -eq $before) { throw 'its text cannot be read' }
+  foreach ($key in $probe) {
+    Need-Front $app 'probe'
+    Press $key[0] $key[1]
+    Pause-For 80
+  }
+  $typed, $waited = $null, 0
+  while ($typed -cnotin '你好', 'nihao ' -and $waited -lt 60) {
+    Pause-For 250
+    $waited++
+    $after = Read-App $app
+    $typed = if ($null -ne $after -and $after.StartsWith($before, [StringComparison]::Ordinal)) { $after.Substring($before.Length) }
+  }
+  Record @{ cell = $script:cell; step = 'probe'; before = $before; after = $after; waits = $waited }
+  if ($typed -ceq '你好') { 'Chinese' } elseif ($typed -ceq 'nihao ') { 'English' } else { throw "the probe gave something else: $typed" }
+}
+
+function Says-Chinese($seen) { [bool] $seen.open -and [bool] ($seen.conversion -band 1) }
+function Same-Mode($one, $two) { $one.open -eq $two.open -and $one.conversion -eq $two.conversion }
+function Show($seen) { "($($seen.open), $($seen.conversion))" }
+
+# What a program would do that remembers the mode of a window: read it before the input method is left, and when it is
+# there again and says something else, write back what was read. Everything is new for every time: the program, its
+# document, and Pinyin in the English mode, which Shift selects and typing proves.
+function Try-Back($name, $place) {
+  if ($script:unopened -ge 3) { throw 'it failed to open three times in a row' }
+  $script:unopened++
+  $app = Open-App $name
+  $script:unopened = 0
+  try {
+    $null = Bring $app 'newly opened'
+    $null = Send-To $app us
+    # A first key that arrives says that the field has the focus and can be read.
+    for ($n = 0; $n -lt 3 -and (Read-App $app) -cne 'x'; $n++) {
+      Need-Front $app 'first key'
+      Press 0x58 0x2d
+      for ($wait = 0; $wait -lt 60 -and (Read-App $app) -cne 'x'; $wait++) { Pause-For 250 }
+    }
+    if ((Read-App $app) -cne 'x') { throw 'a first key did not arrive' }
+
+    $fresh = Send-To $app pinyin
+    for ($n = 1; $true; $n++) {
+      Need-Front $app Shift
+      Press 0xa0 0x2a
+      $null = Rest $app "after Shift, $n"
+      if ((Type-Into $app) -eq 'English') { break }
+      if ($n -eq 3) { throw 'Shift did not make Pinyin type English' }
+    }
+    $kept = Rest $app 'to remember'
+    $null = Send-To $app us
+    $came = Send-To $app pinyin
+    if ($place -eq 'behind') {
+      $null = Look $other 'in front of it'
+      $null = Switch-By message $other pinyin
+    }
+    $answers, $written, $now = $null, $null, $came
+    if ($place -ne 'not written' -and -not (Same-Mode $came $kept)) {
+      $answers = Send-Mode $app.top $kept open, conversion
+      $written = $now = Rest $app written
+    }
+    if ($place -eq 'behind') {
+      $now = Bring $app 'in front again'
+      if ($now.layout -ne '0x08040804') { throw 'Pinyin is not active at the end' }
+    }
+    $typed = Type-Into $app
+    $row = [ordered]@{
+      cell = $script:cell; step = 'result'; program = $name; place = $place; fresh = Show $fresh; kept = Show $kept; came = Show $came
+      answers = $answers; written = $(if ($written) { Show $written }); now = Show $now; typed = $typed
+      # Before leaving the probe had typed English.
+      read_right = -not (Says-Chinese $kept)
+      end_fits = (Says-Chinese $now) -eq ($typed -eq 'Chinese')
+      lost = -not (Same-Mode $came $kept)
+      call_right = $null -ne $answers -and $answers.open -eq 0 -and $answers.conversion -eq 0
+      back_right = $null -ne $written -and (Same-Mode $written $kept) -and (Same-Mode $now $kept)
+    }
+    Record $row
+    $script:rows += [pscustomobject] $row
+    $did = if ($answers) { "wrote it, answers $($answers.open) and $($answers.conversion), then $($row.written)$(if ($place -eq 'behind') { " and in front $($row.now)" })" } else { 'nothing written' }
+    "in English $($row.kept), came back $($row.came), $did, types $typed"
+  } finally { Close-App $app }
+}
+
+function Measure-Back {
+  $script:caller, $script:program, $script:rows = $null, '', @()
+  Measure-It 'the program that opens the others' { $script:program = Build-Caller; 'built' }
+  $script:other = Open cmdime-other
+  try {
+    foreach ($name in 'notepad', 'chromium', 'vscode', 'terminal') {
+      $script:unopened = 0
+      for ($time = 1; $time -le $Backs; $time++) {
+        foreach ($place in 'in front', 'behind', 'not written') {
+          if ($place -eq 'not written' -and $time -gt $Untouched) { continue }
+          Measure-It "$name, $place, $time" { Try-Back $name $place }
+        }
+      }
+      foreach ($place in 'in front', 'behind', 'not written') {
+        $of = @($script:rows | Where-Object { $_.program -eq $name -and $_.place -eq $place })
+        $count = { param($what) @($of | Where-Object $what).Count }
+        '{0,-52} {1}' -f "$name, $place, in all", ("measured $($of.Count) of $(if ($place -eq 'not written') { $Untouched } else { $Backs }): read right $(& $count read_right), lost $(& $count lost), " +
+          "call right $(& $count call_right), read back right $(& $count back_right), types English $(& $count { $_.typed -eq 'English' }), " +
+          "last reading fits the text $(& $count end_fits)")
+      }
+    }
+  } finally {
+    Measure-It 'a keyboard layout at the end' { $null = Look $other end; $null = Switch-By message $other us; 'selected' }
+    $other.StandardInput.WriteLine('{"ask":"quit"}')
+  }
+}
+
 # ---- part restore
 
 function Start-Run($name, $minutes) {
@@ -680,10 +974,48 @@ function Measure-Restore {
   }
 }
 
+# ActivateProfile alone between two input methods of one language. Last of all, because it adds one to the machine. The
+# answer decides nothing here, so a machine that has only one is no failure.
+function Measure-SameLanguage {
+  $services = @{ pinyin = '81d4e9c9-1d3b-41bc-9e6c-4b40bf79e35e'; wubi = '6a498709-e00b-4c45-a018-8f9e4081ae40' }
+  $name_of = { param($seen) $known = $services.Keys | Where-Object { $seen.inside.service -like "*$($services[$_])*" }; if ($known) { $known } else { $seen.inside.service } }
+  $script:caller, $script:program = $null, ''
+  Measure-It 'a second Chinese input method' {
+    $script:program = Build-Caller
+    $add = "`$list = Get-WinUserLanguageList; (`$list | Where-Object LanguageTag -like 'zh-Hans*').InputMethodTips.Add('0804:{$($services.wubi)}{82590c13-f4dd-44f4-ba1d-8667246fdf8e}'); " +
+      "Set-WinUserLanguageList `$list -Force; (Get-WinUserLanguageList | Where-Object LanguageTag -like 'zh-Hans*').InputMethodTips -join ' '"
+    "the list has now: $(powershell -NoProfile -Command $add)"
+  }
+  $script:theirs, $script:other = (Open cmdime-theirs), (Open cmdime-other)
+  try {
+    foreach ($pair in @('pinyin', 'wubi'), @('wubi', 'pinyin')) {
+      for ($time = 1; $time -le 3; $time++) {
+        $from, $to = $pair
+        Measure-It "call alone, $from to $to, $time" {
+          $wait_for = { param($source) for ($n = 0; $n -lt 40 -and (& $name_of (Both $theirs waiting)) -ne $source; $n++) { Pause-For 125 }; Settle $theirs; Both $theirs "after the call to $source" }
+          Renew-Caller
+          $null = Look $theirs begin
+          $null = Switch-By message $theirs us
+          $called = Tell $script:caller $from
+          $begun = & $name_of (& $wait_for $from)
+          if ($begun -ne $from) { return "NOT TRIED: the call to $from gave $called, and $begun is active" }
+          $behind = & $name_of (Both $other 'before the call')
+          $called = Tell $script:caller $to
+          $front = & $name_of (& $wait_for $to)
+          "gave $called, in front $(if ($front -eq $to) { 'switched' } else { "NOT switched, still $front" }); behind $behind then $(& $name_of (Both $other 'after the call'))"
+        }
+      }
+    }
+  } finally {
+    $theirs, $other | ForEach-Object { $_.StandardInput.WriteLine('{"ask":"quit"}') }
+    if ($script:caller) { $script:caller.StandardInput.WriteLine('quit') }
+  }
+}
+
 switch ($Part) {
   'own' { Measure-Own }
-  'hosts' { Measure-Hosts }
-  'restore' { Measure-Restore }
+  'hosts' { Measure-Hosts; Measure-Back }
+  'restore' { Measure-Restore; Measure-SameLanguage }
 }
 "could not be measured or came out wrong: $script:failed"
 exit $script:failed

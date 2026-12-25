@@ -527,7 +527,7 @@ jobs:
 
       - name: Read in the test documents of every program
         if: ${{ !cancelled() }}
-        timeout-minutes: 25
+        timeout-minutes: 80
         run: |
           $env:LOCALAPPDATA = "$PWD/programs"
           windows/rehearsal/modes.ps1 -Part hosts -Out modes
