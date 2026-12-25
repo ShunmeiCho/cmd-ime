@@ -25,6 +25,7 @@ public struct NotificationRegistration: Equatable, Sendable {
     public mutating func attempt(_ register: (String) -> Answer) -> TimeInterval? {
         missing = missing.filter { register($0) == .failed }
         defer { attempts += 1 }
-        return nil
+        guard !missing.isEmpty, attempts < Self.pauses.count else { return nil }
+        return Self.pauses[attempts]
     }
 }

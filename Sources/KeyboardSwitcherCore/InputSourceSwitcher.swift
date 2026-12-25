@@ -37,8 +37,6 @@ public final class InputSourceSwitcher: @unchecked Sendable {
     /// When the last posted Kana key has had time to take effect.
     private var kanaSettlesAt = Date.distantPast
     private static let confirmationRetryDelays: [TimeInterval] = [0.01]
-    /// While the Switch button's own selection is on its way; no other switch knows of it.
-    private var buttonDeadline: Date?
 
     /// What a switch aims at: a slot resolved through the matcher, or one concrete source
     /// (App Memory restores a source the user had, which may belong to no slot).
@@ -109,12 +107,6 @@ public final class InputSourceSwitcher: @unchecked Sendable {
         try sourceSnapshot ?? inputSources.listInputSources()
     }
 
-    /// A new listener starts from what this process lists.
-    func listSourcesAnew() {
-        sourceSnapshot = nil
-        refreshResolvedSources()
-    }
-
     func refreshResolvedSources() {
         do {
             resolvedSources = InputSourceMatcher.bestMatches(sources: try currentSources(), config: config)
@@ -134,7 +126,7 @@ public final class InputSourceSwitcher: @unchecked Sendable {
     /// intermediate steps (a Kana prelude, a retry), not the user's.
     public var isSwitchPending: Bool {
         precondition(Thread.isMainThread)
-        return queue.isPending || (buttonDeadline?.timeIntervalSinceNow ?? 0) > 0
+        return queue.isPending
     }
 
     /// True while the switch in flight is one of `requestSwitch(to:reportingAs:)`, never one the user
@@ -165,36 +157,7 @@ public final class InputSourceSwitcher: @unchecked Sendable {
     /// was pressed. `onEnd` says how it went, unless a newer switch took its place. Call on the main thread.
     public func requestSwitch(toSlot slot: InputRole, onEnd: @escaping (SwitchOutcome) -> Void) {
         precondition(Thread.isMainThread)
-        let end: (SwitchOutcome) -> Void = { [weak self] outcome in
-            self?.onSwitchOutcome?(outcome)
-            onEnd(outcome)
-        }
-        guard let source = resolvedSource(for: .slot(slot)) else {
-            end(.failed(CoreLocalization.text("No input method matched this switch slot.")))
-            return
-        }
-        buttonDeadline = Date(timeIntervalSinceNow: SwitchQueue.pendingBudget)
-        SwitchActivationPolicy.selectWithKanaPrelude(
-            target: source,
-            current: { try? self.inputSources.currentInputSource() },
-            userRecipes: activationRecipes,
-            postKana: { self.postKana?() },
-            wait: { Self.scheduleOnMainQueue(after: $0, $1) },
-            select: {
-                defer { self.buttonDeadline = nil }
-                do {
-                    let current = try self.inputSources.selectInputSourceAndConfirm(id: source.id)
-                    guard current?.id == source.id else {
-                        end(.failed(InputSourceInfo.verificationMessage(requested: source, current: current)))
-                        return
-                    }
-                    self.onSwitch?(slot, source)
-                    end(.confirmed)
-                } catch {
-                    end(.failed(error.localizedDescription))
-                }
-            }
-        )
+        ask(for: .slot(slot), askedAt: ProcessInfo.processInfo.systemUptime, press: nil, onEnd: onEnd)
     }
 
     /// Called from the listener's thread: only records the request and returns, so the key that follows

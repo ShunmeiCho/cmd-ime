@@ -389,7 +389,7 @@ final class AppMemoryController {
     }
 
     /// macOS posts nothing when secure input ends, and leaving a password field does not change
-    /// the source back, so the end is polled for, only while a replaced source waits to return.
+    /// the source back, so the end is polled for, only while the app in front has something waiting for it.
     private func watchSecureInputEnd() {
         guard isActive, tracker.isAwaitingSecureInputEnd else {
             secureInputEndPoll?.invalidate()
