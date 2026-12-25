@@ -5,7 +5,7 @@
 use crate::gesture::{flags, modifier_key};
 use crate::json::{Fields, Json, ReadResult, Writer};
 use crate::json_choice;
-use crate::lab::{self, Expectation, Failure, Observation, Verdict, expectation_for};
+use crate::lab::{self, Expectation, Failure, LatinMode, Observation, Verdict, expectation_for};
 use crate::matcher;
 use crate::model::{Config, Gesture, InputSource, KeyTrigger, Modifier, Side, SlotId, TriggerKind};
 use crate::text;
@@ -156,10 +156,22 @@ fn plain_start(sources: &[InputSource]) -> Start {
 
 /// Another slot's source to start from where the target types Latin letters: from ABC those letters would come out
 /// whether or not anything switched. An input method the lab knows comes first, then a layout of another script. An
-/// input method it does not know is left out, for nothing would tell that it had the client.
-fn other_start(slot: &SlotId, target: &InputSource, config: &Config, sources: &[InputSource]) -> Option<Start> {
+/// input method it does not know is left out, for nothing would tell that it had the client, and so is one the
+/// trigger itself would put in its Latin mode.
+fn other_start(
+    slot: &SlotId,
+    target: &InputSource,
+    trigger: Option<&KeyTrigger>,
+    config: &Config,
+    sources: &[InputSource],
+) -> Option<Start> {
+    let modifier_of = |key_code| modifier_key(key_code).map(|(modifier, _)| modifier);
+    let tapped = trigger.filter(|t| t.kind == TriggerKind::OneShotModifier).and_then(|t| modifier_of(t.key_code));
+    let turns_latin = |source: &InputSource| {
+        LatinMode::of(&source.id).is_some_and(|mode| mode.is_modifier && tapped.is_some() && modifier_of(mode.key_code) == tapped)
+    };
     let others = config.slots.iter().filter(|s| s.id != *slot).filter_map(|s| matcher::best(&s.id, sources, config));
-    let candidates = others.filter(|source| !text::same(&source.id, &target.id)).filter_map(|source| {
+    let candidates = others.filter(|source| !text::same(&source.id, &target.id) && !turns_latin(source)).filter_map(|source| {
         let expectation = expectation_for(&source.id);
         let rank = match &expectation {
             Some(e) if e.gives_latin() => return None,
@@ -183,7 +195,7 @@ impl Plan {
         let (gesture, strokes) = trigger.map(gesture_for).unzip();
         let expectation = expectation_for(&target.id);
         let is_latin = expectation.as_ref().is_some_and(Expectation::gives_latin);
-        let other = if is_latin { other_start(slot, &target, config, sources) } else { None };
+        let other = if is_latin { other_start(slot, &target, trigger, config, sources) } else { None };
         let is_telling = !is_latin || other.is_some();
         let start = other.unwrap_or_else(|| plain_start(sources));
         let mut key_codes = expectation.as_ref().map(|e| e.key_codes.clone()).unwrap_or_default();

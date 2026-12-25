@@ -226,6 +226,18 @@ final class LabAttemptTests: XCTestCase {
         XCTAssertEqual(record.tries, 3)
     }
 
+    func testASlotTheAppHasNoPartInIsNotCountedEvenWhenItsAttemptsAreVoid() throws {
+        var config = SwitcherConfig.default
+        config.bindings = []
+        let mac = mac(config)
+        mac.ignoresSelections = true
+        mac.source = Source.pinyin
+        let result = try attempt(.chinese, on: mac, config: config)
+
+        guard case .void? = result.verdicts.first else { return XCTFail("\(result.verdicts)") }
+        XCTAssertFalse(result.isJudged)
+    }
+
     func testAnAttemptIsOneLineOfJSONWithEveryKey() throws {
         let config = SwitcherConfig.default
         let slot = try XCTUnwrap(config.slot(.chinese))
