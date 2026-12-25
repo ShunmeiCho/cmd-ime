@@ -1,0 +1,32 @@
+diff --git a/Sources/KeyboardSwitcherCore/InputSourceSwitcher.swift b/Sources/KeyboardSwitcherCore/InputSourceSwitcher.swift
+index 7831601..8bf357e 100644
+--- a/Sources/KeyboardSwitcherCore/InputSourceSwitcher.swift
++++ b/Sources/KeyboardSwitcherCore/InputSourceSwitcher.swift
+@@ -157,7 +157,26 @@ public final class InputSourceSwitcher: @unchecked Sendable {
+     /// was pressed. `onEnd` says how it went, unless a newer switch took its place. Call on the main thread.
+     public func requestSwitch(toSlot slot: InputRole, onEnd: @escaping (SwitchOutcome) -> Void) {
+         precondition(Thread.isMainThread)
+-        ask(for: .slot(slot), askedAt: ProcessInfo.processInfo.systemUptime, press: nil, onEnd: onEnd)
++        guard let source = resolvedSource(for: .slot(slot)) else {
++            onEnd(.failed(CoreLocalization.text("No input method matched this switch slot.")))
++            return
++        }
++        SwitchActivationPolicy.selectWithKanaPrelude(
++            target: source,
++            current: { try? self.inputSources.currentInputSource() },
++            userRecipes: activationRecipes,
++            postKana: { self.postKana?() },
++            wait: { Self.scheduleOnMainQueue(after: $0, $1) },
++            select: {
++                do {
++                    try self.inputSources.selectInputSource(id: source.id)
++                    self.onSwitch?(slot, source)
++                    onEnd(.confirmed)
++                } catch {
++                    onEnd(.failed(error.localizedDescription))
++                }
++            }
++        )
+     }
+ 
+     /// Called from the listener's thread: only records the request and returns, so the key that follows

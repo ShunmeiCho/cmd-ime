@@ -1,0 +1,13 @@
+diff --git a/Sources/KeyboardSwitcherCore/EventTapMonitor.swift b/Sources/KeyboardSwitcherCore/EventTapMonitor.swift
+index a9df842..a6b547b 100644
+--- a/Sources/KeyboardSwitcherCore/EventTapMonitor.swift
++++ b/Sources/KeyboardSwitcherCore/EventTapMonitor.swift
+@@ -249,7 +249,7 @@ public final class EventTapMonitor: @unchecked Sendable {
+             isRepeat: event.getIntegerValueField(.keyboardEventAutorepeat) != 0,
+             isOwn: isOwn,
+             typed: kind == .keyDown && arbiter.wantsText ? Self.character(of: event) : nil,
+-            happenedAt: Self.uptime(ofStamp: event.timestamp, arrivedAt: arrivedAt),
++            happenedAt: arrivedAt,
+             arrivedAt: arrivedAt
+         )
+         switch carryOut({ arbiter.handle(key) }) {

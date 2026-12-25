@@ -1,0 +1,12 @@
+diff --git a/Sources/KeyboardSwitcherCore/EventTap.swift b/Sources/KeyboardSwitcherCore/EventTap.swift
+index 37650d9..d9949d7 100644
+--- a/Sources/KeyboardSwitcherCore/EventTap.swift
++++ b/Sources/KeyboardSwitcherCore/EventTap.swift
+@@ -29,7 +29,6 @@ struct EventTapAccess: Sendable {
+         makeTap: { SystemEventTap(events: $0, isListenOnly: $1, handler: $2) },
+         gapSignals: {
+             [
+-                (NSWorkspace.shared.notificationCenter, NSWorkspace.didWakeNotification),
+                 (DistributedNotificationCenter.default(), Notification.Name("com.apple.screenIsUnlocked")),
+             ]
+         }

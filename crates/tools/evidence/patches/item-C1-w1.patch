@@ -1,0 +1,15 @@
+diff --git a/Sources/KeyboardSwitcherCore/Core/MemoryTracker.swift b/Sources/KeyboardSwitcherCore/Core/MemoryTracker.swift
+index cdc2c3c..13c894e 100644
+--- a/Sources/KeyboardSwitcherCore/Core/MemoryTracker.swift
++++ b/Sources/KeyboardSwitcherCore/Core/MemoryTracker.swift
+@@ -434,7 +434,9 @@ public struct AppMemoryTracker: Equatable, Sendable {
+         _ kind: SurfaceKind, _ reading: WebsiteReading, seen appID: String?, _ pid: Int32?,
+         _ currentSourceID: String?, _ context: AppMemoryContext, _ slotOfSource: (String) -> InputRole?
+     ) -> Restore {
+-        take("pageRead", ["kind": kind, "reading": reading, "seenApp": appID, "seenPID": pid, "moment": context],
++        var reading = reading
++        reading.isFocusOutsidePage = false
++        return take("pageRead", ["kind": kind, "reading": reading, "seenApp": appID, "seenPID": pid, "moment": context],
+              current: currentSourceID, slotOfSource)
+     }
+ 

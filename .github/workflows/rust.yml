@@ -69,3 +69,157 @@ jobs:
 
       - name: App tests
         run: swift test
+
+  # Side branch only, from here on: every step of the change on its own, and a trial of the evidence.
+  step:
+    runs-on: macos-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        rev: [4d61aa4cf6bf598fc1a593e1ef9932a3867223f7, 1b7a838bc74a8fc0ec240f7fd57db7d71bc52ace, d8138399ce9a2cf93dd6e8c6472818a24c7bf82f, 84682b4b05a398e4633618745e91a073e64977f8, 49ce90c253418476a9c3a8127462a27f2f8b7296]
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v6
+        with:
+          fetch-depth: 0
+
+      - name: Toolchains
+        run: |
+          rustup toolchain install stable --profile minimal --target aarch64-apple-darwin
+          rustup default stable
+          swift --version
+
+      - name: Build
+        run: |
+          git worktree add --detach "$RUNNER_TEMP/step" ${{ matrix.rev }}
+          cd "$RUNNER_TEMP/step"
+          script/build_rust_core.sh
+          swift build --build-tests 2>&1 | grep -E "error|warning: (var|imm|unused|value)|Compiling|Build complete" | tail -40
+          swift build --build-tests
+
+      - name: Test
+        run: |
+          cd "$RUNNER_TEMP/step"
+          swift test > log.txt 2>&1 || true
+          grep -E "error:|Executed [0-9]+ tests|Test run with|recorded an issue|fatal" log.txt | cut -c1-300 | sort | uniq | head -80
+
+  proof:
+    runs-on: macos-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        only: ["^item-B", "^item-[CET]", "^(area-|item-L)"]
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v6
+        with:
+          fetch-depth: 0
+
+      - name: Toolchains
+        run: |
+          rustup toolchain install stable --profile minimal --target aarch64-apple-darwin
+          rustup default stable
+          swift --version
+
+      - name: Before, with, undone
+        run: /usr/bin/python3 crates/tools/evidence/evidence.py items --repo . --commit 935b7733db1d820ebc5072339cc44c07dda58773 --work "$RUNNER_TEMP/work" --out "$RUNNER_TEMP/out" --only "${{ matrix.only }}"
+
+  rest:
+    runs-on: macos-latest
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v6
+        with:
+          fetch-depth: 0
+
+      - name: Toolchains
+        run: |
+          rustup toolchain install stable --profile minimal --target aarch64-apple-darwin
+          rustup default stable
+          swift --version
+
+      - name: Whole run
+        if: ${{ !cancelled() }}
+        run: /usr/bin/python3 crates/tools/evidence/evidence.py full --repo . --commit 935b7733db1d820ebc5072339cc44c07dda58773 --work "$RUNNER_TEMP/work" --out "$RUNNER_TEMP/out"
+
+      - name: Thread sanitizer
+        if: ${{ !cancelled() }}
+        run: /usr/bin/python3 crates/tools/evidence/evidence.py tsan --repo . --commit 935b7733db1d820ebc5072339cc44c07dda58773 --work "$RUNNER_TEMP/work" --out "$RUNNER_TEMP/out"
+
+      - name: Old build reads new settings
+        if: ${{ !cancelled() }}
+        run: /usr/bin/python3 crates/tools/evidence/evidence.py reads --repo . --commit 935b7733db1d820ebc5072339cc44c07dda58773 --work "$RUNNER_TEMP/work" --out "$RUNNER_TEMP/out" --old 4dd4035
+
+  clean:
+    runs-on: macos-latest
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v6
+        with:
+          fetch-depth: 0
+
+      - name: Toolchains
+        run: |
+          rustup toolchain install stable --profile minimal --target aarch64-apple-darwin
+          rustup default stable
+          swift --version
+
+      - name: New clone, as crates/BUILDING.md says
+        run: |
+          git branch trial 935b7733db1d820ebc5072339cc44c07dda58773
+          /usr/bin/python3 crates/tools/evidence/evidence.py clean --repo . --commit 935b7733db1d820ebc5072339cc44c07dda58773 --work "$RUNNER_TEMP/work" --out "$RUNNER_TEMP/out" --from "$PWD" --branch trial
+
+  stall:
+    runs-on: macos-latest
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v6
+        with:
+          fetch-depth: 0
+
+      - name: Toolchains
+        run: |
+          rustup toolchain install stable --profile minimal --target aarch64-apple-darwin
+          rustup default stable
+          swift --version
+
+      - name: Old and new
+        run: |
+          git worktree add --detach "$RUNNER_TEMP/new" 935b7733db1d820ebc5072339cc44c07dda58773
+          git worktree add --detach "$RUNNER_TEMP/old" 4dd4035
+          cp crates/tap-stall/TapStallTests.swift "$RUNNER_TEMP/new/Tests/KeyboardSwitcherCoreTests/"
+          git show db9783b:crates/tap-stall/TapStallTests.swift > "$RUNNER_TEMP/old/Tests/KeyboardSwitcherCoreTests/TapStallTests.swift"
+          (cd "$RUNNER_TEMP/new" && script/build_rust_core.sh)
+          for i in 1 2 3; do for t in old new; do echo "== $t $i"; (cd "$RUNNER_TEMP/$t" && swift test --filter TapStall 2>&1 | grep -E "error:|^stall-check|^tap-stall|Executed 1" | cut -c1-600); done; done
+
+      - name: What one call costs
+        if: ${{ !cancelled() }}
+        run: |
+          for t in old new; do
+            cp crates/tools/evidence/CallCostTests.swift "$RUNNER_TEMP/$t/Tests/KeyboardSwitcherCoreTests/"
+            (cd "$RUNNER_TEMP/$t" && swift build -c release -Xswiftc -enable-testing --build-tests 2>&1 | grep -E "error|Build complete")
+          done
+          for i in 1 2; do for t in old new; do echo "== $t $i"; (cd "$RUNNER_TEMP/$t" && swift test -c release -Xswiftc -enable-testing --filter CallCost 2>&1 | grep -E "error:|^call-cost|Executed 1" | cut -c1-300); done; done
+
+  record:
+    runs-on: macos-latest
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v6
+        with:
+          fetch-depth: 0
+
+      - name: Lab and layout, from the Swift code
+        run: |
+          git worktree add --detach "$RUNNER_TEMP/base" 95edfae
+          crates/recorder/record.sh "$RUNNER_TEMP/base" 'Lab|Layout' > "$RUNNER_TEMP/record.log" 2>&1 || { grep -E "error|failed" "$RUNNER_TEMP/record.log" | head -60; exit 1; }
+          tail -5 "$RUNNER_TEMP/record.log"
+          (cd crates/cmdime-core/tests/vectors && wc -l lab.jsonl layout.jsonl && shasum -a 256 lab.jsonl layout.jsonl)
+          cp target/recorder-parts/lab.constants.tsv target/recorder-parts/layout.constants.tsv crates/cmdime-core/tests/vectors/
+          (cd crates/cmdime-core/tests/vectors && tar cf - lab.jsonl layout.jsonl lab.constants.tsv layout.constants.tsv | gzip -9 | base64 | fold -w 900 | sed 's/^/VEC /')

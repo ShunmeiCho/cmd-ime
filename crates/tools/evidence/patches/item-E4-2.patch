@@ -1,0 +1,13 @@
+diff --git a/Sources/KeyboardSwitcherCore/EventTapMonitor.swift b/Sources/KeyboardSwitcherCore/EventTapMonitor.swift
+index a9df842..b604986 100644
+--- a/Sources/KeyboardSwitcherCore/EventTapMonitor.swift
++++ b/Sources/KeyboardSwitcherCore/EventTapMonitor.swift
+@@ -360,7 +360,7 @@ public final class EventTapMonitor: @unchecked Sendable {
+             // A scroll does not move the caret, so auto space waits on.
+             carryOut { arbiter.pointerUsed(isClick: false) }
+         default:
+-            carryOut { arbiter.pointerUsed(isClick: true) }
++            break
+         }
+     }
+ 

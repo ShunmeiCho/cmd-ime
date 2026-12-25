@@ -1,0 +1,359 @@
+[
+ {
+  "name": "item-B6-1",
+  "item": "B6",
+  "boundary": "删或装输入法后 Pause 再 Resume",
+  "test": "KeyboardSwitcherCoreTests.InputSourceSwitcherTests/testANewListenerKeepsTheNewestListOfSources",
+  "pre": "d8138399ce9a2cf93dd6e8c6472818a24c7bf82f",
+  "patch": "item-B6-1.patch",
+  "log": "item-B6.log"
+ },
+ {
+  "name": "item-B7-1",
+  "item": "B7",
+  "boundary": "点日文后马上按英文触发键，结果是英文",
+  "test": "KeyboardSwitcherCoreTests.InputSourceSwitcherTests/testTheSwitchButtonGivesWayToATriggerPressedAfterIt",
+  "pre": "d8138399ce9a2cf93dd6e8c6472818a24c7bf82f",
+  "patch": "item-B7-1.patch",
+  "log": "item-B7.log"
+ },
+ {
+  "name": "item-C2-1",
+  "item": "C2",
+  "boundary": "第一次失败第二次成功",
+  "test": "KeyboardSwitcherCoreTests.NotificationRegistrationTests/secondAttempt()",
+  "pre": "d8138399ce9a2cf93dd6e8c6472818a24c7bf82f",
+  "patch": "item-C2-1.patch",
+  "log": "item-C2.log"
+ },
+ {
+  "name": "item-C2-2",
+  "item": "C2",
+  "boundary": "一直失败时停下，不空转",
+  "test": "KeyboardSwitcherCoreTests.NotificationRegistrationTests/givesUp()",
+  "pre": "d8138399ce9a2cf93dd6e8c6472818a24c7bf82f",
+  "patch": "item-C2-2.patch",
+  "log": "item-C2.log"
+ },
+ {
+  "name": "item-C6-1",
+  "item": "C6",
+  "boundary": "原子保存替换目标文件两次",
+  "test": "KeyboardSwitcherCoreTests.FileChangeSourceTests/targetReplacedTwice()",
+  "pre": "d8138399ce9a2cf93dd6e8c6472818a24c7bf82f",
+  "patch": "item-C6-1.patch",
+  "log": "item-C6.log"
+ },
+ {
+  "name": "item-C6-2",
+  "item": "C6",
+  "boundary": "链接改指别的文件",
+  "test": "KeyboardSwitcherCoreTests.FileChangeSourceTests/linkPointedElsewhere()",
+  "pre": "d8138399ce9a2cf93dd6e8c6472818a24c7bf82f",
+  "patch": "item-C6-2.patch",
+  "log": "item-C6.log"
+ },
+ {
+  "name": "item-E1-1",
+  "item": "E1",
+  "boundary": "主线程停顿时按键照常放行",
+  "test": "KeyboardSwitcherCoreTests.ListenerThreadTests/testKeysAreHandledWhileTheMainThreadIsBusy",
+  "pre": "1b7a838bc74a8fc0ec240f7fd57db7d71bc52ace",
+  "patch": "item-E1-1.patch",
+  "log": "item-E1.log"
+ },
+ {
+  "name": "item-E1-2",
+  "item": "E1",
+  "boundary": "停顿中触发键后面的字母",
+  "test": "KeyboardSwitcherCoreTests.ListenerThreadTests/testLettersAfterATriggerAreNotHeldBackByABusyMainThread",
+  "pre": "1b7a838bc74a8fc0ec240f7fd57db7d71bc52ace",
+  "patch": "item-E1-2.patch",
+  "log": "item-E1.log"
+ },
+ {
+  "name": "item-E1-3",
+  "item": "E1",
+  "boundary": "停止再启动监听",
+  "test": "KeyboardSwitcherCoreTests.ListenerThreadTests/testAStoppedListenerLeavesKeysAloneAndStartsAgain",
+  "pre": "1b7a838bc74a8fc0ec240f7fd57db7d71bc52ace",
+  "patch": "item-E1-3.patch",
+  "log": "item-E1.log"
+ },
+ {
+  "name": "item-E4-1",
+  "item": "E4",
+  "boundary": "没有待定时监视器数为 0",
+  "test": "KeyboardSwitcherCoreTests.ListenerThreadTests/testClicksAreWatchedOnlyWhileOneWouldCancelSomething",
+  "pre": "d8138399ce9a2cf93dd6e8c6472818a24c7bf82f",
+  "patch": "item-E4-1.patch",
+  "log": "item-E4.log"
+ },
+ {
+  "name": "item-E4-2",
+  "item": "E4",
+  "boundary": "待定时点击或滚轮仍能取消",
+  "test": "KeyboardSwitcherCoreTests.ListenerThreadTests/testAClickCancelsATapThoughTheMainThreadIsBusy",
+  "pre": "d8138399ce9a2cf93dd6e8c6472818a24c7bf82f",
+  "patch": "item-E4-2.patch",
+  "log": "item-E4.log"
+ },
+ {
+  "name": "item-B1-w1",
+  "item": "B1",
+  "boundary": "接线/tap 重新启用",
+  "test": "KeyboardSwitcherCoreTests.ListenerThreadTests/testAGestureDoesNotCrossAGap",
+  "pre": "d8138399ce9a2cf93dd6e8c6472818a24c7bf82f",
+  "patch": "item-B1-w1.patch",
+  "log": "item-B1.log"
+ },
+ {
+  "name": "item-B1-w2",
+  "item": "B1",
+  "boundary": "接线/唤醒通知",
+  "test": "KeyboardSwitcherCoreTests.ListenerThreadTests/testTheSystemTellsOfWakingAndUnlocking",
+  "pre": "d8138399ce9a2cf93dd6e8c6472818a24c7bf82f",
+  "patch": "item-B1-w2.patch",
+  "log": "item-B1.log"
+ },
+ {
+  "name": "item-B1-w3",
+  "item": "B1",
+  "boundary": "接线/解锁通知",
+  "test": "KeyboardSwitcherCoreTests.ListenerThreadTests/testTheSystemTellsOfWakingAndUnlocking",
+  "pre": "d8138399ce9a2cf93dd6e8c6472818a24c7bf82f",
+  "patch": "item-B1-w3.patch",
+  "log": "item-B1.log"
+ },
+ {
+  "name": "item-B1-w4",
+  "item": "B1",
+  "boundary": "接线/事件标志",
+  "test": "KeyboardSwitcherCoreTests.ListenerThreadTests/testAReleaseThatWentByUnseenDoesNotCostTheNextTap",
+  "pre": "d8138399ce9a2cf93dd6e8c6472818a24c7bf82f",
+  "patch": "item-B1-w4.patch",
+  "log": "item-B1.log"
+ },
+ {
+  "name": "item-B4-w1",
+  "item": "B4",
+  "boundary": "接线/发键标记",
+  "test": "KeyboardSwitcherCoreTests.EventTapMonitorTests/testAKeyARemapPostedIsNoTrigger",
+  "pre": "d8138399ce9a2cf93dd6e8c6472818a24c7bf82f",
+  "patch": "item-B4-w1.patch",
+  "log": "item-B4.log"
+ },
+ {
+  "name": "item-T1-w1",
+  "item": "T1",
+  "boundary": "接线/事件时间戳",
+  "test": "KeyboardSwitcherCoreTests.ListenerThreadTests/testHowLongAModifierWasHeldIsReadFromTheEvents",
+  "pre": "d8138399ce9a2cf93dd6e8c6472818a24c7bf82f",
+  "patch": "item-T1-w1.patch",
+  "log": "item-T1.log"
+ },
+ {
+  "name": "item-T2-w1",
+  "item": "T2",
+  "boundary": "接线/应用存盘",
+  "test": "KeyboardSwitcherCoreTests.ConfigSurvivesUnknownBindingTests/testASaveKeepsWhatThisBuildDoesNotKnow",
+  "pre": "d8138399ce9a2cf93dd6e8c6472818a24c7bf82f",
+  "patch": "item-T2-w1.patch",
+  "log": "item-T2.log"
+ },
+ {
+  "name": "item-C1-w1",
+  "item": "C1",
+  "boundary": "接线/焦点信号",
+  "test": "KeyboardSwitcherCoreTests.AppMemoryTrackerTests/triggerInTheAddressBar()",
+  "pre": "d8138399ce9a2cf93dd6e8c6472818a24c7bf82f",
+  "patch": "item-C1-w1.patch",
+  "log": "item-C1.log"
+ },
+ {
+  "name": "item-C3-w1",
+  "item": "C3",
+  "boundary": "接线/焦点信号",
+  "test": "KeyboardSwitcherCoreTests.AppMemoryTrackerTests/passwordFieldInFocusFromTheStart()",
+  "pre": "d8138399ce9a2cf93dd6e8c6472818a24c7bf82f",
+  "patch": "item-C3-w1.patch",
+  "log": "item-C3.log"
+ },
+ {
+  "name": "item-L1-1",
+  "item": "L1",
+  "boundary": "组合键触发的槽，记录里写着实际发出的手势",
+  "test": "KeyboardSwitcherCoreTests.LabAttemptTests/testASlotWithAChordIsSwitchedWithThatChord",
+  "pre": "49ce90c253418476a9c3a8127462a27f2f8b7296",
+  "patch": "item-L1-1.patch",
+  "log": "item-L1.log"
+ },
+ {
+  "name": "item-L1-2",
+  "item": "L1",
+  "boundary": "目标是 ABC 的槽从别的源起步",
+  "test": "KeyboardSwitcherCoreTests.LabAttemptTests/testASlotOnABCStartsFromAnotherSource",
+  "pre": "49ce90c253418476a9c3a8127462a27f2f8b7296",
+  "patch": "item-L1-2.patch",
+  "log": "item-L1.log"
+ },
+ {
+  "name": "item-L1-3",
+  "item": "L1",
+  "boundary": "目标是 ABC、应用没切过去时，中文源的拼音原样留在文稿里也必须判失败",
+  "test": "KeyboardSwitcherCoreTests.LabAttemptTests/testPinyinLeftAsItIsDoesNotCountAsABC",
+  "pre": "49ce90c253418476a9c3a8127462a27f2f8b7296",
+  "patch": "item-L1-3.patch",
+  "log": "item-L1.log"
+ },
+ {
+  "name": "item-L1-4",
+  "item": "L1",
+  "boundary": "没有触发键的槽",
+  "test": "KeyboardSwitcherCoreTests.LabAttemptTests/testASlotWithoutATriggerDoesNotCountAsThroughTheApp",
+  "pre": "49ce90c253418476a9c3a8127462a27f2f8b7296",
+  "patch": "item-L1-4.patch",
+  "log": "item-L1.log"
+ },
+ {
+  "name": "item-B2-1",
+  "item": "B2",
+  "boundary": "照乙线交付的行为和测试",
+  "test": "KeyboardSwitcherCoreTests.EventTapMonitorTests/testAHeldSwitchChordSwitchesOnce",
+  "pre": "21be721",
+  "patch": "item-B2-1.patch",
+  "log": "item-B2.log",
+  "overlay": {
+   "5cce69a": [
+    "Tests/KeyboardSwitcherCoreTests/EventTapMonitorTests.swift without testAHeldRemappedKeyKeepsRepeating"
+   ]
+  }
+ },
+ {
+  "name": "item-B5-1",
+  "item": "B5",
+  "boundary": "照乙线交付的行为和测试",
+  "test": "KeyboardSwitcherCoreTests.LauncherPanelReturnTests/testALauncherSlotAloneIsEnoughToFollowApps",
+  "pre": "5cce69a",
+  "patch": "item-B5-1.patch",
+  "log": "item-B5.log",
+  "overlay": {
+   "a26f94e": [
+    "Tests/KeyboardSwitcherCoreTests/LauncherPanelReturnTests.swift"
+   ]
+  }
+ },
+ {
+  "name": "item-B5b-1",
+  "item": "B5b",
+  "boundary": "照乙线交付的行为和测试",
+  "test": "KeyboardSwitcherCoreTests.LauncherPanelReturnTests/testClosingThePanelGivesTheAppBackTheSourceItHad",
+  "pre": "5cce69a",
+  "patch": "item-B5b-1.patch",
+  "log": "item-B5b.log",
+  "overlay": {
+   "a26f94e": [
+    "Tests/KeyboardSwitcherCoreTests/LauncherPanelReturnTests.swift"
+   ]
+  }
+ },
+ {
+  "name": "area-gesture",
+  "area": "gesture",
+  "test": "KeyboardSwitcherCoreTests.EventTapMonitorTests/testAHeldSwitchChordSwitchesOnce",
+  "entry": "EventTapMonitor(",
+  "app": "Sources/CmdIME/Stores/AppModel.swift:1633",
+  "what": "按下的触发键不再执行它绑的动作",
+  "test_call": "Tests/KeyboardSwitcherCoreTests/EventTapMonitorTests.swift:293",
+  "patch": "area-gesture.patch",
+  "log": "area-gesture.log"
+ },
+ {
+  "name": "area-config",
+  "area": "config",
+  "test": "KeyboardSwitcherCoreTests.ConfigStoreTests/testCurrentVersionWithoutSlotsStillNeedsBackupButDoesNotReportOldVersion",
+  "entry": ".loadOrRecover()",
+  "app": "Sources/CmdIME/Stores/AppModel.swift:205",
+  "what": "读旧文件时，各槽的自定义颜色不搬到槽上",
+  "test_call": "Tests/KeyboardSwitcherCoreTests/ConfigStoreTests.swift:289",
+  "patch": "area-config.patch",
+  "log": "area-config.log"
+ },
+ {
+  "name": "area-slot",
+  "area": "slot",
+  "test": "KeyboardSwitcherCoreTests.SwitchSlotsTests/testAddingGeneratesIdentityPreferenceColorAndTrigger",
+  "entry": ".addingSlot(for:",
+  "app": "Sources/CmdIME/Stores/AppModel.swift:1196",
+  "what": "新加的槽不记输入源的语言",
+  "test_call": "Tests/KeyboardSwitcherCoreTests/SwitchSlotsTests.swift:302",
+  "patch": "area-slot.patch",
+  "log": "area-slot.log"
+ },
+ {
+  "name": "area-rule",
+  "area": "rule",
+  "test": "KeyboardSwitcherCoreTests.LauncherDefaultTests/sameAsOtherAppsUsesDefaultSlot()",
+  "entry": "AppActivationSettings(config:",
+  "app": "Sources/CmdIME/Stores/AppModel.swift:936",
+  "what": "设置里的默认槽不进应用规则",
+  "test_call": "Tests/KeyboardSwitcherCoreTests/LauncherCatalogTests.swift:193",
+  "patch": "area-rule.patch",
+  "log": "area-rule.log"
+ },
+ {
+  "name": "area-memory",
+  "area": "memory",
+  "test": "KeyboardSwitcherCoreTests.AppMemoryTrackerLauncherTests/launcherDefaultsToEnglish()",
+  "entry": "tracker.appActivated(",
+  "app": "Sources/CmdIME/Services/AppMemoryController.swift:200",
+  "what": "回到应用时不看给它记住的输入源",
+  "test_call": "Tests/KeyboardSwitcherCoreTests/AppMemoryTrackerLauncherTests.swift:46",
+  "patch": "area-memory.patch",
+  "log": "area-memory.log"
+ },
+ {
+  "name": "area-recipe",
+  "area": "recipe",
+  "test": "KeyboardSwitcherCoreTests.SwitchActivationPolicyTests/testRecipeStoreKeepsGoodEntriesAndReportsBadOnes",
+  "entry": "ActivationRecipeStore(",
+  "app": "Sources/CmdIME/Stores/AppModel.swift:1581",
+  "what": "配方文件里写错的那几条不再报",
+  "test_call": "Tests/KeyboardSwitcherCoreTests/SwitchActivationPolicyTests.swift:97",
+  "patch": "area-recipe.patch",
+  "log": "area-recipe.log"
+ },
+ {
+  "name": "area-lab",
+  "area": "lab",
+  "test": "KeyboardSwitcherCoreTests.LabAttemptTests/testAnAttemptIsOneLineOfJSONWithEveryKey",
+  "entry": "LabSession(",
+  "app": "Sources/keyboardctl/LabRunner.swift:80",
+  "what": "打出的文字不对也判打对",
+  "test_call": "Tests/KeyboardSwitcherCoreTests/LabAttemptTests.swift:129",
+  "patch": "area-lab.patch",
+  "log": "area-lab.log"
+ },
+ {
+  "name": "area-cli",
+  "area": "cli",
+  "test": "keyboardctlTests.UnreadableConfigTests/testAMistypedCommandIsNotTakenForASourceID",
+  "entry": "SourceCommandPolicy.looksLikeInputSourceID(",
+  "app": "Sources/keyboardctl/main.swift:107",
+  "what": "打错的命令也当成输入源的编号",
+  "test_call": "Tests/keyboardctlTests/UnreadableConfigTests.swift:31",
+  "patch": "area-cli.patch",
+  "log": "area-cli.log"
+ },
+ {
+  "name": "area-layout",
+  "area": "layout",
+  "test": "KeyboardSwitcherCoreTests.CaretNeighborTests/caret()",
+  "entry": "CaretNeighbor.caret(before:",
+  "app": "Sources/CmdIME/Services/InputIndicatorController.swift:603",
+  "what": "光标落在前一个字的左边，不是右边",
+  "test_call": "Tests/KeyboardSwitcherCoreTests/CaretNeighborTests.swift:17",
+  "patch": "area-layout.patch",
+  "log": "area-layout.log"
+ }
+]

@@ -1,0 +1,13 @@
+diff --git a/crates/cmdime-core/src/lab.rs b/crates/cmdime-core/src/lab.rs
+index 14c5254..1db2c9e 100644
+--- a/crates/cmdime-core/src/lab.rs
++++ b/crates/cmdime-core/src/lab.rs
+@@ -411,7 +411,7 @@ pub fn judge(seen: &Observation, expectation: Option<&Expectation>) -> Verdict {
+     if !expectation.is_verified {
+         return Verdict::Unjudged("the expectation for this input source has never been verified on a real Mac");
+     }
+-    expectation.problem(&seen.text).map_or(Verdict::Pass, Verdict::Fail)
++    expectation.problem(&seen.text).filter(|_| seen.text.is_empty()).map_or(Verdict::Pass, Verdict::Fail)
+ }
+ 
+ /// The shape of a run's failures. A pass rate alone misleads: one unchanged build gave nine failures in a
