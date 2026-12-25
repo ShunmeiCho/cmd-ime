@@ -27,6 +27,7 @@ on:
           - rehearsal
           - modes
           - away from Pinyin
+          - single keys
           - rehearsal of the measurement
           - measurement
       commit:
@@ -789,12 +790,13 @@ jobs:
           if-no-files-found: ignore
           retention-days: 14
 
-  # From Pinyin back to the US keyboard by a message, in the window of the tool and in four programs, judged by what is
-  # typed afterwards. On three machines at once. No measurement for the protocol either.
+  # From Pinyin back to the US keyboard by a message, or what a single press of a key does to Pinyin, in the window of the
+  # tool and in four programs, judged by what is typed afterwards. On three machines at once. No measurement for the
+  # protocol either.
   away:
-    name: Away from Pinyin by a message
+    name: ${{ inputs.what == 'single keys' && 'Single keys in Pinyin' || 'Away from Pinyin by a message' }}
     needs: lab
-    if: ${{ inputs.what == 'away from Pinyin' }}
+    if: ${{ inputs.what == 'away from Pinyin' || inputs.what == 'single keys' }}
     runs-on: windows-latest
     strategy:
       fail-fast: false
@@ -804,6 +806,7 @@ jobs:
     timeout-minutes: 120
     env:
       FOLDER: away
+      PART: ${{ inputs.what == 'single keys' && 'keys' || 'away' }}
 
     steps:
       - *checkout
@@ -828,7 +831,7 @@ jobs:
         timeout-minutes: 100
         run: |
           $env:LOCALAPPDATA = "$PWD/programs"
-          windows/rehearsal/modes.ps1 -Part away -Out away
+          windows/rehearsal/modes.ps1 -Part $env:PART -Out away
 
       - name: Keep the readings
         if: ${{ !cancelled() }}

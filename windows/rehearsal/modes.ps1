@@ -2,7 +2,8 @@
 # to it. Part own uses two windows of the tool. Part hosts reads in the test documents that a self test opens in every
 # program, and then writes the mode back in documents that it opens itself in four of them. Part restore runs lab restore
 # after a run that ended, one that was stopped and one that was killed. Part away goes from Pinyin back to the US keyboard
-# by a message, and presses single keys while Pinyin is active; what was typed afterwards says what became of it.
+# by a message, and presses single keys while Pinyin is active; what was typed afterwards says what became of it. Part
+# keys presses single keys in both modes, and lets a message follow such a press at once.
 #
 # Only for the cloud desktop. It types and switches without looking for a person, and the tool must not do what it
 # tries out here. Nothing of it is a measurement for the protocol.
@@ -10,7 +11,7 @@
 # Every reading goes to OUT/PART.jsonl as it came. The exit code is the number of things that could not be measured or,
 # in part restore, that came out wrong. What a switch does to a mode is a finding and no reason to fail.
 param(
-  [Parameter(Mandatory)] [ValidateSet('own', 'hosts', 'restore', 'away')] [string] $Part,
+  [Parameter(Mandatory)] [ValidateSet('own', 'hosts', 'restore', 'away', 'keys')] [string] $Part,
   [Parameter(Mandatory)] [string] $Out,
   [string] $Lab = "$PWD/lab.exe",
   [string] $Protocol = 'windows/lab/PROTOCOL.md',
@@ -1215,7 +1216,7 @@ function Measure-SameLanguage {
   }
 }
 
-# ---- part away
+# ---- parts away and keys
 
 # The window of the tool, in the shape of the others.
 function Open-Any($name) {
@@ -1255,40 +1256,84 @@ function Try-Away($app, $wait) {
   "layout $layout after $([Math]::Round($began, 1)) ms, types $typed, at the end $($end.layout)"
 }
 
-# One press of one key while Pinyin types Chinese. Left Shift is the control: it is known to change the mode.
-$single = [ordered]@{ 'right Shift' = 0xa1, 0x36, 0; 'right Ctrl' = 0xa3, 0x1d, 1; 'left Shift' = 0xa0, 0x2a, 0 }
-function Try-Single($app, $name) {
-  Begin-Chinese $app
-  $had = Rest $app "before $name"
-  $before = Read-App $app
-  Need-Front $app $name
+$single = @{ 'right Shift' = 0xa1, 0x36, 0; 'right Ctrl' = 0xa3, 0x1d, 1; 'left Shift' = 0xa0, 0x2a, 0; 'left Ctrl' = 0xa2, 0x1d, 0 }
+function Press-Single($name) {
   $key, $scan, $extended = $single[$name]
   [Lab.Native]::keybd_event($key, $scan, $extended, 0)
   Pause-For 60
   [Lab.Native]::keybd_event($key, $scan, $extended -bor 2, 0)
+}
+
+# One press of one key while Pinyin types Chinese, or English. Left Shift is the control: it is known to change the mode.
+function Try-Single($app, $name, $english) {
+  Begin-Chinese $app
+  if ($english) {
+    Need-Front $app 'Shift'
+    Press 0xa0 0x2a
+    $null = Rest $app 'after Shift'
+    if ((Type-Into $app) -ne 'English') { throw 'Shift did not make Pinyin type English' }
+  }
+  $had = Rest $app "before $name"
+  $before = Read-App $app
+  Need-Front $app $name
+  Press-Single $name
   $has = Rest $app "after $name"
   $typed = Type-Into $app $before $false $true
   Keep-Row ([ordered]@{
-    cell = $script:cell; step = 'result'; program = $app.name; way = $name
+    cell = $script:cell; step = 'result'; program = $app.name; way = "$name$(if ($english) { ' in English' })"
     had = "$($had.layout) $(Show $had)"; has = "$($has.layout) $(Show $has)"; typed = $typed
   })
   "had $($had.layout) $(Show $had), has $($has.layout) $(Show $has), types $typed"
 }
 
+# A message to the other source, sent as soon as the key is up, and the probe at once. Without a key it is the control.
+function Try-Tap($app, $name, $to) {
+  if ($to -eq 'us') { Begin-Chinese $app } else { $null = Send-To $app us }
+  $before = Read-App $app
+  Need-Front $app 'the switch'
+  if ($name) { Press-Single $name }
+  $since = [Diagnostics.Stopwatch]::StartNew()
+  $sent = [Lab.Native]::PostMessageW($app.top, 0x50, 0, $layouts[$to])
+  $layout = '0x{0:x8}' -f [Lab.Native]::LayoutOf($app.top)
+  $began = $since.Elapsed.TotalMilliseconds
+  $typed = Type-Into $app $before $false $true
+  $end = Rest $app 'at the end'
+  Keep-Row ([ordered]@{
+    cell = $script:cell; step = 'result'; program = $app.name; way = "$(if ($name) { "$name, " })message to $to"; sent = $sent
+    layout_before = $layout; typing_began_ms = [Math]::Round($began, 1); typed = $typed; layout_after = $end.layout
+  })
+  "layout $layout after $([Math]::Round($began, 1)) ms, types $typed, at the end $($end.layout)"
+}
+
+# The ways of a part in their order. One that stands here twice is tried twice in a round.
+$tries = [ordered]@{
+  'rest' = { Try-Away $args[0] 'rest' }; '200' = { Try-Away $args[0] 200 }; '0' = { Try-Away $args[0] 0 }
+  'right Shift' = { Try-Single $args[0] 'right Shift' }; 'right Ctrl' = { Try-Single $args[0] 'right Ctrl' }
+  'left Shift' = { Try-Single $args[0] 'left Shift' }; 'left Ctrl' = { Try-Single $args[0] 'left Ctrl' }
+  'left Ctrl in English' = { Try-Single $args[0] 'left Ctrl' $true }; 'right Ctrl in English' = { Try-Single $args[0] 'right Ctrl' $true }
+  'left Shift in English' = { Try-Single $args[0] 'left Shift' $true }
+  'left Ctrl, message to us' = { Try-Tap $args[0] 'left Ctrl' us }; 'right Ctrl, message to pinyin' = { Try-Tap $args[0] 'right Ctrl' pinyin }
+  'message to pinyin' = { Try-Tap $args[0] '' pinyin }
+}
+$ways = @{
+  away = 'rest', '200', '0', 'rest', '200', '0', 'right Shift', 'right Ctrl', 'left Shift'
+  keys = 'left Ctrl', 'right Ctrl', 'left Shift', 'left Ctrl in English', 'right Ctrl in English', 'left Shift in English',
+    'left Ctrl, message to us', 'right Ctrl, message to pinyin', 'message to pinyin'
+}
+
 function Measure-Away {
   $script:caller, $script:program, $script:rows, $script:document = $null, '', @(), $null
   Measure-It 'the program that opens the others' { $script:program = Build-Caller; 'built' }
-  $ways = 'rest', 200, 0
   foreach ($name in 'lab', 'notepad', 'chromium', 'vscode', 'terminal') {
     $script:unopened = 0
     try {
       for ($round = 1; $round -le $Rounds; $round++) {
         # A new document for every round and after everything that could not be measured.
-        foreach ($what in @($ways) + @($ways) + @($single.Keys)) {
+        foreach ($what in $ways[$Part]) {
           $lost = $script:failed
           if (-not $script:document) { Measure-It "$name, a document" { $script:document = Open-Any $name; First-Key $script:document; 'opened' } }
           if ($script:failed -eq $lost) {
-            Measure-It "$name, $what, $round" { if ($what -is [string] -and $single.Contains($what)) { Try-Single $script:document $what } else { Try-Away $script:document $what } }
+            Measure-It "$name, $what, $round" { & $tries[$what] $script:document }
           }
           if ($script:failed -ne $lost -and $script:document) { Close-Any $script:document; $script:document = $null }
         }
@@ -1297,10 +1342,10 @@ function Measure-Away {
     } finally {
       if ($script:document) { Close-Any $script:document; $script:document = $null }
     }
-    foreach ($what in @($ways) + @($single.Keys)) {
-      $of = @($script:rows | Where-Object { $_.program -eq $name -and $_.way -eq "$what" })
+    foreach ($what in $ways[$Part] | Select-Object -Unique) {
+      $of = @($script:rows | Where-Object { $_.program -eq $name -and $_.way -eq $what })
       $count = { param($begins) @($of | Where-Object { $_.typed -like "$begins*" }).Count }
-      $asked = if ($what -is [string] -and $single.Contains($what)) { $Rounds } else { 2 * $Rounds }
+      $asked = $Rounds * @($ways[$Part] | Where-Object { $_ -eq $what }).Count
       $times = @($of | Where-Object typing_began_ms | ForEach-Object { $_.typing_began_ms } | Sort-Object)
       '{0,-52} {1}' -f "$name, $what, in all", ("measured $($of.Count) of $($asked): types English $(& $count English), Chinese $(& $count Chinese), neither $(& $count neither)" +
         $(if ($times) { "; in the US layout before typing $(@($of | Where-Object layout_before -eq '0x04090409').Count), typing began at $($times[0]) to $($times[-1]) ms" }))
@@ -1312,7 +1357,7 @@ switch ($Part) {
   'own' { Measure-Own }
   'hosts' { Measure-Hosts; Measure-Back }
   'restore' { Measure-Restore; Measure-SameLanguage }
-  'away' { Measure-Away }
+  { $_ -in 'away', 'keys' } { Measure-Away }
 }
 "could not be measured or came out wrong: $script:failed"
 exit $script:failed
