@@ -715,7 +715,7 @@ final class AppModel: ObservableObject {
             statusText = trigger.map { String(localized: "\(SwitcherConfig.peekDisplayName): \($0.localizedDisplayName)") }
                 ?? String(localized: "Removed the \(SwitcherConfig.peekDisplayName) trigger")
             return nil
-        } catch .conflictingBinding(let binding) {
+        } catch PeekBindingError.conflictingBinding(let binding) {
             let reason = String(localized: "\(binding.trigger.localizedDisplayName) is already used by \(config.ownerDescription(of: binding))")
             statusText = reason
             return reason
@@ -745,7 +745,7 @@ final class AppModel: ObservableObject {
                     ?? String(localized: "Removed the \(SwitcherConfig.toggleDisplayName) trigger")
             }
             return nil
-        } catch .conflictingBinding(let binding) {
+        } catch ToggleBindingError.conflictingBinding(let binding) {
             let reason = String(localized: "\(binding.trigger.localizedDisplayName) is already used by \(config.ownerDescription(of: binding))")
             statusText = reason
             return reason
@@ -760,7 +760,7 @@ final class AppModel: ObservableObject {
         do {
             _ = try config.replacingToggleBinding(with: trigger, slots: first, second)
             return nil
-        } catch .conflictingBinding(let binding) {
+        } catch ToggleBindingError.conflictingBinding(let binding) {
             return String(localized: "\(binding.trigger.localizedDisplayName) is already used by \(config.ownerDescription(of: binding))")
         } catch {
             return error.localizedDescription

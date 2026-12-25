@@ -36,8 +36,8 @@ enum SettingsFile {
         let version: Int?
         let text: String?
 
-        func settings() -> SwitcherConfig {
-            guard var config = config?.config else { preconditionFailure("an answer without settings") }
+        func settings() throws(CoreFault) -> SwitcherConfig {
+            guard var config = config?.config else { throw CoreFaults.report("config", "no settings") }
             config.unreadableBindingCount = unreadableBindings ?? 0
             return config
         }
@@ -53,30 +53,33 @@ enum SettingsFile {
     }
 
     /// The settings as they are, before any migration.
-    static func read(_ file: Data) throws(Unreadable) -> SwitcherConfig {
+    static func read(_ file: Data) throws -> SwitcherConfig {
         try Core.ask("config.read", known, file: file, orThrow: Unreadable.self, as: Answer.self).settings()
     }
 
-    static func open(_ file: Data?) -> Opened {
-        let answer = Core.ask("config.open", known, file: file, as: Answer.self)
-        return switch answer.kind {
-        case "firstRun": .firstRun(answer.settings())
-        case "loaded": .loaded(answer.settings(), migratedFrom: answer.migratedFrom)
-        default: .unreadable(reason: answer.reason ?? "", replacement: answer.settings())
+    static func open(_ file: Data?) throws(CoreFault) -> Opened {
+        let answer = try Core.askOrThrow("config.open", known, file: file, as: Answer.self)
+        let settings = try answer.settings()
+        switch answer.kind {
+        case "firstRun": return .firstRun(settings)
+        case "loaded": return .loaded(settings, migratedFrom: answer.migratedFrom)
+        case "unreadable": return .unreadable(reason: answer.reason ?? "", replacement: settings)
+        default: throw CoreFaults.report("config.open", "wrong shape")
         }
     }
 
     /// The text to write for these settings over a file, or over none.
-    static func text(for config: SwitcherConfig, over file: Data?) -> Text {
-        Core.ask("config.save", ["config": config], file: file)
+    static func text(for config: SwitcherConfig, over file: Data?) throws(CoreFault) -> Text {
+        try Core.askOrThrow("config.save", ["config": config], file: file)
     }
 
-    static func importing(_ file: Data) -> Imported {
-        let answer = Core.ask("config.import", known, file: file, as: Answer.self)
-        return switch answer.kind {
-        case "tooNew": .tooNew(answer.version ?? 0)
-        case "ready": .ready(answer.settings(), text: answer.text ?? "")
-        default: .unreadable(reason: answer.reason ?? "")
+    static func importing(_ file: Data) throws(CoreFault) -> Imported {
+        let answer = try Core.askOrThrow("config.import", known, file: file, as: Answer.self)
+        switch (answer.kind, answer.text) {
+        case ("tooNew", _): return .tooNew(answer.version ?? 0)
+        case let ("ready", text?): return .ready(try answer.settings(), text: text)
+        case ("unreadable", _): return .unreadable(reason: answer.reason ?? "")
+        default: throw CoreFaults.report("config.import", "wrong shape")
         }
     }
 
@@ -100,12 +103,16 @@ public enum ConfigReloadDecision: Equatable, Sendable {
 
 public enum ConfigReload {
     public static func decide(fileData: Data?, applied: SwitcherConfig) -> ConfigReloadDecision {
-        let input = SettingsFile.known.with("applied", applied)
-        let answer = Core.ask("config.reload", input, file: fileData, as: SettingsFile.Answer.self)
-        return switch answer.kind {
-        case "unchanged": .unchanged
-        case "apply": .apply(answer.settings())
-        default: .unreadable(answer.reason ?? "")
+        do {
+            let input = SettingsFile.known.with("applied", applied)
+            let answer = try Core.askOrThrow("config.reload", input, file: fileData, as: SettingsFile.Answer.self)
+            return switch answer.kind {
+            case "unchanged": .unchanged
+            case "apply": .apply(try answer.settings())
+            default: .unreadable(answer.reason ?? "")
+            }
+        } catch {
+            return .unreadable(error.localizedDescription)
         }
     }
 }

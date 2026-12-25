@@ -4273,6 +4273,30 @@
         }
       }
     },
+    "CmdIME ran into an internal error (%@). Nothing was changed.": {
+      "extractionState": "manual",
+      "generatesSymbol": false,
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "CmdIME ran into an internal error (%@). Nothing was changed."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "CmdIME 内部出错（%@），没有做任何更改。"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "CmdIME の内部でエラーが起きました（%@）。何も変更していません。"
+          }
+        }
+      }
+    },
     "CmdIME Settings %@": {
       "extractionState": "manual",
       "generatesSymbol": false,

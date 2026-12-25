@@ -63,11 +63,12 @@ public struct LabPlan: Codable, Equatable, Sendable {
 
     /// The baseline is nil when the run was told not to look at the start.
     public func outcome(before: String, baseline: String?, text: String) -> Outcome {
-        Core.ask("lab.outcome", ["plan": self, "before": before, "baseline": baseline, "text": text])
+        Core.ask("lab.outcome", ["plan": self, "before": before, "baseline": baseline, "text": text],
+                 otherwise: Outcome(verdict: .notJudged, matched: false, expectedText: expectedText))
     }
 
     /// The flags a modifier key has while it is held on its own.
     public static func modifierFlags(keyCode: Int) -> UInt64 {
-        Core.ask("lab.modifierFlags", ["keyCode": keyCode])
+        Core.ask("lab.modifierFlags", ["keyCode": keyCode], otherwise: 0)
     }
 }

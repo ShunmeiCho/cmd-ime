@@ -12,7 +12,7 @@ extension HerdrSurface {
     /// A program name against the rules: exact and case sensitive. A program that could not be
     /// read is `unknown`.
     public static func context(program: String?, rules: [ProgramRule]) -> ProgramContext {
-        Core.ask("rules.programContext", ["program": program, "rules": rules])
+        Core.ask("rules.programContext", ["program": program, "rules": rules], otherwise: .unknown)
     }
 }
 

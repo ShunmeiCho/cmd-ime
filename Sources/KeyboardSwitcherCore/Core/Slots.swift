@@ -105,12 +105,14 @@ extension InputSourceInfo {
 }
 
 extension SwitcherConfig {
-    public static let `default`: SwitcherConfig = Core.ask("config.default", as: Settings.self).config
+    public static let `default`: SwitcherConfig = Core.ask(
+        "config.default", otherwise: Settings(config: SwitcherConfig(slots: [], bindings: [], inputSources: [:]))
+    ).config
 
     /// Builds one slot per primary language, keeping the first eligible source in system order.
     /// If no slots can be detected, retains the legacy default configuration.
     public static func detected(from sources: [InputSourceInfo]) -> SwitcherConfig {
-        Core.ask("slots.detected", ["sources": sources], as: ChangedSettings.self).config.config
+        Core.ask("slots.detected", ["sources": sources], otherwise: ChangedSettings(config: Settings(config: .default))).config.config
     }
 
     /// Replaces all slot-owned data, including remaps and custom slot colors,
@@ -155,14 +157,14 @@ extension SwitcherConfig {
     /// A slot that fell back onto another slot's source is the one with the problem: it is
     /// reported as missing its source, and the slot it landed on is not blamed as a duplicate.
     public func sourceStatus(for role: InputRole, sources: [InputSourceInfo]) -> SourceStatus {
-        ask("slots.status", ["slot": role, "sources": sources])
+        ask("slots.status", ["slot": role, "sources": sources], otherwise: .ok)
     }
 
     public func nextFreeOneShotTrigger() -> KeyTrigger? {
         ask("slots.nextFreeOneShot")
     }
 
-    public func addingSlot(for source: InputSourceInfo, name: String? = nil, at index: Int? = nil) throws(SlotError) -> (config: SwitcherConfig, slot: SwitchSlot) {
+    public func addingSlot(for source: InputSourceInfo, name: String? = nil, at index: Int? = nil) throws -> (config: SwitcherConfig, slot: SwitchSlot) {
         struct Added: Decodable {
             let config: Settings
             let slot: SwitchSlot
@@ -171,16 +173,16 @@ extension SwitcherConfig {
         return (taking(added.config), added.slot)
     }
 
-    public func assigningInputSource(_ source: InputSourceInfo, to role: InputRole) throws(SlotError) -> SwitcherConfig {
+    public func assigningInputSource(_ source: InputSourceInfo, to role: InputRole) throws -> SwitcherConfig {
         try changed(by: "slots.assign", ["source": source, "slot": role], orThrow: SlotError.self)
     }
 
-    public func removingSlot(_ id: InputRole) throws(SlotError) -> SwitcherConfig {
+    public func removingSlot(_ id: InputRole) throws -> SwitcherConfig {
         try removingSlotWithReceipt(id).config
     }
 
     /// Removes the slot; a Toggle naming it goes too, and hands its key back to the slot it came from.
-    public func removingSlotWithReceipt(_ id: InputRole) throws(SlotError) -> (config: SwitcherConfig, removed: RemovedSlot) {
+    public func removingSlotWithReceipt(_ id: InputRole) throws -> (config: SwitcherConfig, removed: RemovedSlot) {
         struct Answer: Decodable {
             let config: Settings
             let removed: RemovedSlot
@@ -193,7 +195,7 @@ extension SwitcherConfig {
     /// ID/source ownership conflicts reject the whole operation. Enabled bindings
     /// whose triggers are now occupied are skipped and returned for a visible notice;
     /// disabled bindings are preserved because they do not reserve a trigger.
-    public func restoringSlot(_ removed: RemovedSlot) throws(SlotError) -> (config: SwitcherConfig, skippedBindings: [RemovedSlot.BindingEntry]) {
+    public func restoringSlot(_ removed: RemovedSlot) throws -> (config: SwitcherConfig, skippedBindings: [RemovedSlot.BindingEntry]) {
         struct Restored: Decodable {
             let config: Settings
             let skipped: [RemovedSlot.BindingEntry]
@@ -211,12 +213,12 @@ extension SwitcherConfig {
         changed(by: "slots.moveBy", ["slot": id, "offset": offset])
     }
 
-    public func renamingSlot(_ id: InputRole, to name: String) throws(SlotError) -> SwitcherConfig {
+    public func renamingSlot(_ id: InputRole, to name: String) throws -> SwitcherConfig {
         try changed(by: "slots.rename", ["slot": id, "name": name], orThrow: SlotError.self)
     }
 
     /// Sets only the slot's tint, normalized to uppercase #RRGGBB.
-    public func settingSlotTint(_ hex: String, for id: InputRole) throws(SlotError) -> SwitcherConfig {
+    public func settingSlotTint(_ hex: String, for id: InputRole) throws -> SwitcherConfig {
         try changed(by: "slots.tint", ["slot": id, "tint": hex], orThrow: SlotError.self)
     }
 }

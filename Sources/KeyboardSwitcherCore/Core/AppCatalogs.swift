@@ -13,12 +13,14 @@ private struct KnownApps: Decodable, Sendable {
     let launchers: Set<String>
     let terminals: Set<String>
 
-    static let all: KnownApps = Core.ask("catalog.tables")
+    static let all: KnownApps = Core.ask("catalog.tables", otherwise: KnownApps(browsers: [], launchers: [], terminals: []))
 }
 
 private struct AboutApp: Decodable {
     let isBrowser: Bool
     let name: String?
+
+    static let unknown = AboutApp(isBrowser: false, name: nil)
 }
 
 /// The browsers whose page address CmdIME reads for website rules. An app that is not listed is
@@ -51,7 +53,7 @@ public enum BrowserCatalog {
     public static func declaresWebSchemes(urlTypes: Any?, by bundleID: String = "") -> Bool {
         let types = urlTypes as? [[String: Any]] ?? []
         let schemes = types.flatMap { $0["CFBundleURLSchemes"] as? [String] ?? [] }
-        return Core.ask("catalog.app", ["app": bundleID, "schemes": schemes], as: AboutApp.self).isBrowser
+        return Core.ask("catalog.app", ["app": bundleID, "schemes": schemes], as: AboutApp.self, otherwise: .unknown).isBrowser
     }
 
     /// Whether the address read was measured on this browser. The rest are listed because they share
@@ -78,13 +80,13 @@ public enum LauncherCatalog {
 
     /// The name to show for a launcher whose app name hides it: on macOS 27 Spotlight is the Siri AI app.
     public static func displayName(for appID: String) -> String? {
-        Core.ask("catalog.app", ["app": appID], as: AboutApp.self).name
+        Core.ask("catalog.app", ["app": appID], as: AboutApp.self, otherwise: .unknown).name
     }
 
     /// Whether an app is somewhere the user types, for App Memory: a regular app, or a launcher,
     /// which is an accessory app but has a text field of its own.
     public static func countsAsApp(bundleID: String?, isRegularApp: Bool) -> Bool {
-        Core.ask("catalog.countsAsApp", ["app": bundleID, "isRegular": isRegularApp])
+        Core.ask("catalog.countsAsApp", ["app": bundleID, "isRegular": isRegularApp], otherwise: isRegularApp)
     }
 }
 
@@ -159,7 +161,7 @@ public struct LauncherPresence: Equatable, Sendable {
 
     /// A read that takes longer cannot say when what it found was so, and a look made for a trigger
     /// tells which side of a change the press was on only when it comes right after the press.
-    public static let maximumLookDelay: TimeInterval = Core.ask("launcher.maximumLookDelay")
+    public static let maximumLookDelay: TimeInterval = Core.ask("launcher.maximumLookDelay", otherwise: 0)
 
     /// Takes the extra read made for a trigger pressed at `pressedAt`. After a failed or late one
     /// nobody can say whether the press came before the next change or after it, so that change gets
@@ -187,7 +189,7 @@ public struct LauncherPresence: Equatable, Sendable {
             let state: JSONValue
             let answer: Answer
         }
-        let step = Core.ask("launcher.step", state.map { input.with("state", $0) } ?? input, as: Step.self)
+        guard let step = Core.ask("launcher.step", state.map { input.with("state", $0) } ?? input, as: Step?.self) else { return false }
         state = step.state
         launcherPID = step.answer.launcher
         changedAfter = step.answer.changedAfter

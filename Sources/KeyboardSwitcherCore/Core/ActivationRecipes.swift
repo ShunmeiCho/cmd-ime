@@ -8,8 +8,15 @@ extension SwitchActivationPolicy {
         /// From the Kana key to the select.
         let delay: TimeInterval
 
+        /// What a source gets that no recipe is for.
+        static let plain = Plan(strategy: .select, needsKana: false, delay: 0)
+
         private enum CodingKeys: String, CodingKey {
             case strategy, needsKana, delayMs
+        }
+
+        private init(strategy: SwitchActivationStrategy, needsKana: Bool, delay: TimeInterval) {
+            (self.strategy, self.needsKana, self.delay) = (strategy, needsKana, delay)
         }
 
         init(from decoder: any Decoder) throws {
@@ -22,7 +29,7 @@ extension SwitchActivationPolicy {
 
     /// The user's recipes win over the built-in ones, so a `select` recipe can switch one off.
     static func plan(for target: InputSourceInfo, from current: InputSourceInfo? = nil, _ userRecipes: [ActivationRecipe]) -> Plan {
-        Core.ask("recipe.plan", ["target": target, "current": current, "recipes": userRecipes])
+        Core.ask("recipe.plan", ["target": target, "current": current, "recipes": userRecipes], otherwise: .plain)
     }
 
     /// Input methods measured to need more than a plain select.
@@ -76,8 +83,12 @@ public struct ActivationRecipeStore {
             let problems: [Problem]
         }
         guard let data = try? Data(contentsOf: url) else { return LoadResult(recipes: [], problems: []) }
-        let contents = Core.ask("recipe.readFile", file: data, as: Contents.self)
-        return LoadResult(recipes: contents.recipes, problems: contents.problems.map(description(of:)))
+        do {
+            let contents = try Core.askOrThrow("recipe.readFile", file: data, as: Contents.self)
+            return LoadResult(recipes: contents.recipes, problems: contents.problems.map(description(of:)))
+        } catch {
+            return LoadResult(recipes: [], problems: [error.localizedDescription])
+        }
     }
 
     private struct Problem: Decodable {

@@ -65,7 +65,7 @@ public enum InputSourceMatcher {
 
     /// The best match of every slot that has one.
     static func bestMatches(sources: [InputSourceInfo], config: SwitcherConfig) -> [InputRole: InputSourceInfo] {
-        let ids = config.ask("match.all", ["sources": sources], as: [String: String].self)
+        let ids = config.ask("match.all", ["sources": sources], as: [String: String].self, otherwise: [:])
         return Dictionary(uniqueKeysWithValues: ids.compactMap { slot, id in
             sources.named(id).map { (InputRole(rawValue: slot), $0) }
         })
@@ -81,7 +81,7 @@ public enum InputSourceMatcher {
             let tier: InputSourceMatchTier
             let value: String?
         }
-        let match = config.ask("match.find", ["slot": role, "sources": sources], as: Match.self)
+        let match = config.ask("match.find", ["slot": role, "sources": sources], otherwise: Match(source: nil, tier: .none, value: nil))
         return InputSourceMatchResult(source: sources.named(match.source), tier: match.tier, matchedValue: match.value)
     }
 
@@ -108,7 +108,8 @@ public enum SlotMatchExplanation: Equatable, Sendable {
             let preferred: String?
             let source: String?
         }
-        let answer = config.ask("match.explain", ["slot": role, "sources": sources], as: Explanation.self)
+        let answer = config.ask("match.explain", ["slot": role, "sources": sources],
+                                otherwise: Explanation(kind: "unmatched", preferred: nil, source: nil))
         return switch (answer.kind, sources.named(answer.source)) {
         case ("pinned", _): .pinned
         case let ("unavailablePreferred", source?): .unavailablePreferred(preferredID: answer.preferred ?? "", using: source)
@@ -155,7 +156,7 @@ extension SwitcherConfig {
     /// always wins; otherwise the first slot in board order whose matcher
     /// resolves to this source supplies the fallback usage.
     public func sourceUsage(of source: InputSourceInfo, among sources: [InputSourceInfo]) -> SlotSourceUsage {
-        let use = ask("slots.usage", ["source": source, "sources": sources], as: Use.self)
+        let use = ask("slots.usage", ["source": source, "sources": sources], otherwise: Use(kind: "available", slot: nil, tier: nil))
         return switch (use.kind, use.slot) {
         case let ("owned", slot?): .owned(by: slot)
         case let ("resolved", slot?): .resolved(by: slot, tier: use.tier ?? .none)
@@ -165,7 +166,8 @@ extension SwitcherConfig {
 
     public func inputSourceSelection(_ source: InputSourceInfo, for role: InputRole,
                                      sources: [InputSourceInfo]) -> SlotSourceSelection {
-        let use = ask("slots.selection", ["source": source, "slot": role, "sources": sources], as: Use.self)
+        let use = ask("slots.selection", ["source": source, "slot": role, "sources": sources],
+                      otherwise: Use(kind: "unavailable", slot: nil, tier: nil))
         return switch (use.kind, use.slot) {
         case ("unchanged", _): .unchanged
         case ("assign", _): .assign
@@ -176,14 +178,14 @@ extension SwitcherConfig {
     }
 
     public func selectingInputSource(_ source: InputSourceInfo, for role: InputRole,
-                                     sources: [InputSourceInfo]) throws(SlotError) -> SwitcherConfig {
+                                     sources: [InputSourceInfo]) throws -> SwitcherConfig {
         try changed(by: "slots.select", ["source": source, "slot": role, "sources": sources], orThrow: SlotError.self)
     }
 
     /// Atomically exchanges declared first preferences, leaving identity, triggers,
     /// and legacy matching rules/history attached to their original slots.
     public func swappingInputSources(between first: InputRole, and second: InputRole,
-                                     sources: [InputSourceInfo]) throws(SlotError) -> SwitcherConfig {
+                                     sources: [InputSourceInfo]) throws -> SwitcherConfig {
         try changed(by: "slots.swap", ["first": first, "second": second, "sources": sources], orThrow: SlotError.self)
     }
 

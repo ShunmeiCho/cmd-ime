@@ -22,7 +22,16 @@ struct LayoutTables: Decodable {
     let maximumLineHeight: Double
     let blankCheckMaximumLength: Int
 
-    static let shared: LayoutTables = Core.ask("layout.tables")
+    static let shared: LayoutTables = Core.ask("layout.tables", otherwise: nothing)
+
+    /// Nothing is drawn with these. A slider needs a step.
+    private static let nothing = LayoutTables(
+        badge: [:], badgeInk: [:], mark: [:],
+        switcherMinimumFactor: 0, badgeMinimumFactor: 0, markMinimumFactor: 0, sizeSliderStep: 1,
+        springResponse: 0, settleThreshold: 0, staggerDelay: 0, revealDuration: 0, revealStartScale: 0,
+        caretOffsetX: 0, caretOffsetY: 0, screenMargin: 0,
+        maximumFieldHeight: 0, maximumLineHeight: 0, blankCheckMaximumLength: 0
+    )
 }
 
 /// How the stored Display setting composes with a theme's layout. The stored value
@@ -36,7 +45,7 @@ public enum IndicatorDisplayComposition {
         _ stored: SwitchIndicatorContentStyle,
         for archetype: BubbleArchetype
     ) -> SwitchIndicatorContentStyle {
-        Core.plain("layout.display", ["archetype": archetype, "stored": stored]).word()
+        Core.plain("layout.display", ["archetype": archetype, "stored": stored]).word(otherwise: stored)
     }
 }
 
@@ -64,8 +73,9 @@ public struct BubbleMetrics: Equatable, Sendable {
     /// The slider's range with its lower bound rounded up onto the step grid. A stored value below the
     /// bound still draws at its own size; the slider only shows it at the bound.
     public static func sizeSliderRange(for archetype: BubbleArchetype) -> ClosedRange<Double> {
-        let range = Core.plain("layout.sliderRange", ["archetype": archetype]).fields
-        return range["lower"].number...range["upper"].number
+        guard let range = Core.plain("layout.sliderRange", ["archetype": archetype]).ifAny?.fields else { return 0 ... 1 }
+        let lower = range["lower"].number
+        return lower ... max(lower, range["upper"].number)
     }
 
     /// A slider value as a whole percentage, so the file keeps 1.0 and not 1.0000000000000002.
@@ -127,7 +137,7 @@ public struct BubbleMetrics: Equatable, Sendable {
         let lengths = Self.answers.answer(to: question) {
             Core.ask("layout.metrics", [
                 "sizeFactor": question.sizeFactor, "textScale": question.textScale, "look": question.look,
-            ])
+            ], otherwise: [:])
         }
         sizeFactor = lengths["sizeFactor"]
         inset = lengths["inset"]
@@ -244,7 +254,7 @@ public struct BadgeMetrics: Equatable, Sendable {
             Core.ask("layout.badge", [
                 "sizeFactor": question.sizeFactor, "titleSize": question.titleSize, "maxBubbleWidth": question.maxBubbleWidth,
                 "symbols": question.symbols, "activeIndex": question.activeIndex, "previousIndex": question.previousIndex,
-            ])
+            ], otherwise: Answer(lengths: [:], arrangement: .nothing))
         }
         factor = answer.lengths["factor"]
         glyphSize = answer.lengths["glyphSize"]
@@ -278,7 +288,7 @@ public struct BadgeMetrics: Equatable, Sendable {
 
     /// Cells share one width, so the widest content decides it, its mark included.
     public static func glyphUnits(for cells: [BubbleRenderModel.Cell]) -> Double {
-        Core.ask("layout.badgeGlyphUnits", ["symbols": cells.map { CellSymbol($0.symbol) }])
+        Core.ask("layout.badgeGlyphUnits", ["symbols": cells.map { CellSymbol($0.symbol) }], otherwise: 0)
     }
 }
 
@@ -324,7 +334,7 @@ public struct MarkMetrics: Equatable, Sendable {
         let lengths = Self.answers.answer(to: question) {
             Core.ask("layout.mark", [
                 "sizeFactor": question.sizeFactor, "titleSize": question.titleSize, "symbol": question.symbol,
-            ])
+            ], otherwise: [:])
         }
         factor = lengths["factor"]
         glyphSize = lengths["glyphSize"]
@@ -344,7 +354,7 @@ public struct MarkMetrics: Equatable, Sendable {
 
     /// What the capsule has to hold, in multiples of the glyph size.
     public static func contentUnits(for symbol: SlotSymbol) -> Double {
-        Core.ask("layout.markContentUnits", ["symbol": CellSymbol(symbol)])
+        Core.ask("layout.markContentUnits", ["symbol": CellSymbol(symbol)], otherwise: 0)
     }
 }
 
@@ -375,6 +385,10 @@ public struct SwitcherArrangement: Decodable, Equatable, Sendable {
     public let stripTravelCells: Int
     /// Carousel only: the jump is longer than the strip can show, so contents crossfade.
     public let crossfadesContent: Bool
+
+    static let nothing = SwitcherArrangement(
+        variant: .row, columns: 0, items: [], thumbStartX: nil, thumbEndX: 0, stripTravelCells: 0, crossfadesContent: false
+    )
 }
 
 public enum SwitcherLayout {
@@ -403,7 +417,7 @@ public enum SwitcherLayout {
         return answers.answer(to: question) {
             Core.ask("layout.arrangement", [
                 "slotCount": slotCount, "activeIndex": activeIndex, "previousIndex": previousIndex, "row": question.row,
-            ])
+            ], otherwise: .nothing)
         }
     }
 }

@@ -8,7 +8,7 @@ public enum SlotTriggerCategory: String, CaseIterable, Codable, Sendable {
     case shortcut
 
     public func matches(_ trigger: KeyTrigger) -> Bool {
-        Core.ask("triggers.fits", ["category": self, "trigger": trigger])
+        Core.ask("triggers.fits", ["category": self, "trigger": trigger], otherwise: false)
     }
 }
 
@@ -129,8 +129,8 @@ public extension SwitcherConfig {
         }
         do {
             return try changed(by: "triggers.replace", ["slot": role, "category": category, "trigger": trigger], orThrow: Refusal.self)
-        } catch {
-            throw error.error
+        } catch let refusal as Refusal {
+            throw refusal.error
         }
     }
 
@@ -144,6 +144,16 @@ public extension SwitcherConfig {
 
     mutating func upsertSwitchBinding(trigger: KeyTrigger, role: InputRole) {
         self = changed(by: "triggers.bindSlot", ["trigger": trigger, "slot": role])
+    }
+
+    /// The slots that have no trigger left once `trigger` is bound to `role`.
+    func slotsLeftWithoutTrigger(byBinding trigger: KeyTrigger, to role: InputRole) -> [InputRole] {
+        ask("triggers.leftWithout", ["trigger": trigger, "slot": role])
+    }
+
+    /// All of the slot's switch triggers go.
+    func removingSwitchBindings(for role: InputRole) -> SwitcherConfig {
+        changed(by: "triggers.unbindSlot", ["slot": role])
     }
 
     mutating func upsertRemapBinding(trigger: KeyTrigger, output: KeyTrigger) {
@@ -160,6 +170,11 @@ public extension SwitcherConfig {
     /// Every enabled switch trigger bound to an existing slot, in slot order.
     var slotTriggers: [(slot: InputRole, trigger: KeyTrigger)] {
         ask("triggers.ofSlots", as: [SlotTrigger].self).map { ($0.slot, $0.trigger) }
+    }
+
+    /// A slot's triggers as `keyboardctl slots` lists them, the Toggle's among them.
+    func triggerTexts(of role: InputRole) -> [String] {
+        ask("triggers.texts", ["slot": role])
     }
 
     /// Enabled key-press (chord) triggers bound to existing slots, in slot order.
@@ -188,14 +203,14 @@ extension SwitcherConfig {
     /// double tap of one modifier key are different triggers, anything else on that key is not.
     public func replacingPeekBinding(
         with trigger: KeyTrigger?, reserved: [SystemChord] = MacInputSourceShortcuts.current()
-    ) throws(PeekBindingError) -> SwitcherConfig {
+    ) throws -> SwitcherConfig {
         try changed(by: "triggers.replacePeek", ["trigger": trigger, "reserved": reserved], orThrow: PeekBindingError.self)
     }
 
     /// The CLI's `bind <trigger> peek`: like `bind` for a slot, it takes the trigger from whatever
     /// had it. Returns the bindings it displaced so the caller can say so.
     public mutating func upsertPeekBinding(trigger: KeyTrigger) -> [KeyBinding] {
-        let answer = ask("triggers.bindPeek", ["trigger": trigger], as: Displacing.self)
+        let answer = ask("triggers.bindPeek", ["trigger": trigger], otherwise: Displacing(config: Settings(config: self), displaced: []))
         self = taking(answer.config)
         return answer.displaced
     }
@@ -222,13 +237,17 @@ extension SwitcherConfig {
         let slots: [InputRole]?
     }
 
+    private var toggle: Toggle {
+        ask("triggers.toggle", otherwise: Toggle(binding: nil, slots: nil))
+    }
+
     public var toggleBinding: KeyBinding? {
-        ask("triggers.toggle", as: Toggle.self).binding
+        toggle.binding
     }
 
     /// The two slots the Toggle switches between, when it names two slots that exist.
     public var toggleSlots: (InputRole, InputRole)? {
-        ask("triggers.toggle", as: Toggle.self).slots.map { ($0[0], $0[1]) }
+        toggle.slots.flatMap { $0.count == 2 ? ($0[0], $0[1]) : nil }
     }
 
     /// The binding a Toggle on `trigger` takes over: a trigger of one of its own two slots, which the
@@ -244,7 +263,7 @@ extension SwitcherConfig {
     public func replacingToggleBinding(
         with trigger: KeyTrigger?, slots first: InputRole, _ second: InputRole,
         reserved: [SystemChord] = MacInputSourceShortcuts.current()
-    ) throws(ToggleBindingError) -> SwitcherConfig {
+    ) throws -> SwitcherConfig {
         try changed(by: "triggers.replaceToggle", ["trigger": trigger, "first": first, "second": second, "reserved": reserved],
                     orThrow: ToggleBindingError.self)
     }
@@ -257,7 +276,7 @@ extension SwitcherConfig {
 
     /// The CLI's `bind <trigger> toggle <a> <b>`: like `bind` for a slot, it takes the trigger from
     /// whatever had it. Returns the bindings it displaced so the caller can say so.
-    public mutating func upsertToggleBinding(trigger: KeyTrigger, slots first: InputRole, _ second: InputRole) throws(ToggleBindingError) -> [KeyBinding] {
+    public mutating func upsertToggleBinding(trigger: KeyTrigger, slots first: InputRole, _ second: InputRole) throws -> [KeyBinding] {
         let answer = try ask("triggers.bindToggle", ["trigger": trigger, "first": first, "second": second],
                              orThrow: ToggleBindingError.self, as: Displacing.self)
         self = taking(answer.config)
@@ -271,7 +290,7 @@ public enum ToggleDecision {
     /// known), the one of the two switched to last, the first when neither has been yet.
     /// `recentSlots` lists slots most recent first.
     public static func target(first: InputRole, second: InputRole, current: InputRole?, recentSlots: [InputRole]) -> InputRole {
-        Core.ask("triggers.toggleTarget", ["first": first, "second": second, "current": current, "recent": recentSlots])
+        Core.ask("triggers.toggleTarget", ["first": first, "second": second, "current": current, "recent": recentSlots], otherwise: first)
     }
 }
 

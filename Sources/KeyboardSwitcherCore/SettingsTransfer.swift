@@ -120,7 +120,7 @@ public struct SettingsTransfer: Sendable {
         }
         let config: SwitcherConfig
         let configText: String
-        switch SettingsFile.importing(data) {
+        switch try SettingsFile.importing(data) {
         case let .tooNew(version):
             throw SettingsTransferError.newerVersion(found: version, supported: SwitcherConfig.currentVersion)
         case let .unreadable(reason):

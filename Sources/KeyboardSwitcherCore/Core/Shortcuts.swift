@@ -49,7 +49,9 @@ extension KeyTrigger {
     private static let names = LastAnswers<KeyTrigger, Names>(keeping: 16)
 
     private var names: Names {
-        Self.names.answer(to: self) { Core.ask("shortcut.text", ["trigger": self]) }
+        Self.names.answer(to: self) {
+            Core.ask("shortcut.text", ["trigger": self], otherwise: Names(text: keyName, modifiers: modifiers.map(\.rawValue)))
+        }
     }
 
     public var displayName: String { names.text }
