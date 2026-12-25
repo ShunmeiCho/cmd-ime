@@ -37,14 +37,14 @@ LIBRARY="$ROOT_DIR/target/$TARGET/release/libcmdime_ffi.a"
 # Names the library that what SwiftPM has linked was last cleared for. It goes before a new library comes, so that a
 # run cut short anywhere leaves the next one with it all to do.
 CLEARED_FOR="$ROOT_DIR/.build/cmdime-core.sha256"
+# A folder that is a link may be anybody's, and so may what a link in it says.
+[[ ! -L "$ROOT_DIR/.build" ]] || { echo "error: $ROOT_DIR/.build is a link, and nothing outside this folder is deleted here. Make it a folder, and run this again." >&2; exit 1; }
 DIGEST="$(shasum -a 256 < "$LIBRARY")"
 IS_CLEARED=0
-if [[ -f "$CLEARED_FOR" && "$(cat "$CLEARED_FOR")" == "$DIGEST" ]]; then IS_CLEARED=1; fi
-if [[ $IS_CLEARED == 0 ]]; then
-  # A folder that is a link may be anybody's.
-  [[ ! -L "$ROOT_DIR/.build" ]] || { echo "error: $ROOT_DIR/.build is a link, and nothing outside this folder is deleted here. Make it a folder, and run this again." >&2; exit 1; }
-  rm -f "$CLEARED_FOR"
-fi
+# A library put in its place by hand may have been linked since.
+if [[ -f "$CLEARED_FOR" && ! -L "$CLEARED_FOR" && "$(cat "$CLEARED_FOR")" == "$DIGEST" ]] \
+  && cmp -s "$LIBRARY" "$SLICE/libcmdime_ffi.a"; then IS_CLEARED=1; fi
+if [[ $IS_CLEARED == 0 ]]; then rm -f "$CLEARED_FOR"; fi
 put "$LIBRARY" "$SLICE/libcmdime_ffi.a"
 put "$ROOT_DIR/crates/cmdime-ffi/include/cmdime.h" "$SLICE/Headers/cmdime.h"
 put "$ROOT_DIR/crates/cmdime-ffi/include/module.modulemap" "$SLICE/Headers/module.modulemap"

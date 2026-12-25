@@ -164,6 +164,51 @@ fn a_run_cut_short_leaves_the_next_one_with_everything_to_remove() {
     }
 }
 
+/// Somebody puts another library there, or takes it away, and links with what is there then.
+#[test]
+fn a_library_that_is_not_the_one_put_there_leaves_everything_to_remove() {
+    let checkout = Checkout::new("swapped");
+    let products = checkout.root.join(".build/debug");
+    fill(&products);
+    assert!(checkout.build(products.to_str().unwrap()));
+
+    for swap in [|placed: &Path| fs::write(placed, "somebody's"), |placed: &Path| fs::remove_file(placed)] {
+        fill(&products);
+        swap(&checkout.placed()).unwrap();
+        assert!(checkout.build(products.to_str().unwrap()));
+        assert_eq!(fs::read_to_string(checkout.placed()).unwrap(), "one");
+        assert_eq!(left_in(&products), NOT_OURS);
+    }
+}
+
+/// A link that says everything was removed says it of another folder.
+#[test]
+fn what_a_link_says_was_removed_is_not_believed() {
+    let checkout = Checkout::new("believed");
+    let products = checkout.root.join(".build/debug");
+    fill(&products);
+    assert!(checkout.build(products.to_str().unwrap()));
+    let note = checkout.root.join(".build/cmdime-core.sha256");
+    let outside = checkout.folder.join("somebody else's");
+    fs::create_dir_all(&outside).unwrap();
+    fs::rename(&note, outside.join("note")).unwrap();
+    let theirs = fs::read_to_string(outside.join("note")).unwrap();
+    symlink(outside.join("note"), &note).unwrap();
+    fill(&products);
+
+    assert!(checkout.build(products.to_str().unwrap()));
+    assert_eq!(left_in(&products), NOT_OURS);
+    assert_eq!(fs::read_to_string(outside.join("note")).unwrap(), theirs);
+    assert!(!note.is_symlink());
+
+    // The whole folder now, with a note that is right.
+    fill(&products);
+    fs::rename(checkout.root.join(".build"), outside.join("build")).unwrap();
+    symlink(outside.join("build"), checkout.root.join(".build")).unwrap();
+    assert!(!checkout.build(products.to_str().unwrap()));
+    assert_eq!(left_in(&products).len(), 5);
+}
+
 #[test]
 fn a_build_folder_that_is_a_link_is_left_alone() {
     let checkout = Checkout::new("linked");
