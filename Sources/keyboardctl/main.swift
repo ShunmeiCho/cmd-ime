@@ -247,16 +247,10 @@ struct CLI {
             return
         }
         let role = try requireSlot(target, in: config).id
-        let displaced = config.bindings.compactMap { binding -> InputRole? in
-            guard binding.trigger == trigger, binding.action.type == .switchInputSource,
-                  let previous = binding.action.role, previous != role else { return nil }
-            return previous
-        }
+        let displaced = config.slotsLeftWithoutTrigger(byBinding: trigger, to: role)
         config.upsertSwitchBinding(trigger: trigger, role: role)
         try save(config, to: store)
-        for previous in Set(displaced).sorted(by: { $0.rawValue < $1.rawValue }) where !config.bindings.contains(where: {
-            $0.enabled && $0.action.type == .switchInputSource && $0.action.role == previous
-        }) {
+        for previous in displaced {
             fputs("note: \(trigger.displayName) was bound to \(previous.rawValue); it now has no trigger\n", stderr)
         }
         print("Bound \(trigger.displayName) to \(role.rawValue)")
@@ -379,13 +373,7 @@ struct CLI {
     }
 
     private func triggerDescription(for slot: SwitchSlot, in config: SwitcherConfig) -> String {
-        let triggers = config.bindings.filter {
-            $0.enabled && $0.action.type == .switchInputSource && $0.action.role == slot.id
-        }.map { $0.trigger.displayName }
-            + [config.toggleBinding].compactMap { binding in
-                guard let binding, binding.action.roles?.contains(slot.id) == true else { return nil }
-                return "toggle \(binding.trigger.displayName)"
-            }
+        let triggers = config.triggerTexts(of: slot.id)
         return triggers.isEmpty ? "No trigger" : triggers.joined(separator: ", ")
     }
 

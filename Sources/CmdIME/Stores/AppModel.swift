@@ -1425,19 +1425,11 @@ final class AppModel: ObservableObject {
     }
 
     func bindingText(for role: InputRole) -> String {
-        config.bindings.first { binding in
-            binding.enabled
-                && binding.action.type == .switchInputSource
-                && binding.action.role == role
-        }?.trigger.displayName ?? ""
+        trigger(for: role)?.displayName ?? ""
     }
 
     func trigger(for role: InputRole) -> KeyTrigger? {
-        config.bindings.first { binding in
-            binding.enabled
-                && binding.action.type == .switchInputSource
-                && binding.action.role == role
-        }?.trigger
+        config.slotTriggers.first { $0.slot == role }?.trigger
     }
 
     func trigger(for role: InputRole, category: SlotTriggerCategory) -> KeyTrigger? {
@@ -1518,7 +1510,7 @@ final class AppModel: ObservableObject {
         if let trigger {
             next.upsertSwitchBinding(trigger: trigger, role: role)
         } else {
-            next.bindings.removeAll { $0.action.type == .switchInputSource && $0.action.role == role }
+            next = next.removingSwitchBindings(for: role)
         }
         if next != config {
             guard commit(next) else {
