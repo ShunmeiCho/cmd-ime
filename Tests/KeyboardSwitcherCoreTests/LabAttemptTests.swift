@@ -375,7 +375,9 @@ final class LabAttemptTests: XCTestCase {
             attemptsPerSlot: 2, client: "TextEdit", macOS: "15", print: { _ in typedByThen.append(mac.events.count) }
         ) { try $0.measure([slot(.chinese)], in: session(on: mac) { $0.attempts = 2 }) }
 
-        XCTAssertEqual(typedByThen.count, 4, "two attempts, their slot and the run")
+        guard typedByThen.count == 4 else {
+            return XCTFail("two attempts, their slot and the run, not \(typedByThen.count) lines")
+        }
         XCTAssertGreaterThan(typedByThen[0], 0)
         XCTAssertGreaterThan(typedByThen[1], typedByThen[0])
         XCTAssertEqual(typedByThen[2], typedByThen[1])
@@ -392,8 +394,9 @@ final class LabAttemptTests: XCTestCase {
 
         let lines = try printedLines()
         XCTAssertEqual(lines.map { $0["kind"] as? String }, ["attempt", "attempt", "slot", "attempt", "run"])
-        XCTAssertEqual(lines[3]["slot"] as? String, "japanese")
-        XCTAssertEqual(lines[3]["verdict"] as? String, "pass")
+        let second = try XCTUnwrap(lines.last { $0["kind"] as? String == "attempt" })
+        XCTAssertEqual(second["slot"] as? String, "japanese")
+        XCTAssertEqual(second["verdict"] as? String, "pass")
         let run = try XCTUnwrap(lines.last)
         XCTAssertEqual(run["stopped"] as? String, stop.message(client: "TextEdit"))
         XCTAssertEqual(run["judged"] as? Int, 1, "a slot counts once all its attempts are done")
