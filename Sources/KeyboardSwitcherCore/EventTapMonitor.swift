@@ -39,7 +39,7 @@ public final class EventTapMonitor: @unchecked Sendable {
     /// Posts a key of ours. Set by a test that wants to see it.
     var post: (CGEvent) -> Void
 
-    /// Written only while the listener's thread stands still.
+    /// Written only while no key can come in.
     private var keys: (any EventTap)?
     private var gapNotices: [(center: NotificationCenter, token: any NSObjectProtocol)] = []
     private var isCapturing = false
@@ -161,14 +161,15 @@ public final class EventTapMonitor: @unchecked Sendable {
             notice.center.removeObserver(notice.token)
         }
         gapNotices.removeAll()
-        guard keys != nil else {
+        guard let keys else {
             return
         }
-        loop.sync { [unowned self] in
-            keys?.remove()
-            keys = nil
+        // Never `self`: a listener let go while it runs is past being held when this comes from its deinit.
+        loop.sync { [pointer] in
+            keys.remove()
             pointer.stop()
         }
+        self.keys = nil
         alarm?.set(in: nil)
     }
 
