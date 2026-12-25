@@ -1,0 +1,13 @@
+diff --git a/Sources/KeyboardSwitcherCore/LabAttempt.swift b/Sources/KeyboardSwitcherCore/LabAttempt.swift
+index dc72a01..fb0934f 100644
+--- a/Sources/KeyboardSwitcherCore/LabAttempt.swift
++++ b/Sources/KeyboardSwitcherCore/LabAttempt.swift
+@@ -313,7 +313,7 @@ public struct LabReport {
+         let slots = results.flatMap { result in
+             result.records.enumerated().map { index, record in
+                 line(LabAttemptLine(slot: result.slot, record: record, attempt: index + 1, client: client, macOS: macOS))
+-            } + [line(LabSlotLine(result))]
++            }
+         }
+         return slots + [line(LabRunLine(
+             client: client, macOS: macOS, attemptsPerSlot: attemptsPerSlot, passed: passed, judged: judged
