@@ -30,7 +30,8 @@ enum LabChild {
         guard let executable else { throw stop("keyboardctl did not find its own file.") }
         let child = Process()
         child.executableURL = URL(fileURLWithPath: executable)
-        child.arguments = SourceCommandPolicy.selectOnlyArguments(id: sourceID) + [String(confirmMs)]
+        // It says itself why it did not select, and the run ends on that.
+        child.arguments = SourceCommandPolicy.selectOnlyArguments(id: sourceID).filter { $0 != "--quiet" } + [String(confirmMs)]
         do {
             try child.run()
         } catch {
