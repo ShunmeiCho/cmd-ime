@@ -182,6 +182,7 @@ public struct ConfigStore: Sendable {
     /// their own (an import's) in their place.
     @discardableResult
     func save(_ config: SwitcherConfig, as importedText: String?) throws -> URL? {
+        if let fault = config.coreFault { throw fault }
         try FileManager.default.createDirectory(
             at: url.deletingLastPathComponent(),
             withIntermediateDirectories: true

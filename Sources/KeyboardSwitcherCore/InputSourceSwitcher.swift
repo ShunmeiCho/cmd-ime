@@ -216,7 +216,13 @@ public final class InputSourceSwitcher: @unchecked Sendable {
         var current = asked
         // Auto space arms only for a switch that leaves another kind of source; read before anything selects.
         current.previous = config.autoSpaceBetweenChineseAndEnglish ? (try? inputSources.currentInputSource()) : nil
-        let target = decided(asked.target)
+        let target: Target
+        do {
+            target = try decided(asked.target)
+        } catch {
+            fail(current, error.localizedDescription)
+            return
+        }
         guard let source = resolvedSource(for: target) else {
             fail(current, CoreLocalization.text("No input method matched this switch slot."))
             return
@@ -239,15 +245,16 @@ public final class InputSourceSwitcher: @unchecked Sendable {
     /// A Toggle goes to the other slot when the source in front belongs to one of its two, else to
     /// the one switched to last. "Belongs to" is the matcher Peek uses, over every slot in order, so a
     /// source an earlier slot falls back to counts as that slot's, not as one of the Toggle's.
-    private func decided(_ target: Target) -> Target {
+    private func decided(_ target: Target) throws(CoreFault) -> Target {
         guard case let .toggle(first, second) = target else {
             return target
         }
         let currentID = (try? inputSources.currentInputSource())?.id
-        let current = (try? currentSources()).flatMap {
-            InputSourceMatcher.slotID(forSelectedSourceID: currentID, sources: $0, config: config)
+        var current: InputRole?
+        if let sources = try? currentSources() {
+            current = try InputSourceMatcher.slot(ofSelectedSourceID: currentID, sources: sources, config: config)
         }
-        return .slot(ToggleDecision.target(first: first, second: second, current: current, recentSlots: recentSlots))
+        return .slot(try ToggleDecision.decided(first: first, second: second, current: current, recentSlots: recentSlots))
     }
 
     private func resolvedSource(for target: Target) -> InputSourceInfo? {

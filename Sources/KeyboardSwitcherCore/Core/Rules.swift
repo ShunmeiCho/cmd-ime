@@ -215,14 +215,14 @@ extension SwitcherConfig {
 extension [WebsiteRule] {
     /// One rule per domain: a later duplicate replaces the earlier one where it stands.
     func uniquedByDomain() -> [WebsiteRule] {
-        Core.ask("rules.onePerDomain", ["rules": self])
+        Core.ask("rules.onePerDomain", ["rules": self], otherwise: self)
     }
 }
 
 extension [ProgramRule] {
     /// A later duplicate replaces the earlier rule where it stood.
     func uniquedByName() -> [ProgramRule] {
-        Core.ask("rules.onePerName", ["rules": self])
+        Core.ask("rules.onePerName", ["rules": self], otherwise: self)
     }
 }
 

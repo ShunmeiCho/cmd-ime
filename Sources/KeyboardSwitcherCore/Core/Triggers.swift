@@ -210,9 +210,14 @@ extension SwitcherConfig {
     /// The CLI's `bind <trigger> peek`: like `bind` for a slot, it takes the trigger from whatever
     /// had it. Returns the bindings it displaced so the caller can say so.
     public mutating func upsertPeekBinding(trigger: KeyTrigger) -> [KeyBinding] {
-        let answer = ask("triggers.bindPeek", ["trigger": trigger], otherwise: Displacing(config: Settings(config: self), displaced: []))
-        self = taking(answer.config)
-        return answer.displaced
+        do {
+            let answer = try Core.askOrThrow("triggers.bindPeek", ["trigger": trigger, "config": self], as: Displacing.self)
+            self = taking(answer.config)
+            return answer.displaced
+        } catch {
+            self = failing(with: error)
+            return []
+        }
     }
 
     /// What a conflict message calls the owner of `binding`.
@@ -290,7 +295,14 @@ public enum ToggleDecision {
     /// known), the one of the two switched to last, the first when neither has been yet.
     /// `recentSlots` lists slots most recent first.
     public static func target(first: InputRole, second: InputRole, current: InputRole?, recentSlots: [InputRole]) -> InputRole {
-        Core.ask("triggers.toggleTarget", ["first": first, "second": second, "current": current, "recent": recentSlots], otherwise: first)
+        (try? decided(first: first, second: second, current: current, recentSlots: recentSlots)) ?? first
+    }
+
+    /// The same for what goes on to select a source, which does nothing when the core fails.
+    static func decided(
+        first: InputRole, second: InputRole, current: InputRole?, recentSlots: [InputRole]
+    ) throws(CoreFault) -> InputRole {
+        try Core.askOrThrow("triggers.toggleTarget", ["first": first, "second": second, "current": current, "recent": recentSlots])
     }
 }
 
