@@ -142,6 +142,22 @@ fn an_attempt_starts_where_a_switch_that_does_nothing_shows() {
 }
 
 #[test]
+fn a_tap_that_puts_a_start_in_its_latin_mode_rules_it_out() {
+    // Without the app, a tap of Shift would leave the pinyin input method typing Latin letters by itself.
+    let start = |trigger: KeyTrigger, sources: &[InputSource]| {
+        let plan = Plan::new(&slot("english"), &bound(trigger, "english"), sources, false, false).unwrap();
+        (plan.start.source.id, plan.is_telling)
+    };
+    for shift in [KeyTrigger::one_shot(56, "left-shift"), KeyTrigger::one_shot(60, "right-shift").double_tap()] {
+        assert_eq!(start(shift.clone(), &installed()), (JAPANESE.to_owned(), true));
+        assert_eq!(start(shift, &installed()[..2]), (ABC.to_owned(), false));
+    }
+    for other in [KeyTrigger::one_shot(55, "left-command"), KeyTrigger::key_press(38, "j", &[Modifier::Shift])] {
+        assert_eq!(start(other, &installed()), (PINYIN.to_owned(), true));
+    }
+}
+
+#[test]
 fn a_layout_of_another_script_will_do_as_a_start() {
     let russian = source("com.apple.keylayout.Russian", "ru");
     let mut config = Config::default();
