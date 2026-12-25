@@ -333,11 +333,11 @@ final class LabAttemptTests: XCTestCase {
         XCTAssertEqual(slots.map { $0["failures"] as? Int }, [0, 2, 0])
         XCTAssertEqual(slots.map { $0["longestFailureStreak"] as? Int }, [0, 2, 0])
         XCTAssertEqual(slots.map { $0["longestPassStreak"] as? Int }, [2, 0, 0])
-        XCTAssertEqual(slots[0]["verdicts"] as? [String], ["pass", "pass"])
-        let failure = try XCTUnwrap(lines[3]["reason"] as? String)
-        XCTAssertEqual(slots[1]["verdicts"] as? [String], ["FAIL: \(failure)", "FAIL: \(failure)"])
+        let failure = try XCTUnwrap(lines.compactMap { $0["reason"] as? String }.first)
         let reason = "not through the app: the lab selected the source itself"
-        XCTAssertEqual(slots[2]["verdicts"] as? [String], [reason, reason])
+        XCTAssertEqual(slots.map { $0["verdicts"] as? [String] }, [
+            ["pass", "pass"], ["FAIL: \(failure)", "FAIL: \(failure)"], [reason, reason],
+        ])
 
         let run = try XCTUnwrap(lines.last)
         XCTAssertEqual(Set(run.keys), ["kind", "client", "macOS", "attemptsPerSlot", "passed", "judged"])
