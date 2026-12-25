@@ -70,10 +70,12 @@ class Log:
     def __init__(self, path: str, echo: bool = True):
         self.handle = open(path, "w", encoding="utf-8")
         self.echo = echo
+        self.records = 0
 
     def line(self, text: str, echo: bool | None = None) -> None:
         self.handle.write(text + "\n")
         self.handle.flush()
+        self.records += text.startswith("record ")
         if self.echo if echo is None else echo:
             print(text, flush=True)
 
@@ -214,6 +216,10 @@ def stall_run(tree: str, path: str, run: int, disturbed: bool, say) -> tuple[int
     code, seen = checked_run("run%d" % run, log, lambda: stream(STALL_CMD, tree, log))
     log.line("run %d end %s" % (run, guard.stamp()))
     log.line("exit %d" % code)
+    # A filter that finds no test passes too, and measures nothing.
+    if code == 0 and log.records != 1:
+        say("%s holds %d measurements instead of one" % (os.path.basename(path), log.records))
+        code = 1
     log.close()
     say("%s exit %d other-builds %s" % (os.path.basename(path), code, ",".join(seen) or "none"))
     return code, seen
@@ -437,6 +443,8 @@ def main() -> int:
     summary_parser = sub.add_parser("summary")
     summary_parser.add_argument("logs", nargs="+")
     args = parser.parse_args()
+    if args.command == "stall" and args.runs < 1:
+        parser.error("--runs has to be 1 or more")
     return {"stall": stall, "build": build, "summary": summary}[args.command](args)
 
 
