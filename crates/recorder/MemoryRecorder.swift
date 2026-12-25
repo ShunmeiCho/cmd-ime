@@ -19,6 +19,9 @@ final class RecordMemory: XCTestCase {
         }
         recordAddressBar(recording)
         recordTwoSpellings(recording)
+        recordMoreSpellings(recording)
+        recordAddressBarUnknown(recording)
+        recordSpellingAfterChoice(recording)
         precondition(recording.count(of: "random") >= 500)
         recording.save()
     }
@@ -455,6 +458,113 @@ final class RecordMemory: XCTestCase {
                                          paneID: "%1")
             pageRead(run, browser: false, reading: reading, seen: nil, seenPID: nil, moment: AppMemoryContext())
             save(recording, "manual", run, start: start)
+        }
+    }
+
+    /// The same page or program read twice, its key composed and then decomposed, with a switch by hand between;
+    /// an app rule and App Memory with the app id stored the other way. Added after the second recording, so these
+    /// go last and no id moves.
+    private func recordMoreSpellings(_ recording: Recording) {
+        let slotIDs = Set(Self.slots.map(InputRole.init(rawValue:)))
+        let cafe = "caf\u{00E9}", cafeApart = "cafe\u{0301}"
+        do {
+            let settings = AppActivationSettings(remembersPerApp: true, restoresAfterPasswordField: true, slotIDs: slotIDs,
+                                                 websiteRules: [WebsiteRule(domain: cafe + ".com", target: .slot(.chinese))])
+            let (run, start) = begin(settings, front: Self.editor, current: Self.abc)
+            appActivated(run, app: Self.safari, seen: nil, isRegular: true, moment: AppMemoryContext())
+            let generation = run.tracker.activationGeneration
+            pageRead(run, browser: true, reading: WebsiteReading(pid: 101, generation: generation, sequence: 1, context: .rule(cafe + ".com")),
+                     seen: nil, seenPID: nil, moment: AppMemoryContext())
+            run.at += 1
+            sourceChanged(run, Self.hiragana, moment: AppMemoryContext())
+            pageRead(run, browser: true, reading: WebsiteReading(pid: 101, generation: generation, sequence: 2,
+                                                                 context: .rule(cafeApart + ".com")),
+                     seen: nil, seenPID: nil, moment: AppMemoryContext())
+            save(recording, "manual", run, start: start, extra: ["case": "a page read composed, switched by hand, read decomposed"])
+        }
+        do {
+            let settings = AppActivationSettings(remembersPerApp: true, restoresAfterPasswordField: true, slotIDs: slotIDs,
+                                                 programRules: [ProgramRule(name: cafe, target: .slot(.english))])
+            let (run, start) = begin(settings, front: Self.chat, current: Self.pinyin)
+            appActivated(run, app: Self.ghostty, seen: nil, isRegular: true, moment: AppMemoryContext())
+            let generation = run.tracker.activationGeneration
+            pageRead(run, browser: false, reading: WebsiteReading(pid: 201, generation: generation, sequence: 1, context: .rule(cafe),
+                                                                  paneID: "%1"), seen: nil, seenPID: nil, moment: AppMemoryContext())
+            run.at += 1
+            sourceChanged(run, Self.hiragana, moment: AppMemoryContext())
+            pageRead(run, browser: false, reading: WebsiteReading(pid: 201, generation: generation, sequence: 2, context: .rule(cafeApart),
+                                                                  paneID: "%1"), seen: nil, seenPID: nil, moment: AppMemoryContext())
+            save(recording, "manual", run, start: start, extra: ["case": "a program read composed, switched by hand, read decomposed"])
+        }
+        let app = "com.example.caf\u{00E9}", appApart = "com.example.cafe\u{0301}"
+        do {
+            let settings = AppActivationSettings(remembersPerApp: true, rules: [AppRule(appID: app, target: .slot(.japanese))],
+                                                 restoresAfterPasswordField: true, slotIDs: slotIDs)
+            let (run, start) = begin(settings, front: Self.editor, current: Self.abc)
+            appActivated(run, app: appApart, seen: nil, isRegular: true, moment: AppMemoryContext())
+            save(recording, "manual", run, start: start, extra: ["case": "an app rule's id composed, the app in front decomposed"])
+        }
+        do {
+            let settings = AppActivationSettings(remembersPerApp: true, restoresAfterPasswordField: true, slotIDs: slotIDs)
+            let (run, start) = begin(settings, front: Self.editor, current: Self.abc)
+            appActivated(run, app: app, seen: nil, isRegular: true, moment: AppMemoryContext())
+            sourceChanged(run, Self.pinyin, moment: AppMemoryContext())
+            appActivated(run, app: Self.chat, seen: nil, isRegular: true, moment: AppMemoryContext())
+            // Left on another source, so that coming back shows whether what was remembered is put back.
+            sourceChanged(run, Self.abc, moment: AppMemoryContext())
+            appActivated(run, app: appApart, seen: nil, isRegular: true, moment: AppMemoryContext())
+            save(recording, "manual", run, start: start,
+                 extra: ["case": "remembered for the id composed, left on another source, back with it decomposed"])
+        }
+    }
+
+    /// The page case of recordMoreSpellings again, read so that the second spelling reaches the comparison with
+    /// the page before. A choice by hand in a browser starts a new generation (a read stamped with the old one is
+    /// stale) whose first read only records the page; the read after that switches only when the page moved to
+    /// another rule. Added after the third recording's first runs, so it goes last.
+    private func recordSpellingAfterChoice(_ recording: Recording) {
+        let cafe = "caf\u{00E9}", cafeApart = "cafe\u{0301}"
+        let settings = AppActivationSettings(remembersPerApp: true, restoresAfterPasswordField: true,
+                                             slotIDs: Set(Self.slots.map(InputRole.init(rawValue:))),
+                                             websiteRules: [WebsiteRule(domain: cafe + ".com", target: .slot(.chinese))])
+        let (run, start) = begin(settings, front: Self.editor, current: Self.abc)
+        appActivated(run, app: Self.safari, seen: nil, isRegular: true, moment: AppMemoryContext())
+        pageRead(run, browser: true, reading: WebsiteReading(pid: 101, generation: run.tracker.activationGeneration, sequence: 1,
+                                                             context: .rule(cafe + ".com")),
+                 seen: nil, seenPID: nil, moment: AppMemoryContext())
+        run.at += 1
+        sourceChanged(run, Self.hiragana, moment: AppMemoryContext())
+        let chosen = run.tracker.activationGeneration
+        pageRead(run, browser: true, reading: WebsiteReading(pid: 101, generation: chosen, sequence: 2, context: .rule(cafe + ".com")),
+                 seen: nil, seenPID: nil, moment: AppMemoryContext())
+        pageRead(run, browser: true, reading: WebsiteReading(pid: 101, generation: chosen, sequence: 3,
+                                                             context: .rule(cafeApart + ".com")),
+                 seen: nil, seenPID: nil, moment: AppMemoryContext())
+        save(recording, "manual", run, start: start,
+             extra: ["case": "a page read composed, switched by hand, read composed in the new generation, then decomposed"])
+    }
+
+    /// The address bar again, as recordAddressBar meant it: the first read does not know the page, and the second
+    /// read comes with the generation the trigger key left. Added after the second recording, so these go last.
+    private func recordAddressBarUnknown(_ recording: Recording) {
+        let settings = AppActivationSettings(remembersPerApp: true, restoresAfterPasswordField: true,
+                                             slotIDs: Set(Self.slots.map(InputRole.init(rawValue:))),
+                                             websiteRules: [WebsiteRule(domain: "example.com", target: .slot(.chinese))])
+        for isInAddressBar in [true, false] {
+            let (run, start) = begin(settings, front: Self.editor, current: Self.abc)
+            appActivated(run, app: Self.safari, seen: nil, isRegular: true, moment: AppMemoryContext())
+            pageRead(run, browser: true, reading: WebsiteReading(pid: 101, generation: run.tracker.activationGeneration, sequence: 1,
+                                                                 context: .unknown),
+                     seen: nil, seenPID: nil, moment: AppMemoryContext(), isFocusOutsidePage: isInAddressBar ? true : nil)
+            run.at += 1
+            triggerConfirmed(run, Self.hiragana, seen: Self.safari, isRegular: true, moment: AppMemoryContext())
+            run.at += 1
+            pageRead(run, browser: true, reading: WebsiteReading(pid: 101, generation: run.tracker.activationGeneration, sequence: 2,
+                                                                 context: .rule("example.com")),
+                     seen: nil, seenPID: nil, moment: AppMemoryContext())
+            save(recording, "manual", run, start: start,
+                 extra: ["case": .string(isInAddressBar ? "unknown page, trigger in the address bar, then a rule read"
+                                                        : "unknown page, trigger in the page, then a rule read")])
         }
     }
 }

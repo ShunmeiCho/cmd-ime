@@ -20,6 +20,7 @@ final class RecordSlots: XCTestCase {
         recordRandomMatching(recording, &random)
         recordRandomEdits(recording, &random)
         recordTwoSpellings(recording)
+        recordMoreSpellings(recording)
         precondition(recording.count(of: "random") >= 500)
         recording.save()
         if let folder = Place.env("CMD_IME_EVIDENCE_DIR") {
@@ -233,6 +234,73 @@ final class RecordSlots: XCTestCase {
         }
         recording.add("manual", "slots.find", obj(["config": namedInput, "query": .string(cafeApart)]),
                       ok(str(namedBack.slot(matching: cafeApart)?.id.rawValue)))
+    }
+
+    /// Code points as U+ hex, to name a case by what it holds.
+    private func points(_ text: String) -> String {
+        text.unicodeScalars.map { String(format: "U+%04X", $0.value) }.joined(separator: " ")
+    }
+
+    /// Letters that combine, join or are stored two ways, where a slot, a source or a pin is looked up. Added after
+    /// the second recording, so these go last and no earlier case changes its id.
+    private func recordMoreSpellings(_ recording: Recording) {
+        let family = "\u{1F468}\u{200D}\u{1F469}\u{200D}\u{1F467}"
+        let hanApart = "\u{1112}\u{1161}\u{11AB}"
+        // A slot with no source and no language prefix, found by a part of the source's name only.
+        let names: [(String, String)] = [
+            ("x\u{0302}y", "x"), ("x\u{0302}y", "x\u{0302}"), ("x\u{0302}y", "y"),
+            (family, "\u{1F468}"), (family, "\u{1F467}"), (family, family),
+            ("\u{1F1EF}\u{1F1F5}", "\u{1F1EF}"), (hanApart, "\u{1112}\u{1161}"), (hanApart, "\u{D55C}"),
+            ("e\u{0301}", "\u{0301}"),
+        ]
+        for (name, fragment) in names {
+            var config = SwitcherConfig.default
+            config.inputSources["chinese"] = RoleInputSourcePreference(nameContains: [fragment])
+            let (back, input) = MadeUp.trip(config)
+            let sources = [InputSourceInfo(id: "com.example.spelled", localizedName: name, languages: ["xx"], isSelectCapable: true)]
+            let match = InputSourceMatcher.match(for: .chinese, sources: sources, config: back)
+            recording.add("manual", "match.find", obj(["slot": "chinese", "sources": J.encoded(sources), "config": input]),
+                          ok(obj(["source": str(match.source?.id), "tier": .string(match.tier.rawValue), "value": str(match.matchedValue)])),
+                          extra: ["case": .string("name \(points(name)), fragment \(points(fragment))")])
+        }
+        let cafe = "caf\u{00E9}", cafeApart = "cafe\u{0301}"
+        // Slot A pins the source and looks for café, slot B looks for "made"; the source is "Made café" the other way.
+        for (wanted, named) in [(cafe, cafeApart), (cafeApart, cafe)] {
+            var config = SwitcherConfig.default
+            config.inputSources["chinese"] = RoleInputSourcePreference(preferredIDs: ["com.example.made"], nameContains: [wanted])
+            config.inputSources["japanese"] = RoleInputSourcePreference(nameContains: ["made"])
+            let (back, input) = MadeUp.trip(config)
+            let sources = [InputSourceInfo(id: "com.example.made", localizedName: "Made " + named, languages: ["fr"], isSelectCapable: true)]
+            var sanitized = back
+            sanitized.sanitizePreferredIDs(using: sources)
+            recording.add("manual", "match.sanitize", obj(["config": input, "sources": J.encoded(sources)]),
+                          ok(obj(["config": J.encoded(sanitized)])),
+                          extra: ["case": .string("slot A wants \(points(wanted)), the name holds \(points(named))")])
+        }
+        // A pinned id with é as U+00E9, the source's id with e and U+0301.
+        let id = "com.example.caf\u{00E9}", idApart = "com.example.cafe\u{0301}"
+        var pinned = SwitcherConfig.default
+        pinned.inputSources["chinese"] = RoleInputSourcePreference(preferredIDs: [id])
+        let (pinnedBack, pinnedInput) = MadeUp.trip(pinned)
+        let apartSources = [InputSourceInfo(id: idApart, localizedName: "Cafe", languages: ["fr"], isSelectCapable: true)]
+        let match = InputSourceMatcher.match(for: .chinese, sources: apartSources, config: pinnedBack)
+        recording.add("manual", "match.find", obj(["slot": "chinese", "sources": J.encoded(apartSources), "config": pinnedInput]),
+                      ok(obj(["source": str(match.source?.id), "tier": .string(match.tier.rawValue), "value": str(match.matchedValue)])),
+                      extra: ["case": "pinned id composed, source id decomposed"])
+        recording.add("manual", "match.slotOf", obj(["source": .string(id), "sources": J.encoded(apartSources), "config": pinnedInput]),
+                      ok(str(InputSourceMatcher.slotID(forSelectedSourceID: id, sources: apartSources, config: pinnedBack)?.rawValue)),
+                      extra: ["case": "pinned id composed, source id decomposed, selected composed"])
+        var repinned = pinnedBack
+        repinned.pinInputSourceID(idApart, for: .chinese)
+        recording.add("manual", "match.pin", obj(["config": pinnedInput, "source": .string(idApart), "slot": "chinese"]),
+                      ok(obj(["config": J.encoded(repinned)])), extra: ["case": "pinned composed, pinning decomposed"])
+        // Is a source named Palette or Emoji with a combining mark after it auxiliary?
+        let marked = [InputSourceInfo(id: "com.example.palette", localizedName: "Palette\u{0301}", languages: ["en"], isSelectCapable: true),
+                      InputSourceInfo(id: "com.example.emoji", localizedName: "Emoji\u{0301}", languages: ["en"], isSelectCapable: true)]
+        for source in marked {
+            recording.add("manual", "match.selectable", obj(["sources": J.encoded([source])]),
+                          ok(ids(InputSourceMatcher.selectableSources(from: [source]))), extra: ["case": .string(points(source.localizedName))])
+        }
     }
 
     // MARK: Calls shared by the hand-written and random cases

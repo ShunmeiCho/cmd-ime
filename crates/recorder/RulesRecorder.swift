@@ -19,6 +19,7 @@ final class RecordRules: XCTestCase {
         recordRandom(recording, &random)
         AddressCases.shellTitles(recording)
         recordTwoSpellings(recording)
+        recordMoreSpellings(recording)
         let tables = BrowserCatalog.engines.count + LauncherCatalog.bundleIDs.count + TerminalCatalog.bundleIDs.count
         precondition(recording.count(of: "constant") == tables)
         precondition(recording.count(of: "constant") == recording.constantRows + TerminalCatalog.bundleIDs.count)
@@ -127,6 +128,54 @@ final class RecordRules: XCTestCase {
             forHost(recording, "manual", host: cafe + ".com",
                     rules: [WebsiteRule(domain: first, target: .keepAsIs), WebsiteRule(domain: second, target: .slot(.english))])
         }
+    }
+
+    /// More places where a name is stored two ways: app ids, Herdr machines, a settings file holding both, and the
+    /// Kelvin sign. Added after the second recording, so these go last and no earlier case changes its id.
+    private func recordMoreSpellings(_ recording: Recording) {
+        let app = "com.example.caf\u{00E9}", appApart = "com.example.cafe\u{0301}"
+        for (stored, given) in [(app, appApart), (appApart, app)] {
+            let rule = AppRule(appID: stored, target: .slot(.english))
+            var config = SwitcherConfig.default
+            config.appRules = [rule]
+            let (back, input) = MadeUp.trip(config)
+            let (added, addedJSON) = roundTrip(AppRule(appID: given, target: .keepAsIs))
+            recording.add("manual", "rules.setApp", obj(["config": input, "rule": addedJSON]),
+                          ok(obj(["config": J.encoded(back.setting(added))])))
+            recording.add("manual", "rules.removeApp", obj(["config": input, "app": .string(given)]),
+                          ok(obj(["config": J.encoded(back.removingAppRule(for: given))])))
+            let settings = AppActivationSettings(remembersPerApp: true, rules: [rule], restoresAfterPasswordField: true,
+                                                 slotIDs: [.english, .chinese, .japanese])
+            ofApp(recording, "manual", settings, app: given, remembered: nil)
+        }
+        AddressCases.twoSpellingMachines(recording)
+        // A settings file holding one name both ways, with different kinds: reading it keeps how many?
+        let cafe = "caf\u{00E9}", cafeApart = "cafe\u{0301}"
+        var programs = SwitcherConfig.default
+        programs.programRules = [ProgramRule(name: cafe, target: .slot(.english)), ProgramRule(name: cafeApart, target: .keepAsIs)]
+        let programsRead = Self.read(programs)
+        recording.add("manual", "rules.removeProgram", obj(["config": J.encoded(programs), "name": "htop"]),
+                      ok(obj(["config": J.encoded(programsRead.removingProgramRule(for: "htop"))])))
+        var websites = SwitcherConfig.default
+        websites.websiteRules = [WebsiteRule(domain: cafe + ".com", target: .slot(.english)),
+                                 WebsiteRule(domain: cafeApart + ".com", target: .keepAsIs)]
+        let websitesRead = Self.read(websites)
+        recording.add("manual", "rules.removeWebsite", obj(["config": J.encoded(websites), "domain": "example.org"]),
+                      ok(obj(["config": J.encoded(websitesRead.removingWebsiteRule(for: "example.org"))])))
+        // K (U+004B) and the Kelvin sign (U+212A), whose canonical form is K.
+        for (stored, given) in [("K", "\u{212A}"), ("\u{212A}", "K")] {
+            var config = SwitcherConfig.default
+            config.programRules = [ProgramRule(name: stored, target: .slot(.english))]
+            let (back, input) = MadeUp.trip(config)
+            let (rule, ruleJSON) = roundTrip(ProgramRule(name: given, target: .keepAsIs))
+            recording.add("manual", "rules.setProgram", obj(["config": input, "rule": ruleJSON]),
+                          ok(obj(["config": J.encoded(back.setting(rule))])))
+        }
+    }
+
+    /// A config as Swift reads it from a settings file written exactly so.
+    private static func read(_ config: SwitcherConfig) -> SwitcherConfig {
+        try! JSONDecoder().decode(SwitcherConfig.self, from: try! JSONEncoder().encode(config))
     }
 
     // MARK: Catalogs, entry by entry in the order the source lists them
