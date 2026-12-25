@@ -117,7 +117,7 @@ public final class EventTapMonitor: @unchecked Sendable {
         }
         // The first ones come before anybody listens to `onMessage`, and without them no trigger does anything.
         if let bindingsFault { throw bindingsFault }
-        switcher.refreshResolvedSources()
+        switcher.listenerWillStart()
         arbiter.seedCapsLock(isOn: access.isCapsLockOn())
         let keys = access.makeTap(Self.keyEvents, false) { [weak self] type, event in
             guard let self else { return Unmanaged.passUnretained(event) }

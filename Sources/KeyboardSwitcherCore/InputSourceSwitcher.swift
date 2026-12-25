@@ -112,11 +112,18 @@ public final class InputSourceSwitcher: @unchecked Sendable {
         isSnapshotOld = true
     }
 
+    /// A listener that starts before that snapshot lists the sources itself: this process sees one that was
+    /// added, though it can go on seeing one that was removed.
+    func listenerWillStart() {
+        if isSnapshotOld { sourceSnapshot = nil }
+        refreshResolvedSources()
+    }
+
     private func currentSources() throws -> [InputSourceInfo] {
         try sourceSnapshot ?? inputSources.listInputSources()
     }
 
-    func refreshResolvedSources() {
+    private func refreshResolvedSources() {
         do {
             resolvedSources = InputSourceMatcher.bestMatches(sources: try currentSources(), config: config)
         } catch {
