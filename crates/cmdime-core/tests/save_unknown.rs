@@ -126,6 +126,9 @@ fn changes(entries: &[Entry], is_the_file: bool, is_a_map: bool) -> Vec<(String,
     for at in 0..entries.len() {
         add(format!("{at} gone"), &|e| drop(e.remove(at)));
         add(format!("{at} changed"), &|e| e[at].says = if is_the_file { 10 + at } else { 20 + at });
+        for other in 0..entries.len() {
+            add(format!("{at} says what {other} does"), &|e| e[at].says = e[other].says);
+        }
         if is_the_file {
             add(format!("{at} without the unknown"), &|e| e[at].unknown = None);
         }
@@ -153,12 +156,20 @@ fn read(file: &Value) -> Config {
     store::read(&bytes(file)).unwrap().0
 }
 
-/// Whether the case leaves no doubt which entry of the file is this one: nobody shares its key, or it says
-/// what it said and nobody else with its key says that.
+/// Whether the case leaves no doubt which entry of the file is this one. Those with its key that say the
+/// same are the same ones in the same order on both sides, and when it says something new, so are those
+/// that say something the other side does not have.
 fn is_known_by(entry: &Entry, theirs: &Entry, mine: &[Entry], file: &[Entry]) -> bool {
-    let count = |list: &[Entry], fits: &dyn Fn(&Entry) -> bool| list.iter().filter(|e| e.key == entry.key && fits(e)).count();
-    let alone = |fits: &dyn Fn(&Entry) -> bool| count(mine, fits) == 1 && count(file, fits) == 1;
-    alone(&|_| true) || entry.says == theirs.says && alone(&|e| e.says == entry.says)
+    let numbers = |list: &[Entry], fits: &dyn Fn(&Entry) -> bool| -> Vec<usize> {
+        list.iter().filter(|e| e.key == entry.key && fits(e)).map(|e| e.number).collect()
+    };
+    let same = |fits: &dyn Fn(&Entry) -> bool| numbers(mine, fits) == numbers(file, fits);
+    if entry.says == theirs.says {
+        return same(&|e| e.says == entry.says);
+    }
+    let says = |list: &[Entry]| -> BTreeSet<usize> { list.iter().filter(|e| e.key == entry.key).map(|e| e.says).collect() };
+    let shared: BTreeSet<_> = says(mine).intersection(&says(file)).copied().collect();
+    shared.iter().all(|says| same(&|e| e.says == *says)) && same(&|e| !shared.contains(&e.says))
 }
 
 /// Holds one save against what is in the file and what the app has. Says for how many entries it is open
@@ -199,7 +210,8 @@ fn check(list: &List, on_disk: &[Entry], mine: &[Entry], memory: &Config, saved:
 /// of the file's they are.
 fn check_all(list: &List, keys: [usize; 3]) -> (usize, usize) {
     let (mut cases, mut in_doubt) = (0, 0);
-    for (says, carrying) in [[0, 1, 2], [0, 0, 0]].into_iter().flat_map(|says| (0..8).map(move |carrying| (says, carrying))) {
+    let sayings = [[0, 1, 2], [0, 0, 0], [0, 0, 1], [0, 1, 0], [1, 0, 0]];
+    for (says, carrying) in sayings.into_iter().flat_map(|says| (0..8).map(move |carrying| (says, carrying))) {
         let unknown = |at: usize| (carrying >> at & 1 == 1).then(|| format!("u{at}"));
         let first: Vec<_> = (0..3).map(|at| Entry { number: at, key: keys[at], says: says[at], unknown: unknown(at) }).collect();
         let files: Vec<_> = changes(&first, true, list.is_a_map).into_iter().map(|(what, e)| (what, bytes(&list.file(&e)), e)).collect();
@@ -286,6 +298,12 @@ fn a_launcher_setting_not_known_stays_until_the_app_sets_another() {
         json!({ "kind": "later", "far": 1 }),
         json!({ "kind": "slot", "slot": "slot0", "future": 1 }),
         json!({ "kind": "slot", "slot": "slot0" }),
+        json!({ "kind": "english", "future": 7 }),
+        // What is not known may have any name, that of the setting itself too.
+        json!({ "kind": "english", "future": 7, "launcherDefault": { "kind": "apps" } }),
+        json!({ "kind": "slot", "slot": "slot0", "launcherDefault": 1 }),
+        json!({ "launcherDefault": { "kind": "slot", "slot": "slot0" } }),
+        json!("later"),
     ];
     let file = |launcher: &Value| {
         let mut file = LISTS[0].file(&[]);

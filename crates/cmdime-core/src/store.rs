@@ -2,7 +2,7 @@
 //! made by someone else means. The caller reads and writes the bytes.
 
 use crate::json::{self, Extra, Json, ReadResult};
-use crate::model::{Binding, CURRENT_VERSION, Config, KeyTrigger, Slot, SourcePreference};
+use crate::model::{Binding, CURRENT_VERSION, Config, KeptLauncher, KeyTrigger, Slot, SourcePreference};
 use crate::rules::{AppRule, ProgramRule, WebsiteRule};
 use crate::text;
 use serde_json::Value;
@@ -248,7 +248,9 @@ impl Config {
         take_unknown(&mut mine, &file.input_sources.iter_mut().collect::<Vec<_>>());
         self.indicator_behaviour.extra = file.indicator_behaviour.extra;
         // A launcher setting changed here is a new one.
-        file.kept.launcher = file.kept.launcher.filter(|_| self.launcher_default == file.launcher_default);
+        if self.launcher_default != file.launcher_default {
+            file.kept.launcher = KeptLauncher::Nothing;
+        }
         self.kept = file.kept;
         self
     }
