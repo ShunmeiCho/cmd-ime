@@ -101,6 +101,24 @@ jobs:
           ./lab.exe env --out trial/env.json
           Get-Content trial/env.json -Encoding utf8 | Select-Object -First 20
 
+      - name: Which editor and which terminal were installed
+        if: ${{ !cancelled() }}
+        env:
+          FOLDER: trial
+        run: &versions |
+          # Neither is pinned, so two rehearsals may have got different ones.
+          $files = [ordered]@{
+            editor = "$env:ProgramFiles/Microsoft VS Code/Code.exe"
+            terminal = 'programs/Microsoft/WindowsApps/WindowsTerminal.exe'
+          }
+          $found = [ordered]@{ package = "$(choco list vscode.install --exact --limit-output)" }
+          foreach ($name in $files.Keys) {
+            $about = (Get-Item $files[$name] -ErrorAction Ignore).VersionInfo
+            $found[$name] = if ($about) { "$($about.ProductVersion) / $($about.FileVersion)" } else { 'not found' }
+          }
+          $found | ConvertTo-Json | Tee-Object "$env:FOLDER/versions.json"
+          exit 0
+
       # On Windows 11 a terminal is usually open already, and the test windows join its process, which then does not
       # end with them. This one stands for that of somebody else. It stays until the end, and no key may reach it.
       - name: Somebody has a terminal open
@@ -495,6 +513,12 @@ jobs:
           mkdir modes
           ./lab.exe env --out modes/env.json
           Get-Content modes/env.json -Encoding utf8 | Select-Object -First 20
+
+      - name: Which editor and which terminal were installed
+        if: ${{ !cancelled() }}
+        env:
+          FOLDER: modes
+        run: *versions
 
       - name: Read, write and switch in two windows of the tool
         if: ${{ !cancelled() }}

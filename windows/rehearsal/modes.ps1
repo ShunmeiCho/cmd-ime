@@ -13,7 +13,7 @@ param(
   [string] $Lab = "$PWD/lab.exe",
   [string] $Protocol = 'windows/lab/PROTOCOL.md',
   [int] $Times = 3,
-  [int] $Writes = 5
+  [int] $Writes = 1
 )
 $ErrorActionPreference = 'Stop'
 $null = New-Item -ItemType Directory -Force $Out
@@ -93,8 +93,8 @@ function Ask($window, $what) {
 }
 function Pause-For($milliseconds) { Start-Sleep -Milliseconds $milliseconds }
 
-# A program of its own that calls ActivateProfile. This script runs elevated and handles no messages, while the tool
-# is not elevated and does; a call from this script succeeded and switched nothing. For csc.exe of Windows, so in C# 5.
+# A program of its own that calls ActivateProfile. Like the tool it is not elevated and handles messages; neither made a
+# difference when both were tried, elevated or not and with messages or without. For csc.exe of Windows, so in C# 5.
 $caller_source = @'
 using System;
 using System.Collections.Generic;
@@ -141,31 +141,35 @@ static class Caller {
     return Marshal.ReadInt32(GetSidSubAuthority(sid, (uint)Marshal.ReadByte(GetSidSubAuthorityCount(sid)) - 1));
   }
 
-  // The call and the flags of the tool: for the whole session, whatever language is active.
-  static int Activate(ITfInputProcessorProfileMgr manager, bool layout) {
-    Guid none = Guid.Empty, service = new Guid("81d4e9c9-1d3b-41bc-9e6c-4b40bf79e35e"), profile = new Guid("fa550b04-5ad7-411f-a5ac-ca038ec515d7");
-    return layout
-      ? manager.ActivateProfile(2, 0x409, ref none, ref none, new IntPtr(0x04090409), 0x20000004)
-      : manager.ActivateProfile(1, 0x804, ref service, ref profile, IntPtr.Zero, 0x20000004);
+  // The call of the tool, for the whole session.
+  static int Activate(ITfInputProcessorProfileMgr manager, ushort language, string service, string profile, long layout, uint flags) {
+    Guid first = new Guid(service), second = new Guid(profile);
+    return manager.ActivateProfile(layout == 0 ? 1u : 2u, language, ref first, ref second, new IntPtr(layout), flags);
   }
 
   static void Say(long number) { Console.WriteLine("0x{0:x8}", number & 0xffffffff); }
 
   [STAThread]
-  static void Main(string[] words) {
-    bool pumps = words[0] == "pumps";
+  static void Main() {
+    const string none = "00000000-0000-0000-0000-000000000000";
     var manager = (ITfInputProcessorProfileMgr)Activator.CreateInstance(Type.GetTypeFromCLSID(new Guid("33c53a50-f456-4884-b049-85fd643ecfed")));
     new Thread(Hear) { IsBackground = true }.Start();
     for (;;) {
       Message message;
-      while (pumps && PeekMessageW(out message, IntPtr.Zero, 0, 0, 1)) { TranslateMessage(ref message); DispatchMessageW(ref message); }
+      while (PeekMessageW(out message, IntPtr.Zero, 0, 0, 1)) { TranslateMessage(ref message); DispatchMessageW(ref message); }
       string line = null;
       lock (lines) if (lines.Count > 0) line = lines.Dequeue();
+      // The flags of the tool. After "plain" without the one for whatever language is active.
+      uint flags = 0x20000004;
+      if (line != null && line.StartsWith("plain ")) { line = line.Substring(6); flags = 0x20000000; }
       switch (line) {
         case null: Thread.Sleep(5); break;
         case "level": Say(Level()); break;
         case "layout": Say(GetKeyboardLayout(0).ToInt64()); break;
-        case "us": case "pinyin": Say(Activate(manager, line == "us")); break;
+        case "us": Say(Activate(manager, 0x409, none, none, 0x04090409, flags)); break;
+        case "ru": Say(Activate(manager, 0x419, none, none, 0x04190419, flags)); break;
+        case "pinyin": Say(Activate(manager, 0x804, "81d4e9c9-1d3b-41bc-9e6c-4b40bf79e35e", "fa550b04-5ad7-411f-a5ac-ca038ec515d7", 0, flags)); break;
+        case "ja": Say(Activate(manager, 0x411, "03b5835f-f03c-411b-9ce2-aa23e1171e36", "a76c93d9-5523-4e90-aafa-4db112f9ac76", 0, flags)); break;
         default: return;
       }
     }
@@ -173,20 +177,18 @@ static class Caller {
 }
 '@
 
-function Build-Callers {
+function Build-Caller {
   $folder = [IO.Path]::Combine([IO.Path]::GetTempPath(), 'cmdime-callers')
   $null = New-Item -ItemType Directory -Force $folder
   Set-Content "$folder\caller.cs" $caller_source -Encoding utf8
-  foreach ($level in 'medium', 'high') {
-    $said = & "$env:windir\Microsoft.NET\Framework64\v4.0.30319\csc.exe" /nologo /platform:x64 "/out:$folder\$level.exe" "$folder\caller.cs"
-    if ($LASTEXITCODE -ne 0) { throw "csc.exe: $said" }
-  }
-  $said = icacls "$folder\medium.exe" /setintegritylevel Medium
+  $said = & "$env:windir\Microsoft.NET\Framework64\v4.0.30319\csc.exe" /nologo /platform:x64 "/out:$folder\caller.exe" "$folder\caller.cs"
+  if ($LASTEXITCODE -ne 0) { throw "csc.exe: $said" }
+  $said = icacls "$folder\caller.exe" /setintegritylevel Medium
   if ($LASTEXITCODE -ne 0) { throw "icacls: $said" }
-  $folder
+  "$folder\caller.exe"
 }
-function Open-Caller($folder, $level, $habit) {
-  $start = [Diagnostics.ProcessStartInfo]::new("$folder\$level.exe", $habit)
+function Start-Caller($program) {
+  $start = [Diagnostics.ProcessStartInfo]::new($program)
   $start.RedirectStandardInput = $start.RedirectStandardOutput = $start.CreateNoWindow = $true
   [Diagnostics.Process]::Start($start)
 }
@@ -198,7 +200,7 @@ function Tell($caller, $line) {
 }
 #endregion
 
-$layouts = @{ us = 0x04090409; pinyin = 0x08040804 }
+$layouts = @{ us = 0x04090409; pinyin = 0x08040804; ja = 0x04110411; ru = 0x04190419 }
 $getConversion, $setConversion, $getOpen, $setOpen = 1, 2, 5, 6
 
 function Record($what) {
@@ -285,7 +287,7 @@ function Switch-By($path, $window, $source) {
   $top = Top $window
   if ([Lab.Native]::GetForegroundWindow() -ne $top) { throw 'the window to switch in is not in front' }
   if ($path -in 'profile', 'both') {
-    if (-not $script:caller) { throw 'no program was found whose call of ActivateProfile switches' }
+    if (-not $script:caller) { throw 'there is no program that calls ActivateProfile' }
     $called = Tell $script:caller $source
     if ($called -ne '0x00000000') { throw "ActivateProfile gave $called" }
   }
@@ -343,18 +345,35 @@ function Type-Probe($window) {
   if ($typed -eq '你好') { 'Chinese' } elseif ($typed -eq 'nihao ') { 'English' } else { throw "the probe gave something else: $typed" }
 }
 
-# Calls ActivateProfile once from a program of this level and habit, and says what that did. Whether it switches is a
-# finding. A program that runs at another level than it should is a fault.
-function Try-Caller($caller, $level) {
-  $is = Tell $caller level
-  if ($is -ne @{ medium = '0x00002000'; high = '0x00003000' }[$level]) { throw "it runs at level $is and not $level" }
-  $null = Begin-In $theirs $true
-  $itself = Tell $caller layout
-  $called = Tell $caller us
-  for ($n = 0; $n -lt 40 -and (Inside $theirs).layout -ne '0x04090409'; $n++) { Pause-For 125 }
-  $front, $behind = (Both $theirs 'after the call'), (Both $other 'after the call')
-  $script:switched = $front.inside.layout -eq '0x04090409'
-  "gave $called, in front $(if ($script:switched) { 'switched' } else { 'NOT switched' }), behind $($behind.inside.layout), itself $itself then $(Tell $caller layout)"
+# A new program for every time. In one that is there already the source to switch to may be the active one, and then the
+# call has nothing to do.
+function Renew-Caller {
+  if ($script:caller) { $script:caller.StandardInput.WriteLine('quit'); $script:caller = $null }
+  if (-not $script:program) { throw 'there is no program that calls ActivateProfile' }
+  $script:caller = Start-Caller $script:program
+  $is = Tell $script:caller level
+  if ($is -ne '0x00002000') { throw "the program that calls ActivateProfile runs at level $is" }
+}
+
+# ActivateProfile alone, from one source to another. It is prepared as the tool prepares an attempt: the source to begin
+# with is selected by the call and the message, so the program and the window both have it. Whether the call then
+# switches the window is a finding, and so is what it returns.
+function Try-Call($from, $to, $plain) {
+  Renew-Caller
+  $null = Look $theirs begin
+  # By way of another source, so that this one is newly selected.
+  $null = Switch-By message $theirs $(if ($from -eq 'us') { 'ru' } else { 'us' })
+  $begun = Switch-By both $theirs $from
+  if ($from -eq 'pinyin' -and -not (Is-Chinese $begun)) { throw 'Pinyin did not begin in its Chinese mode' }
+  $itself, $behind = (Tell $script:caller layout), (Both $other 'before the call').inside.layout
+  $called = Tell $script:caller "$plain$to"
+  $wanted = '0x{0:x8}' -f $layouts[$to]
+  for ($n = 0; $n -lt 40 -and (Inside $theirs).layout -ne $wanted; $n++) { Pause-For 125 }
+  Settle $theirs
+  $front, $after = (Both $theirs 'after the call'), (Both $other 'after the call').inside.layout
+  $did = if ($front.inside.layout -eq $wanted) { 'switched' } else { "NOT switched, still $($front.inside.layout)" }
+  $typed = if ($from -in 'us', 'pinyin' -and $to -in 'us', 'pinyin') { ", types $(Type-Probe $theirs)" }
+  "gave $called, in front $did$typed; behind $behind then $after; itself $itself then $(Tell $script:caller layout)"
 }
 
 # Asks the input method window to change the mode. The numbers are those that the window itself had in it.
@@ -433,26 +452,16 @@ function Measure-Own {
       }
     }
 
-    # From which program the call switches at all. The first is the one most like the tool. Paths profile and both use
-    # the first that switched every time: with one that switches nothing, both would only be the message once more.
-    $script:caller, $script:callers = $null, ''
-    Measure-It 'the programs that call ActivateProfile' { $script:callers = Build-Callers; 'built' }
-    foreach ($kind in @('medium', 'pumps'), @('medium', 'waits'), @('high', 'pumps'), @('high', 'waits')) {
-      $level, $habit = $kind
-      $trying, $good = $(if ($script:callers) { try { Open-Caller $script:callers $level $habit } catch { Out-Host -InputObject "$_" } }), 0
-      for ($time = 1; $time -le $Times; $time++) {
-        $script:switched = $false
-        Measure-It "ActivateProfile from a $level program that $habit, $time" {
-          if (-not $trying) { throw 'there is no such program' }
-          Try-Caller $trying $level
+    # What the call alone does, in every direction between a layout and an input method and within each kind.
+    $script:caller, $script:program = $null, ''
+    Measure-It 'the program that calls ActivateProfile' { $script:program = Build-Caller; 'built' }
+    # Without the flag for whatever language is active the call is documented to fail between two languages.
+    foreach ($plain in '', 'plain ') {
+      foreach ($pair in @('us', 'pinyin'), @('pinyin', 'us'), @('us', 'ja'), @('ja', 'us'), @('us', 'ru'), @('ru', 'us'), @('pinyin', 'ja'), @('ja', 'pinyin')) {
+        for ($time = 1; $time -le $Times; $time++) {
+          Measure-It "$($plain)call alone, $($pair[0]) to $($pair[1]), $time" { Try-Call $pair[0] $pair[1] $plain }
         }
-        $good += [int] $script:switched
       }
-      if (-not $script:caller -and $good -eq $Times) {
-        $script:caller = $trying
-        Record @{ cell = $null; step = 'paths profile and both are called from'; level = $level; habit = $habit }
-        "paths profile and both are called from a $level program that $habit"
-      } elseif ($trying) { $trying.StandardInput.WriteLine('quit') }
     }
 
     Measure-It 'no switch, only another window and back' {
@@ -460,29 +469,51 @@ function Measure-Own {
       $null = Look $other elsewhere
       Say-Kept (Look $theirs back)
     }
-    foreach ($path in 'message', 'profile', 'both', 'keys') {
+    # How to leave Pinyin and how to come back to it. The call alone may not get away from it, so there it only comes back.
+    foreach ($way in @('message', 'message'), @('both', 'profile'), @('both', 'both'), @('keys', 'keys')) {
+      $leave, $return = $way
+      $path = if ($leave -eq $return) { $leave } else { "$leave, then $return" }
       for ($time = 1; $time -le $Times; $time++) {
         Measure-It "$path, away and back in the same window, $time" {
+          if ($return -in 'profile', 'both') { Renew-Caller }
           $null = Begin-In $theirs $true
-          $null = Switch-By $path $theirs us
-          Say-Kept (Switch-By $path $theirs pinyin)
+          $null = Switch-By $leave $theirs us
+          Say-Kept (Switch-By $return $theirs pinyin)
         }
         Measure-It "$path, away elsewhere, back in this window, $time" {
+          if ($return -in 'profile', 'both') { Renew-Caller }
           $null = Begin-In $theirs $true
           $null = Look $other elsewhere
-          $null = Switch-By $path $other us
+          $null = Switch-By $leave $other us
           $null = Both $theirs 'behind, after the first switch'
           $null = Look $theirs back
-          Say-Kept (Switch-By $path $theirs pinyin)
+          Say-Kept (Switch-By $return $theirs pinyin)
         }
         Measure-It "$path, away and back elsewhere, $time" {
+          if ($return -in 'profile', 'both') { Renew-Caller }
           $null = Begin-In $theirs $true
           $null = Look $other elsewhere
-          $null = Switch-By $path $other us
+          $null = Switch-By $leave $other us
           $null = Both $theirs 'behind, after the first switch'
-          $null = Switch-By $path $other pinyin
+          $null = Switch-By $return $other pinyin
           $null = Both $theirs 'behind, after the second switch'
           Say-Kept (Look $theirs back)
+        }
+      }
+    }
+    # An input method of another language is selected elsewhere and left again. A call that reaches every window takes the
+    # one behind along.
+    foreach ($path in 'message', 'profile', 'both') {
+      for ($time = 1; $time -le $Times; $time++) {
+        Measure-It "$path, by way of Japanese elsewhere, $time" {
+          if ($path -ne 'message') { Renew-Caller }
+          $null = Begin-In $theirs $true
+          $null = Look $other elsewhere
+          $null = Switch-By $path $other ja
+          $along = Both $theirs 'behind, in Japanese elsewhere'
+          $null = Switch-By $path $other pinyin
+          $null = Both $theirs 'behind, in Pinyin elsewhere'
+          "behind meanwhile $($along.inside.layout), then $(Say-Kept (Look $theirs back))"
         }
       }
     }

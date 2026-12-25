@@ -343,12 +343,23 @@ its look for a person, and there are eight at most.
    tool there. Then nothing is put back, not even from behind, and exit code 5 is never given. In the cloud such a
    run ends with the time limit of its step or job. The file with the state from before is still there.
 
-**A self test that stops, and nobody knows why.** Unlike the points above, this one was seen, twice, in Visual Studio
-Code and in two rehearsals. Once one of ten attempts of the group that begins with the target selected did not read as
-right. Once the run that a focus test interrupts stopped before anything had taken the focus from it, because another
-element than the text of the test document had it. The tool does not write down which one. It stopped and did not pass
-the test, as it should. But then the test window did not come to the front, so the internal modes were not put back, the
-file with the state from before stayed, and every later run of that rehearsal refused to begin.
+**A run that is ended from outside.**
+
+10. The tool has nothing that handles Ctrl+C. When Windows ends the process for it, nothing is put back and no test
+    window is closed by the tool. The file with the state from before is still there.
+
+**A self test that does not pass in Visual Studio Code.** Unlike the points above, this one was seen: in three of the
+last six rehearsals. The tool noticed it every time and measured nothing there.
+
+- The third time the records say why. Two of ten attempts of the group that does not switch were not valid. The keys
+  before the switch had been typed, but the file that the editor saves, which is where the tool reads, did not have
+  them after more than three seconds. The next attempt found them there together with its own.
+- The first time one of ten attempts of the group that begins with the target selected did not read as right. That it
+  was the same is only likely; the attempts of that rehearsal were not kept.
+- The second time the run that a focus test interrupts stopped before anything had taken the focus from it, because
+  another element than the text of the test document had it. The tool does not write down which one, and why is not
+  known. The test window did not come to the front afterwards, so the internal modes were not put back, the file with
+  the state from before stayed, and every later run of that rehearsal refused to begin.
 
 What the review proposes, as the least that is needed: drop notes only where the tool itself has moved the focus, and
 hand a program that has just been opened straight to the check (1, 2); keep "the work is done" apart from the exit
@@ -397,10 +408,13 @@ Still open:
   window in front, even after a layout was selected there, might lose it to a run;
 - the Notepad of Windows 11, which has tabs and another text control: whether it keeps the test documents
   as tabs, and whether its button to give up a text has the name for programs that the tool looks for;
-- which way to switch leaves the internal mode of a window behind alone, and whether the mode of another program can be
-  put back from outside. In the cloud it could be read, and in a test window of the tool also be written. The job
-  `modes` tries that there, on windows and test documents of the tool only, with `windows/rehearsal/modes.ps1`; the
-  tool itself does nothing of the kind;
+- what path 乙 does from an input method to a layout. The protocol has it only from the layout to Pinyin. In the cloud
+  a call from Pinyin to the US layout reported `S_OK` every time, and the windows stayed in Pinyin; only the thread that
+  called had switched. That is no result of the protocol, and nothing was typed after it;
+- which paths leave the internal mode of a window behind alone, and whether the mode of another program can be put back
+  from outside. In the cloud it could be read, and in a test window of the tool also be written, when both of its
+  numbers were. The job `modes` tries this and the point before on windows and test documents of the tool only, with
+  `windows/rehearsal/modes.ps1`; the tool itself does nothing of the kind;
 - whether injected scan codes are treated like those of a real keyboard by every input method. Only a
   person who types the same probe can show that.
 
