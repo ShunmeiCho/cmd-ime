@@ -16,8 +16,9 @@ lab run      --machine NAME --protocol FILE --selftests FOLDER --attempts FOLDER
              [--host NAMES] [--cell NAMES] [--expand] [--minutes N] [--resume]
 lab restore  --protocol FILE        puts back the input source that a run left behind when it broke off
 
-selftest and run begin only while a keyboard layout is active, not an input method. In other windows, an
-input method that was left in its English mode may be in its usual one afterwards.
+selftest and run begin only while a keyboard layout is active, not an input method. They put back the input
+source and the modes in the window of the tool. In your other windows, an input method like Microsoft Pinyin
+that was left in its English mode may come back in its Chinese mode; press Shift once there to change it.
 
 NAMES are separated by commas. A pair is written source>target. The groups are main (the default),
 delay, state, direction and extra. Attempts count only with a self test of the same machine.

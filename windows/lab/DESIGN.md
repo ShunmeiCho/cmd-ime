@@ -93,9 +93,9 @@ Before every key the controller compares what has the focus with the one documen
    handle of its own, so step 2 already answers this there and step 4 is left out.
 
 Every key goes through all of them, the first one of the probe included, and so does every look while
-waiting, with 10 ms between two of them. Step 4 and the title of Notepad ask another program and take milliseconds, so steps 1 and
-2 come after them. Whether somebody is at the machine is asked before all this and once more after it. One
-difference ends the batch before another key is sent, and so does an application that does not come to the
+waiting, with 10 ms between two of them. Step 4 and the title of Notepad ask another program and take
+milliseconds, so steps 1 and 2 come after them. Whether somebody is at the machine is asked before all this and
+once more after it. One difference ends the batch before another key is sent, and so does an application that does not come to the
 front between two attempts (`batch.rs` `Blocked`). While a program is being opened its
 new window has to stay in front all the time (`apps.rs` `Guard::wait_for`), and from then on the tool never
 fetches it back between two attempts: it looks first whether it is still there (`bench.rs` `in_front`). A
@@ -128,10 +128,11 @@ test window no look will say that anything happened.
 This is accepted on three conditions: nobody uses the machine during a run, no batch types for longer than an
 hour, and the first run with keys on a machine is watched by its owner.
 
-How long the moment is can only be measured in part. In a rehearsal of version 8 half of the looks at the focus
-had ended 2 µs or less before the injection was called in the test window and 40 µs or less in the other
-programs, and one of them 1.2 ms; for 3690 keys of the probes that was 94 ms altogether. Most of it is the
-question about a person, which comes in between since version 7 and notices whoever came during a slow look.
+How long the moment is can only be measured in part. In the two whole rehearsals of version 8 half of the
+looks at the focus had ended 2 µs or less before the injection was called in the test window and 40 µs or less in
+the other programs, and the longest 1.2 ms; for about 4000 keys of the probes that was 94 ms altogether in the one
+and 42 ms in the other. Most of it is the question about a person, which comes in between since version 7 and
+notices whoever came during a slow look.
 Neither the rest of a look after it has asked for the window in front nor the time inside the injection is in
 these numbers. The answer of step 4 is older, about 4 ms as a rule and some tenths of a second when
 the other program is busy, but in that time only the field inside the same window can go unnoticed.
@@ -212,12 +213,14 @@ it back there. So nothing begins while an input method is active (`record_source
 
 A run reaches the windows behind as well, because `ActivateProfile` with the flag for the session activates a
 profile [for all threads in the current desktop][activate], and no program can ask another one for its mode. So
-this is a limit: the tool cannot put back the mode of a window behind, and it says so before it begins. In the
-rehearsal of version 7 such a window had been left in the English mode, and when Pinyin had been selected in
-another window after the run, it came back in the Chinese mode; without a run it keeps the English one. For
-whoever goes straight back to a window from the layout that a run begins with, a run makes no difference. The
-job `trial` types whole runs to compare that, in front and behind, tries the refusal, and fails when one of them
-comes out otherwise.
+this is a limit: the tool does not put back the mode of a window behind. That is not only so on the paths 乙 and
+丙: the same call prepares every attempt and puts the source back at the end. The tool says before the countdown
+and once more when it ends which windows this can be, what happens to them and that one press of Shift changes it
+back (`run.rs` `say_what_stays`). In the rehearsals such a window had been left in the English mode, and when
+Pinyin had been selected in another window after the run, it came back in the Chinese mode; without a run it keeps
+the English one. For whoever goes straight back to a window from the layout that a run begins with, a run makes no
+difference. The job `trial` types whole runs to compare that, in front and behind, tries the refusal, and fails
+when one of them comes out otherwise.
 
 In the tool's own window every input method of the protocol is selected for a moment and its mode read
 (`record_modes`), and put back at the end, for the sake of one that remembers its mode. An input method
@@ -226,15 +229,15 @@ second. One that cannot be read, or still moves after five seconds, ends the run
 (`settled_mode`).
 
 All this is written to one file, `cmdime-before-run.json` in the folder for temporary files, before the
-first switch, and the file is deleted once everything is back (`care.rs` `Kept`). While it is there, no run
+first switch, and the file is deleted once all of it is back (`care.rs` `Kept`). While it is there, no run
 begins: what a run that was killed left behind must not be taken for the state of the user. `lab restore`
 puts that back and deletes the file. The log of the batch keeps a copy.
 
 Windows can keep [an input source for every window][perwindow]. Nobody could then put back what the other
 windows had, so with that setting nothing begins either (`bench.rs` `open`).
 
-When a run ends, for whatever reason, a fault of the tool included, it puts the modes back and then the
-source, reads them again and says so when that failed (exit code 5; `run.rs` `session`).
+When a run ends, for whatever reason, a fault of the tool included, it puts back the modes in its own window and
+then the source, reads them again and says so when that failed (exit code 5; `run.rs` `session`).
 That types nothing, but it keeps a window of its own in front for some seconds, also after a person took
 over. If that window cannot come to the front, only the source is put back, and the exit code is 5.
 

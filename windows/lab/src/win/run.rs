@@ -42,10 +42,16 @@ fn may_type() -> Result<(), String> {
     Ok(())
 }
 
+/// The one thing that is not put back. Only a person can do it, so it is said before a run and after it.
+fn say_what_stays() {
+    say("not put back: in your other windows, an input method like Microsoft Pinyin that was left in its English mode");
+    say("may come back in its Chinese mode; press Shift once in such a window to have the English mode again");
+}
+
 /// Somebody at the machine can stop the run before the first key.
 fn count_down(machine: &mut Machine) -> Result<(), Blocked> {
     machine.watch.arm()?;
-    say("in other windows, an input method that was left in its English mode may be in its usual one afterwards");
+    say_what_stays();
     for left in (1..=COUNTDOWN_S).rev() {
         say(format!("typing starts in {left} s; press a key or move the mouse to stop it"));
         wait(Duration::from_secs(1));
@@ -114,6 +120,7 @@ fn session(protocol: &Protocol, work: impl FnOnce(&mut Machine, &Snapshot) -> i3
 fn leave(mut machine: Machine, snapshot: &Snapshot, kept: &Kept, code: i32) -> (i32, Result<(), String>) {
     let restored = machine.restore(snapshot).and_then(|()| kept.done());
     let closed = machine.close();
+    say_what_stays();
     if let Err(why) = &restored {
         say(format!("not put back, lab restore tries again: {why}"));
         return (EXIT_NOT_RESTORED, restored);

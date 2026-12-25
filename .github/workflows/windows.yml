@@ -121,7 +121,7 @@ jobs:
       # Every window has an internal mode of its own, and the tool can neither read nor put back that of another
       # program. While the input method is active it has to refuse. Whoever begins with a layout and goes back to
       # a window, the one in front or one behind, must find it as without a run.
-      - name: A run takes no internal mode away
+      - name: What a run does to the internal mode of other windows
         if: ${{ !cancelled() }}
         run: |
           Add-Type -Namespace Lab -Name Native -MemberDefinition @'
