@@ -732,7 +732,8 @@ struct CLI {
               keyboardctl slot remove <slot>
               keyboardctl show
               keyboardctl switch <slot>
-              keyboardctl lab [--slots a,b] [--attempts N] [--settle MS] [--rest MS] [--latin-first] [--client BUNDLE-ID] [--away BUNDLE-ID] [--json]\n              keyboardctl source [--json]
+              keyboardctl lab [--slots a,b] [--attempts N] [--settle MS] [--rest MS] [--latin-first] [--client BUNDLE-ID] [--away BUNDLE-ID] [--json]
+              keyboardctl source [--json]
               keyboardctl source <input-source-id> [<wait-ms>] [--quiet] [--json]
               keyboardctl diagnose [--json]
               keyboardctl listen
