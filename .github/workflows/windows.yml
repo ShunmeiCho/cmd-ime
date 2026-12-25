@@ -118,6 +118,24 @@ jobs:
           "exit code $code, terminals $before before and $(Count-Terminals) after"
           exit $code + [int]($before -ne 1 -or (Count-Terminals) -ne 1)
 
+      - name: Put back what broke off before "What a run does to the internal mode of other windows"
+        if: ${{ !cancelled() }}
+        env:
+          NEXT: What a run does to the internal mode of other windows
+        run: &rescue |
+          # The tool refuses to begin while the state from before a run that broke off is still to be put back. Nobody
+          # uses this desktop, so it is put back here and the cells that are left still get their numbers. Such a trial
+          # has not passed: the step fails, and the note goes with the attempts. Its time is written like the names of
+          # the runs.
+          $left = "$env:TEMP/cmdime-before-run.json"
+          if (-not (Test-Path $left)) { 'nothing is left to put back'; exit 0 }
+          $time = [DateTime]::UtcNow.ToString('yyyy-MM-ddTHH-mm-ss-ffffffZ')
+          ./lab.exe restore --protocol windows/lab/PROTOCOL.md
+          $note = [ordered]@{ time = $time; before = $env:NEXT; exit = $LASTEXITCODE; still_left = Test-Path $left }
+          $note | ConvertTo-Json -Compress | Add-Content trial/rescued.jsonl -Encoding utf8
+          "RESCUED before $($note.before): lab restore ended with $($note.exit), still to be put back: $($note.still_left)"
+          exit 1
+
       # Every window has an internal mode of its own, and the tool neither reads nor changes that of another
       # program. While the input method is active it has to refuse. Whoever begins with a layout and goes back to
       # a window, the one in front or one behind, must find it as without a run.
@@ -248,12 +266,24 @@ jobs:
           $right = $right -and $what -eq $whole
           exit [int](-not $right)
 
+      - name: Put back what broke off before "Self test"
+        if: ${{ !cancelled() }}
+        env:
+          NEXT: Self test
+        run: *rescue
+
       - name: Self test
         if: ${{ !cancelled() }}
         run: |
           $env:LOCALAPPDATA = "$PWD/programs"
           ./lab.exe selftest --machine runner --protocol windows/lab/PROTOCOL.md --folder trial
           exit $LASTEXITCODE
+
+      - name: Put back what broke off before "A few attempts of every cell"
+        if: ${{ !cancelled() }}
+        env:
+          NEXT: A few attempts of every cell
+        run: *rescue
 
       - name: A few attempts of every cell
         if: ${{ !cancelled() }}
@@ -274,6 +304,12 @@ jobs:
           $short = @($protocol.cells | Where-Object { $whole[$_.id] -lt $_.n } | ForEach-Object { "$($_.id) $([int]$whole[$_.id]) of $($_.n)" })
           "exit codes $first, $second and $counted, $($short.Count) of $($protocol.cells.Count) cells short: $($short -join ', ')"
           exit $first + $second + $counted + $short.Count + [int]($protocol.cells.Count -eq 0)
+
+      - name: Put back what broke off before "Somebody moves the mouse"
+        if: ${{ !cancelled() }}
+        env:
+          NEXT: Somebody moves the mouse
+        run: *rescue
 
       # Exit code 4: it noticed while it was typing, stopped, and put the input source back.
       - name: Somebody moves the mouse
@@ -311,7 +347,10 @@ jobs:
 
       - name: Report
         if: ${{ !cancelled() }}
-        run: ./lab.exe report trial/attempts windows/lab/PROTOCOL.md trial
+        run: |
+          Get-Content trial/rescued.jsonl -ErrorAction Ignore | ForEach-Object { "every run after this came after a rescue: $_" }
+          ./lab.exe report trial/attempts windows/lab/PROTOCOL.md trial
+          exit $LASTEXITCODE
 
       - name: Keep what it wrote
         if: ${{ !cancelled() }}
@@ -354,6 +393,12 @@ jobs:
           $null = mkdir recount
           $protocol = ((Get-Content windows/lab/PROTOCOL.md -Raw) -split '(?m)^```(?:json)?\r?$')[1] | ConvertFrom-Json
           $wrong = 0
+          # Runs that could only begin because something was put back for them. They count like the others and are told
+          # apart by the mark in runs.jsonl. The trial that needed this has not passed.
+          $rescues = @(Get-Content trial/rescued.jsonl -ErrorAction Ignore | ConvertFrom-Json)
+          $rescues | ForEach-Object {
+            "RESCUED before $($_.before) at $($_.time): lab restore ended with $($_.exit), still to be put back: $($_.still_left)"
+          }
           # The exit codes in the order of the runs, the cells that must have all their attempts, and how many attempts
           # may have been started at most.
           function Compare-Folder($name, $exits, $cells, $most) {
@@ -365,13 +410,22 @@ jobs:
               (Get-Content $out -Raw | ConvertFrom-Json).cells | ForEach-Object { $whole[$_.id] = $_.wide_n; $started += $_.started }
             }
             $short = @($cells | Where-Object { $whole[$_.id] -lt $_.n } | ForEach-Object { "$($_.id) $([int]$whole[$_.id]) of $($_.n)" })
-            $ends = @(Get-ChildItem "trial/$name/*.log" | Sort-Object Name | ForEach-Object { Get-Content $_ -Tail 1 | ConvertFrom-Json })
+            $marked = 0
+            $ends = @(Get-ChildItem "trial/$name/*.log" | Sort-Object Name | ForEach-Object {
+              $run, $end = $_.BaseName, (Get-Content $_ -Tail 1 | ConvertFrom-Json)
+              $after = @($rescues | Where-Object { [string]::CompareOrdinal($run, $_.time) -gt 0 }).Count -gt 0
+              $marked += [int]$after
+              $lines = @(Get-Content ($_.FullName -replace '\.log$', '.jsonl') -ErrorAction Ignore).Count
+              [ordered]@{ folder = $name; run = $run; exit = $end.exit; restored = $end.restored; lines = $lines; after_a_rescue = $after } |
+                ConvertTo-Json -Compress | Add-Content recount/runs.jsonl -Encoding utf8
+              $end
+            })
             $codes = $ends.exit -join ' '
             $back = @($ends | Where-Object { $_.kind -ne 'end' -or $_.restored -ne $true }).Count -eq 0
             $right = $accepted -and -not $short -and $started -le $most -and $codes -eq $exits -and $back
             if (-not $right) { $script:wrong++ }
             $sum = ($whole.Values | Measure-Object -Sum).Sum
-            "$(if ($right) { 'right' } else { 'WRONG' })  $($name): accepted $accepted, exit $codes, put back $back, $sum of $started count, short: $($short -join ', ')"
+            "$(if ($right) { 'right' } else { 'WRONG' })  $($name): accepted $accepted, exit $codes, put back $back, $sum of $started count, short: $($short -join ', ')$(if ($marked) { "; $marked of $($ends.Count) runs after a rescue" })"
           }
           $lab = $protocol.cells | Where-Object id -eq A-lab
           $all = [int]::MaxValue
@@ -444,7 +498,7 @@ jobs:
 
       - name: Read, write and switch in two windows of the tool
         if: ${{ !cancelled() }}
-        timeout-minutes: 30
+        timeout-minutes: 55
         run: windows/rehearsal/modes.ps1 -Part own -Out modes
 
       - name: Read in the test documents of every program

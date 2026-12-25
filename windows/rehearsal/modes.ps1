@@ -12,7 +12,8 @@ param(
   [Parameter(Mandatory)] [string] $Out,
   [string] $Lab = "$PWD/lab.exe",
   [string] $Protocol = 'windows/lab/PROTOCOL.md',
-  [int] $Times = 3
+  [int] $Times = 3,
+  [int] $Writes = 5
 )
 $ErrorActionPreference = 'Stop'
 $null = New-Item -ItemType Directory -Force $Out
@@ -26,12 +27,6 @@ using System.Runtime.InteropServices;
 using System.Text;
 
 namespace Lab {
-  [ComImport, Guid("71c6e74c-0f28-11d8-a82a-00065b84435c"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
-  interface ITfInputProcessorProfileMgr {
-    [PreserveSig]
-    int ActivateProfile(uint type, ushort language, ref Guid service, ref Guid profile, IntPtr layout, uint flags);
-  }
-
   [StructLayout(LayoutKind.Sequential)]
   public struct GuiThread {
     public int Size;
@@ -81,15 +76,6 @@ namespace Lab {
       var came = SendMessageTimeoutW(new IntPtr(inputWindow), 0x283, new IntPtr(command), new IntPtr(value), 2, 500, out answer);
       return came == IntPtr.Zero ? (long?)null : answer.ToInt64();
     }
-
-    // The call and the flags of the tool: for the whole session, whatever language is active.
-    public static int Activate(bool layout) {
-      var manager = (ITfInputProcessorProfileMgr)Activator.CreateInstance(Type.GetTypeFromCLSID(new Guid("33c53a50-f456-4884-b049-85fd643ecfed")));
-      Guid none = Guid.Empty, service = new Guid("81d4e9c9-1d3b-41bc-9e6c-4b40bf79e35e"), profile = new Guid("fa550b04-5ad7-411f-a5ac-ca038ec515d7");
-      return layout
-        ? manager.ActivateProfile(2, 0x409, ref none, ref none, new IntPtr(0x04090409), 0x20000004)
-        : manager.ActivateProfile(1, 0x804, ref service, ref profile, IntPtr.Zero, 0x20000004);
-    }
   }
 }
 '@
@@ -106,6 +92,110 @@ function Ask($window, $what) {
   $window.StandardOutput.ReadLine() | ConvertFrom-Json
 }
 function Pause-For($milliseconds) { Start-Sleep -Milliseconds $milliseconds }
+
+# A program of its own that calls ActivateProfile. This script runs elevated and handles no messages, while the tool
+# is not elevated and does; a call from this script succeeded and switched nothing. For csc.exe of Windows, so in C# 5.
+$caller_source = @'
+using System;
+using System.Collections.Generic;
+using System.Runtime.InteropServices;
+using System.Threading;
+
+static class Caller {
+  [ComImport, Guid("71c6e74c-0f28-11d8-a82a-00065b84435c"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+  interface ITfInputProcessorProfileMgr {
+    [PreserveSig]
+    int ActivateProfile(uint type, ushort language, ref Guid service, ref Guid profile, IntPtr layout, uint flags);
+  }
+
+  [StructLayout(LayoutKind.Sequential)]
+  struct Message { public IntPtr Window; public uint What; public IntPtr A, B; public uint Time; public int X, Y; }
+
+  [DllImport("user32.dll")] static extern bool PeekMessageW(out Message message, IntPtr window, uint from, uint to, uint how);
+  [DllImport("user32.dll")] static extern bool TranslateMessage(ref Message message);
+  [DllImport("user32.dll")] static extern IntPtr DispatchMessageW(ref Message message);
+  [DllImport("user32.dll")] static extern IntPtr GetKeyboardLayout(uint thread);
+  [DllImport("kernel32.dll")] static extern IntPtr GetCurrentProcess();
+  [DllImport("advapi32.dll")] static extern bool OpenProcessToken(IntPtr process, uint access, out IntPtr token);
+  [DllImport("advapi32.dll")] static extern bool GetTokenInformation(IntPtr token, int what, IntPtr into, int room, out int length);
+  [DllImport("advapi32.dll")] static extern IntPtr GetSidSubAuthorityCount(IntPtr sid);
+  [DllImport("advapi32.dll")] static extern IntPtr GetSidSubAuthority(IntPtr sid, uint which);
+
+  static readonly Queue<string> lines = new Queue<string>();
+
+  static void Hear() {
+    for (;;) {
+      string line = Console.ReadLine();
+      lock (lines) lines.Enqueue(line ?? "quit");
+      if (line == null) return;
+    }
+  }
+
+  // The integrity level: 0x2000 is medium, 0x3000 is high.
+  static int Level() {
+    IntPtr token;
+    int length;
+    var room = Marshal.AllocHGlobal(256);
+    if (!OpenProcessToken(GetCurrentProcess(), 8, out token) || !GetTokenInformation(token, 25, room, 256, out length)) return 0;
+    var sid = Marshal.ReadIntPtr(room);
+    return Marshal.ReadInt32(GetSidSubAuthority(sid, (uint)Marshal.ReadByte(GetSidSubAuthorityCount(sid)) - 1));
+  }
+
+  // The call and the flags of the tool: for the whole session, whatever language is active.
+  static int Activate(ITfInputProcessorProfileMgr manager, bool layout) {
+    Guid none = Guid.Empty, service = new Guid("81d4e9c9-1d3b-41bc-9e6c-4b40bf79e35e"), profile = new Guid("fa550b04-5ad7-411f-a5ac-ca038ec515d7");
+    return layout
+      ? manager.ActivateProfile(2, 0x409, ref none, ref none, new IntPtr(0x04090409), 0x20000004)
+      : manager.ActivateProfile(1, 0x804, ref service, ref profile, IntPtr.Zero, 0x20000004);
+  }
+
+  static void Say(long number) { Console.WriteLine("0x{0:x8}", number & 0xffffffff); }
+
+  [STAThread]
+  static void Main(string[] words) {
+    bool pumps = words[0] == "pumps";
+    var manager = (ITfInputProcessorProfileMgr)Activator.CreateInstance(Type.GetTypeFromCLSID(new Guid("33c53a50-f456-4884-b049-85fd643ecfed")));
+    new Thread(Hear) { IsBackground = true }.Start();
+    for (;;) {
+      Message message;
+      while (pumps && PeekMessageW(out message, IntPtr.Zero, 0, 0, 1)) { TranslateMessage(ref message); DispatchMessageW(ref message); }
+      string line = null;
+      lock (lines) if (lines.Count > 0) line = lines.Dequeue();
+      switch (line) {
+        case null: Thread.Sleep(5); break;
+        case "level": Say(Level()); break;
+        case "layout": Say(GetKeyboardLayout(0).ToInt64()); break;
+        case "us": case "pinyin": Say(Activate(manager, line == "us")); break;
+        default: return;
+      }
+    }
+  }
+}
+'@
+
+function Build-Callers {
+  $folder = [IO.Path]::Combine([IO.Path]::GetTempPath(), 'cmdime-callers')
+  $null = New-Item -ItemType Directory -Force $folder
+  Set-Content "$folder\caller.cs" $caller_source -Encoding utf8
+  foreach ($level in 'medium', 'high') {
+    $said = & "$env:windir\Microsoft.NET\Framework64\v4.0.30319\csc.exe" /nologo /platform:x64 "/out:$folder\$level.exe" "$folder\caller.cs"
+    if ($LASTEXITCODE -ne 0) { throw "csc.exe: $said" }
+  }
+  $said = icacls "$folder\medium.exe" /setintegritylevel Medium
+  if ($LASTEXITCODE -ne 0) { throw "icacls: $said" }
+  $folder
+}
+function Open-Caller($folder, $level, $habit) {
+  $start = [Diagnostics.ProcessStartInfo]::new("$folder\$level.exe", $habit)
+  $start.RedirectStandardInput = $start.RedirectStandardOutput = $start.CreateNoWindow = $true
+  [Diagnostics.Process]::Start($start)
+}
+function Tell($caller, $line) {
+  $caller.StandardInput.WriteLine($line)
+  $said = $caller.StandardOutput.ReadLine()
+  if (-not $said) { throw "the program that calls ActivateProfile ended at $line" }
+  $said
+}
 #endregion
 
 $layouts = @{ us = 0x04090409; pinyin = 0x08040804 }
@@ -194,10 +284,10 @@ function Is-English($seen) { $seen.inside.layout -eq '0x08040804' -and $seen.ins
 function Switch-By($path, $window, $source) {
   $top = Top $window
   if ([Lab.Native]::GetForegroundWindow() -ne $top) { throw 'the window to switch in is not in front' }
-  $called = $null
   if ($path -in 'profile', 'both') {
-    $called = [Lab.Native]::Activate($source -eq 'us')
-    if ($called -ne 0) { throw ('ActivateProfile gave 0x{0:x8}' -f $called) }
+    if (-not $script:caller) { throw 'no program was found whose call of ActivateProfile switches' }
+    $called = Tell $script:caller $source
+    if ($called -ne '0x00000000') { throw "ActivateProfile gave $called" }
   }
   if ($path -in 'message', 'both') { $null = [Lab.Native]::PostMessageW($top, 0x50, 0, $layouts[$source]) }
   $wanted = '0x{0:x8}' -f $layouts[$source]
@@ -253,6 +343,20 @@ function Type-Probe($window) {
   if ($typed -eq '你好') { 'Chinese' } elseif ($typed -eq 'nihao ') { 'English' } else { throw "the probe gave something else: $typed" }
 }
 
+# Calls ActivateProfile once from a program of this level and habit, and says what that did. Whether it switches is a
+# finding. A program that runs at another level than it should is a fault.
+function Try-Caller($caller, $level) {
+  $is = Tell $caller level
+  if ($is -ne @{ medium = '0x00002000'; high = '0x00003000' }[$level]) { throw "it runs at level $is and not $level" }
+  $null = Begin-In $theirs $true
+  $itself = Tell $caller layout
+  $called = Tell $caller us
+  for ($n = 0; $n -lt 40 -and (Inside $theirs).layout -ne '0x04090409'; $n++) { Pause-For 125 }
+  $front, $behind = (Both $theirs 'after the call'), (Both $other 'after the call')
+  $script:switched = $front.inside.layout -eq '0x04090409'
+  "gave $called, in front $(if ($script:switched) { 'switched' } else { 'NOT switched' }), behind $($behind.inside.layout), itself $itself then $(Tell $caller layout)"
+}
+
 # Asks the input method window to change the mode. The numbers are those that the window itself had in it.
 function Write-Mode($window, $numbers, $commands) {
   $input_window = [Lab.Native]::InputWindowOf((Top $window))
@@ -295,30 +399,60 @@ function Measure-Own {
     foreach ($to in 'English', 'Chinese') {
       $from_english = $to -eq 'Chinese'
       foreach ($commands in @('conversion'), @('open'), @('open', 'conversion')) {
-        Measure-It "write $to, in front, $($commands -join ' and ')" {
-          $null = Begin-In $theirs $from_english
-          Write-Mode $theirs $numbers[$to] $commands
-          $seen = Both $theirs written
-          "says $($seen.inside.mode), types $(Type-Probe $theirs)"
+        for ($time = 1; $time -le $Writes; $time++) {
+          Measure-It "write $to, in front, $($commands -join ' and '), $time" {
+            $null = Begin-In $theirs $from_english
+            Write-Mode $theirs $numbers[$to] $commands
+            $seen = Both $theirs written
+            "says $($seen.inside.mode), types $(Type-Probe $theirs)"
+          }
+          Measure-It "write $to, behind, $($commands -join ' and '), $time" {
+            $null = Begin-In $theirs $from_english
+            $null = Look $other 'in front of it'
+            Write-Mode $theirs $numbers[$to] $commands
+            $behind = Both $theirs written
+            $seen = Look $theirs 'in front again'
+            "says $($behind.inside.mode), in front $($seen.inside.mode), types $(Type-Probe $theirs)"
+          }
         }
-      }
-      Measure-It "write $to, behind, open and conversion" {
-        $null = Begin-In $theirs $from_english
-        $null = Look $other 'in front of it'
-        Write-Mode $theirs $numbers[$to] open, conversion
-        $behind = Both $theirs written
-        $seen = Look $theirs 'in front again'
-        "says $($behind.inside.mode), in front $($seen.inside.mode), types $(Type-Probe $theirs)"
       }
     }
     # What a program would do that remembers the mode of a window.
-    Measure-It 'write back after switching away and back' {
-      $begun = Begin-In $theirs $true
-      $null = Switch-By message $theirs us
-      $lost = Say-Kept (Switch-By message $theirs pinyin)
-      Write-Mode $theirs $begun.inside open, conversion
-      $seen = Both $theirs written
-      "$lost, then says $($seen.inside.mode), types $(Type-Probe $theirs)"
+    foreach ($place in 'in front', 'behind') {
+      for ($time = 1; $time -le $Writes; $time++) {
+        Measure-It "switch away and back, then write back, $place, $time" {
+          $begun = Begin-In $theirs $true
+          $null = Switch-By message $theirs us
+          $lost = Say-Kept (Switch-By message $theirs pinyin)
+          if ($place -eq 'behind') { $null = Look $other 'in front of it' }
+          Write-Mode $theirs $begun.inside open, conversion
+          $seen = Both $theirs written
+          if ($place -eq 'behind') { $null = Look $theirs 'in front again' }
+          "$lost, then says $($seen.inside.mode), types $(Type-Probe $theirs)"
+        }
+      }
+    }
+
+    # From which program the call switches at all. The first is the one most like the tool. Paths profile and both use
+    # the first that switched every time: with one that switches nothing, both would only be the message once more.
+    $script:caller, $script:callers = $null, ''
+    Measure-It 'the programs that call ActivateProfile' { $script:callers = Build-Callers; 'built' }
+    foreach ($kind in @('medium', 'pumps'), @('medium', 'waits'), @('high', 'pumps'), @('high', 'waits')) {
+      $level, $habit = $kind
+      $trying, $good = $(if ($script:callers) { try { Open-Caller $script:callers $level $habit } catch { Out-Host -InputObject "$_" } }), 0
+      for ($time = 1; $time -le $Times; $time++) {
+        $script:switched = $false
+        Measure-It "ActivateProfile from a $level program that $habit, $time" {
+          if (-not $trying) { throw 'there is no such program' }
+          Try-Caller $trying $level
+        }
+        $good += [int] $script:switched
+      }
+      if (-not $script:caller -and $good -eq $Times) {
+        $script:caller = $trying
+        Record @{ cell = $null; step = 'paths profile and both are called from'; level = $level; habit = $habit }
+        "paths profile and both are called from a $level program that $habit"
+      } elseif ($trying) { $trying.StandardInput.WriteLine('quit') }
     }
 
     Measure-It 'no switch, only another window and back' {
@@ -356,7 +490,29 @@ function Measure-Own {
     $null = Switch-By message $other us
   } finally {
     $theirs, $other | ForEach-Object { $_.StandardInput.WriteLine('{"ask":"quit"}') }
+    if ($script:caller) { $script:caller.StandardInput.WriteLine('quit') }
   }
+}
+
+# ---- the tool itself, in parts hosts and restore
+
+$left = "$([IO.Path]::GetTempPath())/cmdime-before-run.json"
+
+function Start-Lab($words, $to) {
+  $run = Start-Process $Lab -ArgumentList $words -PassThru -NoNewWindow -RedirectStandardOutput "$Out/$to.txt"
+  $null = $run.Handle
+  $run
+}
+
+# The tool refuses to begin while the state from before a run that broke off is still to be put back. Nobody uses this
+# desktop, so it is put back here. That this was needed counts, and is noted for whatever comes after it.
+function Put-Back($before) {
+  if (-not (Test-Path $left)) { return }
+  $run = Start-Lab ('restore', '--protocol', $Protocol) "rescue-before-$($before -replace ' ', '-')"
+  $run.WaitForExit()
+  $script:failed++
+  Record @{ cell = $null; step = 'rescued'; before = $before; exit = $run.ExitCode; left_after = (Test-Path $left) }
+  "RESCUED before $($before): lab restore ended with $($run.ExitCode), still to be put back: $(Test-Path $left)"
 }
 
 # ---- part hosts
@@ -365,10 +521,10 @@ function Measure-Own {
 function Measure-Hosts {
   $script:heard = 0
   foreach ($name in 'lab', 'notepad', 'chromium', 'vscode', 'terminal') {
+    Put-Back "the self test in $name"
     Measure-It "read in $name" {
       $words = 'selftest', '--machine', 'runner', '--protocol', $Protocol, '--folder', "$Out/hosts-$name", '--host', $name, '--pair', '"latin>zh"'
-      $run = Start-Process $Lab -ArgumentList $words -PassThru -NoNewWindow -RedirectStandardOutput "$Out/hosts-$name.txt"
-      $null = $run.Handle
+      $run = Start-Lab $words "hosts-$name"
       $asked, $answered, $pairs = 0, 0, @{}
       while (-not $run.HasExited) {
         $top = [Lab.Native]::GetForegroundWindow()
@@ -402,14 +558,6 @@ function Measure-Hosts {
 }
 
 # ---- part restore
-
-$left = "$([IO.Path]::GetTempPath())/cmdime-before-run.json"
-
-function Start-Lab($words, $to) {
-  $run = Start-Process $Lab -ArgumentList $words -PassThru -NoNewWindow -RedirectStandardOutput "$Out/$to.txt"
-  $null = $run.Handle
-  $run
-}
 
 function Start-Run($name, $minutes) {
   Start-Lab ('run', '--machine', 'runner', '--minutes', $minutes, '--cell', 'A-lab', '--protocol', $Protocol, '--selftests', "$Out/selftest", '--attempts', "$Out/$name") "$name-run"
@@ -447,6 +595,7 @@ function Wait-Until($wait_seconds, $wait_for, $wait_until) {
 }
 
 function Measure-Restore {
+  Put-Back 'the self test that a run needs'
   Measure-It 'the self test that a run needs' {
     $test = Start-Lab ('selftest', '--machine', 'runner', '--protocol', $Protocol, '--folder', "$Out/selftest", '--host', 'lab', '--pair', '"latin>zh"') selftest
     $test.WaitForExit()

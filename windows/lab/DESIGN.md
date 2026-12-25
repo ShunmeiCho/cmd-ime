@@ -343,6 +343,13 @@ its look for a person, and there are eight at most.
    tool there. Then nothing is put back, not even from behind, and exit code 5 is never given. In the cloud such a
    run ends with the time limit of its step or job. The file with the state from before is still there.
 
+**A self test that stops, and nobody knows why.** Unlike the points above, this one was seen, twice, in Visual Studio
+Code and in two rehearsals. Once one of ten attempts of the group that begins with the target selected did not read as
+right. Once the run that a focus test interrupts stopped before anything had taken the focus from it, because another
+element than the text of the test document had it. The tool does not write down which one. It stopped and did not pass
+the test, as it should. But then the test window did not come to the front, so the internal modes were not put back, the
+file with the state from before stayed, and every later run of that rehearsal refused to begin.
+
 What the review proposes, as the least that is needed: drop notes only where the tool itself has moved the focus, and
 hand a program that has just been opened straight to the check (1, 2); keep "the work is done" apart from the exit
 code, and allow the event only after work that is done (3 to 5); never inject in `lab restore` (6, 8); let the other
@@ -354,7 +361,11 @@ The job `trial` in `windows.yml` runs the self test and a few attempts of the ce
 build service, with Windows Server and the older Notepad. It is no measurement and its numbers are not
 used. The job `recount` takes what `trial` has kept to another machine, judges every attempt again from its raw
 fields, and compares the counts and the way every run ended with what they have to be. It does not look at how a step
-ended. `trial` answered these questions for its machine, and the self test asks them again on every other:
+ended. A rehearsal has passed when `trial` and `recount` both have; the colour of the whole run says nothing about it.
+Before every step of `trial` that starts runs, `lab restore` puts back what an earlier one left behind. That lets the
+cells that are left have their numbers and makes `trial` fail. It is noted in `rescued.jsonl`, and `recount` marks
+every run that came after it. `trial` answered these questions for its machine, and the self test asks them again on
+every other:
 
 - raw input leaves the device empty for injected keys. If it did not, every run would stop at its first
   key. [A precision touchpad may name no device either][rawheader], which is why the pointer's position is
@@ -386,9 +397,10 @@ Still open:
   window in front, even after a layout was selected there, might lose it to a run;
 - the Notepad of Windows 11, which has tabs and another text control: whether it keeps the test documents
   as tabs, and whether its button to give up a text has the name for programs that the tool looks for;
-- whether the internal mode of a window of another process can be read and put back from outside, and which way to
-  switch leaves it alone. The job `modes` tries that in the cloud, on windows and test documents of the tool only,
-  with `windows/rehearsal/modes.ps1`; the tool itself does nothing of the kind;
+- which way to switch leaves the internal mode of a window behind alone, and whether the mode of another program can be
+  put back from outside. In the cloud it could be read, and in a test window of the tool also be written. The job
+  `modes` tries that there, on windows and test documents of the tool only, with `windows/rehearsal/modes.ps1`; the
+  tool itself does nothing of the kind;
 - whether injected scan codes are treated like those of a real keyboard by every input method. Only a
   person who types the same probe can show that.
 
