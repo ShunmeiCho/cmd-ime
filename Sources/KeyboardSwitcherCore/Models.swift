@@ -1,3 +1,4 @@
+import CmdimeCore
 import Foundation
 
 public struct InputRole: RawRepresentable, Codable, Hashable, Sendable {
@@ -66,13 +67,9 @@ public struct KeyTrigger: Codable, Equatable, Hashable, Sendable {
         self.keyCode = keyCode
         self.keyName = keyName
         self.modifiers = modifiers.sorted()
-        self.modifierSides = Self.validModifierSides(modifierSides, kind: kind, modifiers: modifiers)
-    }
-
-    private static func validModifierSides(
-        _ sides: [Modifier: ModifierSide], kind: TriggerKind, modifiers: [Modifier]
-    ) -> [Modifier: ModifierSide] {
-        sides.filter { kind == .keyPress && modifiers.contains($0.key) && !Modifier.latching.contains($0.key) }
+        self.modifierSides = modifierSides.isEmpty ? [:] : Core.ask(
+            "shortcut.validSides", ["sides": modifierSides, "kind": kind, "modifiers": modifiers], otherwise: modifierSides
+        )
     }
 
     /// The same chord requiring these sides (none for either side).
@@ -113,15 +110,6 @@ public struct BindingAction: Codable, Equatable, Sendable {
 
     public static func toggleSlots(_ first: InputRole, _ second: InputRole, takenFrom: InputRole? = nil) -> BindingAction {
         BindingAction(type: .toggleSlots, roles: [first, second], takenFrom: takenFrom)
-    }
-
-    /// Whether removing the slot `id` leaves this action pointing at nothing.
-    public func names(slot id: InputRole) -> Bool {
-        switch type {
-        case .switchInputSource: role == id
-        case .toggleSlots: roles?.contains(id) ?? false
-        case .sendKey, .disable, .showIndicator: false
-        }
     }
 
     public static func switchInputSource(_ role: InputRole) -> BindingAction {
