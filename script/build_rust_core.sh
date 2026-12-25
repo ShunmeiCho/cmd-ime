@@ -34,9 +34,19 @@ put "$ROOT_DIR/crates/cmdime-ffi/xcframework.plist" "$FRAMEWORK/Info.plist"
 # SwiftPM does not look at the library when it decides what to link, and would leave a program with the old
 # core in it. One that is not there is linked again.
 if [[ $IS_NEW_LIBRARY == 1 ]]; then
+  # Until this is through, the next run has to do it again.
+  trap 'rm -f "$SLICE/libcmdime_ffi.a"' EXIT
   for configuration in debug release; do
     PRODUCTS="$(swift build --package-path "$ROOT_DIR" --configuration "$configuration" --show-bin-path)"
-    rm -rf "${PRODUCTS:?}"/CmdIME "${PRODUCTS:?}"/keyboardctl "${PRODUCTS:?}"/*PackageTests.xctest
+    [[ -d "${PRODUCTS:?SwiftPM names no folder}" ]] || continue
+    # A folder that is a link may be anybody's. Nothing is deleted but what this package has linked itself.
+    PRODUCTS="$(cd "$PRODUCTS" && pwd -P)"
+    if [[ "$PRODUCTS" != "$(cd "$ROOT_DIR" && pwd -P)/.build/"* ]]; then
+      echo "error: SwiftPM builds into $PRODUCTS, which is not in this folder's .build. Delete the CmdIME, keyboardctl and CmdIMEPackageTests.xctest there, and run this again." >&2
+      exit 1
+    fi
+    rm -rf "$PRODUCTS/CmdIME" "$PRODUCTS/keyboardctl" "$PRODUCTS/CmdIMEPackageTests.xctest"
   done
+  trap - EXIT
 fi
 echo "$FRAMEWORK"
