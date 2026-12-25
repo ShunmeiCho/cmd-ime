@@ -1,6 +1,6 @@
-//! Draws the conclusions of the measurement from the archives of its runs, as PROTOCOL.md says in "Which runs count"
-//! and "What the archive may take away". It judges every attempt again with the tool's own rules, begins with what
-//! lab report concludes, and can only turn a conclusion into 测不了.
+//! Draws the conclusions of the measurement from the archive of the one run that counts, as PROTOCOL.md says in "Which
+//! run counts" and "What the archive may take away". It judges every attempt again with the tool's own rules, begins
+//! with what lab report concludes, and can only turn a conclusion into 测不了.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
@@ -19,27 +19,23 @@ use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 
 const USAGE: &str = "\
-conclude [--one] [--out FILE] PROTOCOL ARCHIVE...
+conclude [--out FILE] PROTOCOL ARCHIVE
 
-PROTOCOL  the PROTOCOL.md that the runs were made under
-ARCHIVE   what one run uploaded. All runs of the registered commit that began are given, the first one first. One that
-          is missing before another is noticed. One after the last is not: the public list of runs shows it.
---one     looks at a single run by itself, which may be a rehearsal, and draws no conclusion for the measurement
+PROTOCOL  the PROTOCOL.md that the run was made under
+ARCHIVE   what the run uploaded. There is one run that counts, so there is one archive. A rehearsal can be looked at as
+          well; what is printed says that it counts for nothing.
 --out     writes everything to a file as well, as JSON
 
-Exit codes: 0 every cell has a wide conclusion and all its attempts in some run; 1 something is lacking;
-2 the archives cannot be used.
+Exit codes: 0 every cell has a wide conclusion and all its attempts; 1 something is lacking;
+2 the archive cannot be used.
 ";
 
 const OPEN: &str = "测不了";
-const NOT_DETECTED: &str = "没测到";
-const MOST: usize = 3;
 
 /// What a run writes down about itself before anything else.
 #[derive(Debug, Deserialize, Serialize)]
 struct About {
     what: String,
-    number: String,
     run: String,
     attempt: String,
     machine: String,
@@ -71,12 +67,15 @@ struct Command {
 #[derive(Debug, Serialize)]
 struct Run {
     about: About,
+    /// Only what was started as the measurement does.
+    counts: bool,
     /// Focus tests that failed, or that nobody knows the end of.
     focus: Vec<String>,
     /// Where letters that wait for the commit key did not read the usual way.
     unlike: BTreeMap<String, Vec<String>>,
     after_nothing: Vec<AfterNothing>,
     cells: Vec<Row>,
+    found_but_taken_away: Vec<TakenAway>,
 }
 
 /// An attempt in a new field, right after one in the same window whose keys may still have been on their way.
@@ -105,34 +104,14 @@ struct Scope {
     conclusion: String,
 }
 
-/// A cell over all runs that count.
-#[derive(Debug, Serialize)]
-struct Overall {
-    cell: String,
-    wide: String,
-    strict: String,
-    /// At least one run with a wide conclusion for it lacks no attempt.
-    complete: bool,
-}
-
 /// The tool said 测到了, and it does not stand. It may have happened: what failed is the proof.
 #[derive(Debug, Serialize)]
 struct TakenAway {
-    number: String,
-    run: String,
     cell: String,
     scope: &'static str,
     fail: u32,
     n: u32,
     why: String,
-}
-
-#[derive(Serialize)]
-struct Everything<'a> {
-    cells: &'a [Overall],
-    found_but_taken_away: &'a [TakenAway],
-    next: &'a str,
-    runs: &'a [Run],
 }
 
 fn main() -> ExitCode {
@@ -148,44 +127,20 @@ fn main() -> ExitCode {
 
 /// Whether nothing is lacking.
 fn work(mut args: Vec<String>) -> Result<bool, String> {
-    let one_run = args.first().is_some_and(|arg| arg == "--one");
-    args.drain(..usize::from(one_run));
     let to_file = args.first().is_some_and(|arg| arg == "--out") && args.len() > 1;
     let out = to_file.then(|| args.drain(..2).next_back()).flatten();
     // What an earlier call said must not be taken for what this one says.
     out.as_ref().map(fs::remove_file);
-    if args.len() < 2 || args.iter().any(|arg| arg.starts_with('-')) || (one_run && args.len() > 2) {
-        return Err(USAGE.into());
-    }
-    let protocol = files::protocol(Path::new(&args[0]))?;
-    let look = |folder: &String| look_at(Path::new(folder), &protocol).map_err(|why| format!("{folder}: {why}"));
-    let runs = args[1..].iter().map(look).collect::<Result<Vec<_>, _>>()?;
-
-    let cells = if one_run { Ok(Vec::new()) } else { over_all(&runs) };
-    // Also when nothing is concluded from the runs, what each of them found is listed.
-    let cells = cells.inspect_err(|_| print!("{}", table(&runs, &[], &taken_away(&runs, &[]))))?;
-    let lost = taken_away(&runs, &cells);
-    let next = if one_run { "one run by itself".into() } else { next(&runs, &cells) };
+    let [protocol, archive] = args.as_slice() else { return Err(USAGE.into()) };
+    let run = look_at(Path::new(archive), &files::protocol(Path::new(protocol))?)?;
     if let Some(out) = out {
-        let all = Everything { cells: &cells, found_but_taken_away: &lost, next: &next, runs: &runs };
-        let text = serde_json::to_string_pretty(&all).map_err(|error| error.to_string())? + "\n";
+        let text = serde_json::to_string_pretty(&run).map_err(|error| error.to_string())? + "\n";
         files::replace(Path::new(&out), text.as_bytes())?;
     }
-
-    let mut lacking = Vec::new();
-    if one_run {
-        let rows = &runs[0].cells;
-        lacking.extend(rows.iter().filter(|row| open(&row.wide.conclusion)).map(|row| format!("{}: {OPEN}", row.cell)));
-        lacking.extend(rows.iter().filter(|row| row.missing > 0).map(|row| format!("{}: attempts", row.cell)));
-    } else {
-        lacking.extend(cells.iter().filter(|cell| open(&cell.wide)).map(|cell| format!("{}: {OPEN}", cell.cell)));
-        lacking.extend(cells.iter().filter(|cell| !cell.complete).map(|cell| format!("{}: attempts", cell.cell)));
-    }
-    print!("{}", table(&runs, &cells, &lost));
-    if !one_run {
-        println!("all this holds only if no run began after the last one given");
-    }
-    println!("next: {next}");
+    print!("{}", table(&run));
+    let open = run.cells.iter().filter(|row| open(&row.wide.conclusion)).map(|row| format!("{}: {OPEN}", row.cell));
+    let short = run.cells.iter().filter(|row| row.missing > 0).map(|row| format!("{}: attempts", row.cell));
+    let lacking = open.chain(short).collect::<Vec<_>>();
     println!("lacking: {}", if lacking.is_empty() { "nothing".into() } else { lacking.join(", ") });
     Ok(lacking.is_empty())
 }
@@ -220,7 +175,7 @@ fn raw_files(folder: &Path) -> Result<Vec<PathBuf>, String> {
     Ok(paths)
 }
 
-/// Judges one run again, and takes away what its own archive does not carry.
+/// Judges the run again, and takes away what its archive does not carry.
 fn look_at(folder: &Path, protocol: &Protocol) -> Result<Run, String> {
     let about = json::<About>(&folder.join("run.json"))?;
     if about.protocol != protocol.version {
@@ -230,7 +185,15 @@ fn look_at(folder: &Path, protocol: &Protocol) -> Result<Run, String> {
         return Err(format!("run {} is a re-run, and does not stand in for the run that it repeats", about.run));
     }
     if !folder.join("begun.json").exists() {
-        return Err("it does not say that it began, and then it takes no number and is not given".into());
+        return Err("it does not say that it began, and then it does not count".into());
+    }
+    let counts = about.what == "measurement";
+    if counts && about.commit != about.registered {
+        return Err(format!("run {} is not of the registered commit", about.run));
+    }
+    let mut began = about.earlier.iter().filter(|earlier| earlier.began && earlier.title.ends_with(&about.registered));
+    if let Some(first) = began.next().filter(|_| counts) {
+        return Err(format!("run {} of this commit began before it, and is the one that counts", first.run));
     }
     let tests = files::self_tests(folder)?;
     let exe = json::<Begun>(&folder.join("begun.json"))?.exe;
@@ -287,8 +250,22 @@ fn look_at(folder: &Path, protocol: &Protocol) -> Result<Run, String> {
             strict: scope(cell.strict_fail, cell.strict_n, &cell.strict_conclusion),
         }
     });
-    let cells = cells.collect();
-    Ok(Run { about, focus, unlike, after_nothing, cells })
+    let cells = cells.collect::<Vec<_>>();
+    let found_but_taken_away = taken_away(&cells);
+    Ok(Run { about, counts, focus, unlike, after_nothing, cells, found_but_taken_away })
+}
+
+fn taken_away(cells: &[Row]) -> Vec<TakenAway> {
+    let scopes = cells.iter().flat_map(|row| [(row, "wide", &row.wide), (row, "strict", &row.strict)]);
+    let found = |scope: &Scope| scope.by_the_tool.starts_with(DETECTED) && scope.conclusion != scope.by_the_tool;
+    let lost = scopes.filter(|(.., scope)| found(scope)).map(|(row, name, scope)| TakenAway {
+        cell: row.cell.clone(),
+        scope: name,
+        fail: scope.fail,
+        n: scope.n,
+        why: scope.conclusion.clone(),
+    });
+    lost.collect()
 }
 
 fn hosts(protocol: &Protocol) -> BTreeSet<&str> {
@@ -422,165 +399,37 @@ fn after_nothing(folder: &Path, summary: &Summary) -> Result<Vec<AfterNothing>, 
     Ok(found)
 }
 
-/// The conclusions over all runs that count, once it is certain that these are all of them, and no more than there may be.
-fn over_all(runs: &[Run]) -> Result<Vec<Overall>, String> {
-    let given = runs.iter().map(|run| run.about.run.as_str()).collect::<BTreeSet<_>>();
-    for Run { about, .. } in runs {
-        if about.what != "measurement" {
-            return Err(format!("run {} is a {} and counts for nothing", about.run, about.what));
-        }
-        let of_this =
-            about.earlier.iter().filter(|earlier| earlier.began && earlier.title.ends_with(&about.registered));
-        if let Some(lacking) = of_this.into_iter().find(|earlier| !given.contains(earlier.run.as_str())) {
-            return Err(format!("there is no archive of run {}, {}", lacking.run, lacking.title));
-        }
-    }
-    for (index, run) in runs.iter().enumerate() {
-        let about = &run.about;
-        if about.commit != about.registered || about.commit != runs[0].about.commit {
-            return Err(format!("run {} is not of the registered commit", about.run));
-        }
-        let before = |other: &Run| about.earlier.iter().any(|earlier| earlier.run == other.about.run);
-        let in_order = runs.iter().enumerate().all(|(at, other)| before(other) == (at < index));
-        if about.number != (index + 1).to_string() || index >= MOST || !in_order {
-            return Err("the runs that began are not number 1, 2 and 3 in the order in which they were started".into());
-        }
-        if index > 0 && draw(&runs[..index]).iter().all(|cell| !open(&cell.wide)) {
-            return Err(format!("run {} was started although every cell was concluded before it", about.run));
-        }
-    }
-    Ok(draw(runs))
-}
-
-fn draw(counted: &[Run]) -> Vec<Overall> {
-    let Some(first) = counted.first() else { return Vec::new() };
-    let focus = counted.iter().flat_map(|run| run.focus.iter().map(|why| format!("run {}: {why}", run.about.number)));
-    let focus = focus.collect::<Vec<_>>().join("; ");
-    let cells = first.cells.iter().enumerate().map(|(index, cell)| {
-        let of_cell = || counted.iter().map(|run| (&run.about.number, &run.cells[index]));
-        let over = |scope: fn(&Row) -> &Scope| {
-            let begins = |said: fn(&Scope) -> &String, with: &str| {
-                let of_scope = of_cell().filter(|(_, row)| said(scope(row)).starts_with(with));
-                of_scope.map(|(number, _)| number.as_str()).collect::<Vec<_>>()
-            };
-            let found = begins(|scope| &scope.by_the_tool, DETECTED);
-            if !focus.is_empty() {
-                format!("{OPEN}，焦点自检没过（{focus}）")
-            } else if !begins(|scope| &scope.conclusion, DETECTED).is_empty() {
-                DETECTED.into()
-            } else if !found.is_empty() {
-                // Another run without it does not make up for something that was seen, and may have been there.
-                format!("{OPEN}，第 {} 次运行里工具说过测到了，核数时降掉了", found.join("、"))
-            } else if !begins(|scope| &scope.conclusion, NOT_DETECTED).is_empty() {
-                NOT_DETECTED.into()
-            } else {
-                OPEN.into()
-            }
-        };
-        // The old language came out there, and whether the state said otherwise is not known: it may have.
-        let unknown =
-            of_cell().filter(|(_, row)| row.wide.by_the_tool.starts_with(DETECTED) && open(&row.strict.conclusion));
-        let unknown = unknown.map(|(number, _)| number.as_str()).collect::<Vec<_>>().join("、");
-        let mut strict = over(|row| &row.strict);
-        if strict == NOT_DETECTED && !unknown.is_empty() {
-            strict = format!("{OPEN}，第 {unknown} 次运行里宽测到了，严没有结论");
-        }
-        Overall {
-            cell: cell.cell.clone(),
-            wide: over(|row| &row.wide),
-            strict,
-            complete: of_cell().any(|(_, row)| row.missing == 0 && !open(&row.wide.conclusion)),
-        }
-    });
-    cells.collect()
-}
-
-/// What PROTOCOL.md asks for after these runs. Nobody chooses that.
-fn next(runs: &[Run], cells: &[Overall]) -> String {
-    if runs.iter().any(|run| !run.focus.is_empty()) {
-        return "no further run, a focus test did not pass".into();
-    }
-    match runs.len() {
-        _ if cells.iter().all(|cell| !open(&cell.wide)) => "no further run, every cell is concluded".into(),
-        MOST => format!("no further run, there were {MOST}"),
-        count => format!("run {}", count + 1),
-    }
-}
-
-fn taken_away(runs: &[Run], cells: &[Overall]) -> Vec<TakenAway> {
-    let mut found = Vec::new();
-    for run in runs {
-        for (index, row) in run.cells.iter().enumerate() {
-            let over = cells.get(index);
-            let scopes = [
-                ("wide", &row.wide, over.map(|cell| &cell.wide)),
-                ("strict", &row.strict, over.map(|cell| &cell.strict)),
-            ];
-            for (name, scope, over) in scopes {
-                let said = [Some(&scope.conclusion), over].into_iter().flatten();
-                let why = said.into_iter().find(|said| !said.starts_with(DETECTED));
-                if let Some(why) = why.filter(|_| scope.by_the_tool.starts_with(DETECTED)) {
-                    found.push(TakenAway {
-                        number: run.about.number.clone(),
-                        run: run.about.run.clone(),
-                        cell: row.cell.clone(),
-                        scope: name,
-                        fail: scope.fail,
-                        n: scope.n,
-                        why: why.clone(),
-                    });
-                }
-            }
-        }
-    }
-    found
-}
-
-fn table(runs: &[Run], cells: &[Overall], lost: &[TakenAway]) -> String {
+fn table(run: &Run) -> String {
     let mut text = String::new();
     let mut say = |line: String| writeln!(text, "{line}").unwrap_or_default();
-    for run in runs {
-        let about = &run.about;
-        say(format!("{} {}, run {}", about.what, about.number, about.run));
-        let none = |list: String| if list.is_empty() { "none".into() } else { list };
-        for Earlier { run, title, began } in &about.earlier {
-            say(format!(
-                "  before it, run {run}: {title}{}",
-                if *began { "" } else { "; did not begin and takes no number" }
-            ));
+    let about = &run.about;
+    say(format!("{}, run {}, commit {}", about.what, about.run, about.commit));
+    say(if run.counts { "one machine in the cloud, one run" } else { "NOT A MEASUREMENT, it counts for nothing" }
+        .into());
+    for Earlier { run, title, began } in &about.earlier {
+        say(format!("  before it, run {run}: {title}; {}", if *began { "began" } else { "did not begin" }));
+    }
+    let none = |list: Vec<String>| if list.is_empty() { "none".into() } else { list.join(" | ") };
+    say(format!("  against the focus tests: {}", none(run.focus.clone())));
+    let unlike = run.unlike.iter().map(|(host, why)| format!("{host}: {}", why.join("; ")));
+    say(format!("  letters that waited, not the usual way: {}", none(unlike.collect())));
+    let after = run.after_nothing.iter().map(|row| format!("{} {} after {}", row.cell, row.attempt, row.after));
+    say(format!("  a new field right after nothing: {}", none(after.collect())));
+    for row in &run.cells {
+        let (wide, strict) = (&row.wide, &row.strict);
+        let mut line = format!("  {}: wide {} ({} of {})", row.cell, wide.conclusion, wide.fail, wide.n);
+        line += &format!("; strict {} ({} of {})", strict.conclusion, strict.fail, strict.n);
+        if (&wide.conclusion, &strict.conclusion) != (&wide.by_the_tool, &strict.by_the_tool) {
+            line += &format!("; the tool said {} and {}", wide.by_the_tool, strict.by_the_tool);
         }
-        say(format!("  against the focus tests: {}", none(run.focus.join("; "))));
-        let unlike = run.unlike.iter().map(|(host, why)| format!("{host}: {}", why.join("; ")));
-        say(format!("  letters that waited, not the usual way: {}", none(unlike.collect::<Vec<_>>().join(" | "))));
-        let after = run.after_nothing.iter().map(|row| format!("{} {} after {}", row.cell, row.attempt, row.after));
-        say(format!("  a new field right after nothing: {}", none(after.collect::<Vec<_>>().join(" | "))));
-        for row in &run.cells {
-            let (wide, strict) = (&row.wide, &row.strict);
-            let mut line = format!("  {}: wide {} ({} of {})", row.cell, wide.conclusion, wide.fail, wide.n);
-            line += &format!("; strict {} ({} of {})", strict.conclusion, strict.fail, strict.n);
-            if (&wide.conclusion, &strict.conclusion) != (&wide.by_the_tool, &strict.by_the_tool) {
-                line += &format!("; the tool said {} and {}", wide.by_the_tool, strict.by_the_tool);
-            }
-            if row.missing > 0 {
-                let why = row.why_missing.as_deref().unwrap_or_default();
-                line += &format!("; NOT COMPLETE, {} attempts are missing: {why}", row.missing);
-            }
-            say(line);
+        if row.missing > 0 {
+            let why = row.why_missing.as_deref().unwrap_or_default();
+            line += &format!("; NOT COMPLETE, {} attempts are missing: {why}", row.missing);
         }
+        say(line);
     }
-    if !cells.is_empty() {
-        say("over all runs that count".into());
-        for cell in cells {
-            say(format!("  {}: wide {}; strict {}", cell.cell, cell.wide, cell.strict));
-        }
-    }
-    say("the tool said 测到了, and it was taken away".into());
-    for row in lost {
-        let of = format!("{} of {}", row.fail, row.n);
-        say(format!("  run {} ({}), {}, {}: {of}; {}", row.number, row.run, row.cell, row.scope, row.why));
-    }
-    if lost.is_empty() {
-        say("  none".into());
-    }
+    let lost = run.found_but_taken_away.iter();
+    let lost = lost.map(|row| format!("{}, {}: {} of {}; {}", row.cell, row.scope, row.fail, row.n, row.why));
+    say(format!("the tool said 测到了, and it was taken away: {}", none(lost.collect())));
     text
 }

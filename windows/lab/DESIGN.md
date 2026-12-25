@@ -413,7 +413,7 @@ all of the time that text may take (11).
 ## What the rehearsal showed, and what is open
 
 Two jobs in `windows.yml` measure cells, both on a machine of the build service, with Windows Server and the older
-Notepad. The job `measure` is the measurement. It is started by hand; "Which runs count" in PROTOCOL.md says when, and
+Notepad. The job `measure` is the measurement. It is started by hand; "Which run counts" in PROTOCOL.md says when, and
 what becomes of its numbers. The job `trial` runs with every push and tries out all that a run can meet. It is no
 measurement and its numbers are not used. The job `recount` takes what `trial` has kept to another machine, judges
 every attempt again from its raw fields, and compares the counts and the way every run ended with what they have to

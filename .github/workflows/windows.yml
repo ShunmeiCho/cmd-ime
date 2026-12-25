@@ -2,7 +2,7 @@ name: Windows
 
 # Empty for a push or a pull request, which then have their usual title.
 run-name: >-
-  ${{ inputs.what == 'measurement' && format('MEASUREMENT {0} of at most 3 on the registered commit {1}', inputs.number, inputs.commit)
+  ${{ inputs.what == 'measurement' && format('MEASUREMENT of the registered commit {0}', inputs.commit)
   || inputs.what && format('{0}, started by hand, no measurement', inputs.what) || '' }}
 
 on:
@@ -21,17 +21,13 @@ on:
   workflow_dispatch:
     inputs:
       what:
-        description: What to run. Only a measurement counts, by "Which runs count" in PROTOCOL.md
+        description: What to run. Only a measurement counts, by "Which run counts" in PROTOCOL.md
         type: choice
         options:
           - rehearsal
           - modes
           - rehearsal of the measurement
           - measurement
-      number:
-        description: For a measurement, which one of at most three
-        type: choice
-        options: ["-", "1", "2", "3"]
       commit:
         description: For a measurement, the whole number of the registered commit
         type: string
@@ -494,7 +490,7 @@ jobs:
           if-no-files-found: ignore
           retention-days: 14
 
-  # The measurement. PROTOCOL.md says in "Which runs count" when one may be started and what becomes of its numbers. Its
+  # The measurement. PROTOCOL.md says in "Which run counts" when one may be started and what becomes of its numbers. Its
   # steps are part of what is registered: whoever changes one of them has to register again. The same job can be rehearsed.
   measure:
     name: Measurement on a cloud desktop
@@ -518,14 +514,13 @@ jobs:
       - name: Which run this is
         env:
           WHAT: ${{ inputs.what }}
-          NUMBER: ${{ inputs.number }}
           COMMIT: ${{ inputs.commit }}
           GH_TOKEN: ${{ github.token }}
         run: |
           $null = New-Item -ItemType Directory -Force "$env:FOLDER/attempts"
           $counts = $env:WHAT -ceq 'measurement'
           $version = (((Get-Content $env:PROTOCOL -Raw) -split '(?m)^```(?:json)?\r?$')[1] | ConvertFrom-Json).version
-          # Whoever draws the conclusions needs the archive of every one of these that began; conclude asks for it.
+          # Only the first one of a commit that begins counts, so there is no other after it.
           $list = gh run list --repo $env:GITHUB_REPOSITORY --workflow windows.yml --event workflow_dispatch --limit 200 --json databaseId,displayTitle,status,conclusion
           if ($LASTEXITCODE -ne 0) { 'REFUSED: the runs before this one cannot be listed'; exit 1 }
           $earlier = @($list | ConvertFrom-Json | Where-Object { $_.displayTitle -clike 'MEASUREMENT *' -and "$($_.databaseId)" -ne $env:GITHUB_RUN_ID } |
@@ -536,19 +531,19 @@ jobs:
               $begin = ($jobs | ConvertFrom-Json).jobs.steps | Where-Object { $_.name -ceq 'Begin' -and $_.conclusion -ceq 'success' }
               [ordered]@{ run = "$($_.databaseId)"; title = $_.displayTitle; status = $_.status; conclusion = $_.conclusion; began = [bool]$begin }
             })
-          $next = 1 + @($earlier | Where-Object { $_.began -and $_.title.EndsWith($env:COMMIT) }).Count
+          $first = $earlier | Where-Object { $_.began -and $_.title.EndsWith($env:COMMIT) } | Select-Object -First 1
           $wrong = @(
             if ($counts -and ($earlier | Where-Object { $_.status -ne 'completed' })) { 'the measurement before it has not ended' }
             if ($env:GITHUB_RUN_ATTEMPT -ne '1') { "this is attempt $env:GITHUB_RUN_ATTEMPT of an earlier run" }
-            if ($counts -and ($next -gt 3 -or $env:NUMBER -cne "$next")) { "its number is '$env:NUMBER', and $next would be the next one, of 3" }
+            if ($counts -and $first) { "run $($first.run) of this commit began, and is the one that counts" }
             if ($counts -and $env:COMMIT -cne $env:GITHUB_SHA) { "the registered commit is '$env:COMMIT', and this is $env:GITHUB_SHA" }
           )
           [ordered]@{
-            what = $env:WHAT; number = "$env:NUMBER"; registered = "$env:COMMIT"; commit = $env:GITHUB_SHA; protocol = $version
+            what = $env:WHAT; registered = "$env:COMMIT"; commit = $env:GITHUB_SHA; protocol = $version
             run = $env:GITHUB_RUN_ID; attempt = $env:GITHUB_RUN_ATTEMPT; machine = $env:MACHINE; refused = $wrong; earlier = $earlier
           } | ConvertTo-Json -Depth 4 | Tee-Object "$env:FOLDER/run.json"
           if ($wrong) { "REFUSED: $($wrong -join '; ')"; exit 1 }
-          if ($counts) { "MEASUREMENT $env:NUMBER of at most 3, commit $env:GITHUB_SHA, protocol $version" } else { 'REHEARSAL. Nothing in it counts.' }
+          if ($counts) { "MEASUREMENT, commit $env:GITHUB_SHA, protocol $version" } else { 'REHEARSAL. Nothing in it counts.' }
 
       - *exe
       - *rights
@@ -557,7 +552,7 @@ jobs:
       - *sources
 
       # An input method can be reported as not enabled for some seconds after its language was added. One that is not
-      # there after two minutes keeps the run from beginning, and then it takes no number.
+      # there after two minutes keeps the run from beginning, and then it does not count.
       - name: Look at the machine once its input methods are ready
         run: |
           $sources = (((Get-Content $env:PROTOCOL -Raw) -split '(?m)^```(?:json)?\r?$')[1] | ConvertFrom-Json).sources
@@ -716,9 +711,8 @@ jobs:
           if ($LASTEXITCODE -ne 0) { $failed += 'the report' }
           ./lab.exe report --json --out "$env:FOLDER/summary.json" "$env:FOLDER/attempts" $env:PROTOCOL $env:FOLDER
           if ($LASTEXITCODE -ne 0) { $failed += 'the report with every number' }
-          # This run by itself, and whether attempts are missing. The conclusions over all runs that count are drawn by
-          # the same program from their archives.
-          ./conclude.exe --one --out "$env:FOLDER/conclusions.json" $env:PROTOCOL $env:FOLDER
+          # What is concluded from this run when it is the one that counts, and whether attempts are missing.
+          ./conclude.exe --out "$env:FOLDER/conclusions.json" $env:PROTOCOL $env:FOLDER
           if ($LASTEXITCODE -ne 0) { $failed += 'the conclusions, or attempts are missing' }
           if ($failed) { "NOT PASSED: $($failed -join '; ')"; exit 1 }
 
