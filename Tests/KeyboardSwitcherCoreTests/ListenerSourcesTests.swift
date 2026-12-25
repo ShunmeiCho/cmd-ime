@@ -269,6 +269,8 @@ final class ListenerSourcesTests: XCTestCase {
 
         // Not when the listener starts, though it could in between.
         try begin(listing: withoutJapanese, finding: withoutJapanese + [added])
+        sources.listed += [kana]
+        XCTAssertEqual(try resumeAndPressJapanese(), [kana.id])
         var messages: [String] = []
         switcher.onMessage = { messages.append($0) }
         sources.fails = true
