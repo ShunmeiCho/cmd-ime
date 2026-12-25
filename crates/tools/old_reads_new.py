@@ -8,9 +8,9 @@ config-actual.json comes from `cargo test -p cmdime-core --locked --test config`
 CMD_IME_EVIDENCE_DIR set; every sample with status "ok" carries the text the core wrote. Each such
 text goes, byte for byte, into two files of their own (DIR/<n>-<sample>/old/config.json and
 .../new/config.json, nothing else in either folder). Each keyboardctl runs `--config <its file> show`.
-One `record {...}` line per sample; the script fails (exit 1) when either run exits non-zero, a file
-changes or gains a neighbour, a stderr says the config was unreadable, or the two `show` outputs
-differ. A warning about an unknown binding is expected from an older build and is only recorded.
+One `record {...}` line per sample; the script fails (exit 1) when there is no such sample, either run
+exits non-zero, a file changes or gains a neighbour, a stderr says the config was unreadable, or the two
+`show` outputs differ. A warning about an unknown binding is expected from an older build and is only recorded.
 """
 
 from __future__ import annotations
@@ -125,9 +125,10 @@ def main() -> int:
     line("samples with status ok: %d of %d" % (len(samples), len(actual)))
 
     failed: list[str] = []
-    count_ok = args.expect is None or len(samples) == args.expect
+    # Nothing read is nothing checked, whatever number was expected.
+    count_ok = len(samples) > 0 and args.expect in (None, len(samples))
     if not count_ok:
-        line("mismatch count: expected %d samples with status ok, found %d" % (args.expect, len(samples)))
+        line("mismatch count: expected %s samples with status ok, found %d" % (args.expect or "some", len(samples)))
     for index, (name, written) in enumerate(samples, start=1):
         data = written.encode("utf-8")
         base = os.path.join(work, folder_name(index, name))

@@ -61,6 +61,9 @@ jobs:
           cargo test --locked -p cmdime-core
           echo "END CORE"
 
+      - name: The tools for measuring
+        run: python3 crates/tools/test_tools.py
+
       - name: Build the core
         run: script/build_rust_core.sh
 

@@ -75,6 +75,9 @@ def main():
 
     xctest, xctest_entries = read(args.xctest)
     testing, testing_entries = read(args.swift_testing)
+    for path, cases in ((args.xctest, xctest), (args.swift_testing, testing)):
+        if not cases:
+            sys.exit("{} holds no test; a whole run has some in both files".format(path))
     rows = sorted(xctest) + sorted(testing)
     names = [name for name, _ in rows]
     shared = sorted({n for n, _ in xctest} & {n for n, _ in testing})
