@@ -157,17 +157,31 @@ fn every_recorded_case_comes_out_the_same_or_is_listed() {
 #[test]
 fn every_exception_belongs_to_an_intended_change() {
     let intended = ["B1", "B2", "B3", "B3b", "B4", "T1", "B5", "B5b", "C1", "C3", "C4", "C5", "T2"];
+    let tests = tests();
     for (id, exception) in exceptions() {
         assert!(intended.contains(&exception.number.as_str()), "{id} names {}", exception.number);
-        assert!(!exception.test.is_empty(), "{id} names no test");
+        assert!(tests.contains(&format!("\nfn {}()", exception.test)), "{id} names no test here: {}", exception.test);
     }
+}
+
+/// The text of every test file next to this one.
+fn tests() -> String {
+    let folder = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests");
+    let files = std::fs::read_dir(folder).expect("tests is there").map(|entry| entry.expect("a readable folder").path());
+    files
+        .filter(|path| path.extension().is_some_and(|e| e == "rs"))
+        .map(|path| std::fs::read_to_string(path).expect("a readable test"))
+        .collect()
 }
 
 #[test]
 fn every_recording_says_where_it_comes_from_and_is_whole() {
     let functions: BTreeSet<&str> = cmdime_core::api::names().collect();
+    let recordings = recordings();
+    let names: Vec<&str> = recordings.iter().map(|r| r.name.as_str()).collect();
+    assert_eq!(names, ["gesture", "memory", "recipe", "rules", "shortcut", "slots", "triggers"]);
     let mut ids = BTreeSet::new();
-    for recording in recordings() {
+    for recording in &recordings {
         let name = &recording.name;
         let header = &recording.header;
         assert_eq!(header["count"].as_u64(), Some(recording.cases.len() as u64), "{name} is cut short");
