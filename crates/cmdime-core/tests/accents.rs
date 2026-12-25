@@ -1,10 +1,10 @@
 //! An accented letter comes as one code point or as a letter and a mark, and Swift takes the two for the
-//! same text. So does the core wherever it looks something up by a name, a domain or the start of an id.
+//! same text. So does the core wherever it looks something up by a name, a domain or an id.
 //! Each test repeats the recorded cases it names.
 
 use cmdime_core::api::call;
 use cmdime_core::model::Config;
-use cmdime_core::rules::{ProgramRule, RuleTarget, WebsiteRule};
+use cmdime_core::rules::{AppRule, ProgramRule, RuleTarget, WebsiteRule};
 use serde_json::{Value, json};
 
 const COMPOSED: &str = "caf\u{e9}";
@@ -217,33 +217,53 @@ fn a_settings_file_with_a_rule_written_both_ways_has_it_once() {
 fn a_rule_is_looked_up_whichever_way_it_is_written() {
     for (kept, asked) in BOTH_WAYS {
         let config = Config::default()
+            .setting_app_rule(AppRule::new(kept, RuleTarget::KeepAsIs))
             .setting_program_rule(ProgramRule::new(kept, RuleTarget::KeepAsIs))
             .setting_website_rule(WebsiteRule::new(kept, RuleTarget::KeepAsIs));
-        assert!(config.program_rule(asked).is_some() && config.website_rule(asked).is_some());
+        assert!(config.app_rule(asked).is_some() && config.program_rule(asked).is_some() && config.website_rule(asked).is_some());
     }
 }
 
-/// What is selected when the first look into an app finds something one of the user's rules is for.
-fn restored(kind: &str, app: &str, rules: Value, key: &str) -> Value {
+/// What App Memory restores after each step, with one kind of rule set.
+fn restores(list: &str, rules: Value, mut steps: Vec<Value>) -> Vec<Value> {
     let mut settings = json!({
         "programRules": [], "programRulesPaused": false, "readsHerdrMachinesOverSSH": false, "remembersPerApp": true,
         "restoresAfterPasswordField": true, "rules": [], "slotIDs": ["chinese", "english"], "websiteRules": [],
     });
-    settings[if kind == "browser" { "websiteRules" } else { "programRules" }] = rules;
-    let moment = json!({ "isOwnSwitchPending": false, "isRestorePending": false, "isSecureInputInFrontmostApp": false });
-    let steps = json!([
-        {
-            "event": "appActivated", "app": app, "isRegular": true, "current": "com.example.layout", "moment": moment,
-            "slotOfSource": {}, "surface": { "kind": kind, "pid": 7 },
-        },
-        {
-            "event": "pageRead", "kind": kind, "current": "com.example.layout", "moment": moment, "slotOfSource": {},
-            "reading": { "context": { "kind": "rule", "key": key }, "generation": 1, "pid": 7, "sequence": 1 },
-        },
-    ]);
+    settings[list] = rules;
+    for step in &mut steps {
+        step["moment"] = json!({ "isOwnSwitchPending": false, "isRestorePending": false, "isSecureInputInFrontmostApp": false });
+        step["slotOfSource"] = json!({});
+    }
     let input =
         json!({ "front": "com.example.before", "generation": 0, "ownApp": "dev.example.own", "settings": settings, "steps": steps });
-    ok("memory.replay", input)[1]["restore"].take()
+    ok("memory.replay", input).as_array_mut().unwrap().iter_mut().map(|answer| answer["restore"].take()).collect()
+}
+
+fn comes_to_front(app: &str, current: &str) -> Value {
+    json!({ "event": "appActivated", "app": app, "isRegular": true, "current": current })
+}
+
+fn is_changed_by_hand(source: &str, at: f64) -> Value {
+    json!({ "event": "sourceChanged", "source": source, "at": at })
+}
+
+/// A look into the app in front finds something a rule of this name is for.
+fn is_read(kind: &str, key: &str, generation: i64, sequence: i64) -> Value {
+    let reading = json!({ "context": { "kind": "rule", "key": key }, "generation": generation, "pid": 7, "sequence": sequence });
+    json!({ "event": "pageRead", "kind": kind, "current": "com.example.layout", "reading": reading })
+}
+
+fn has_surface(mut activation: Value, kind: &str) -> Value {
+    activation["surface"] = json!({ "kind": kind, "pid": 7 });
+    activation
+}
+
+/// What is selected when the first look into an app finds something one of the user's rules is for.
+fn restored(kind: &str, app: &str, rules: Value, key: &str) -> Value {
+    let list = if kind == "browser" { "websiteRules" } else { "programRules" };
+    let steps = vec![has_surface(comes_to_front(app, "com.example.layout"), kind), is_read(kind, key, 1, 1)];
+    restores(list, rules, steps)[1].take()
 }
 
 #[test]
@@ -262,6 +282,120 @@ fn the_program_in_front_has_its_rule_whichever_way_it_is_written() {
         let rule = json!({ "name": kept, "kind": "slot", "slot": "english" });
         assert_eq!(restored("terminal", "com.mitchellh.ghostty", json!([rule]), read), json!({ "kind": "selectSlot", "slot": "english" }));
     }
+}
+
+#[test]
+fn a_page_or_program_is_the_same_one_whichever_way_it_is_written() {
+    let nothing = json!({ "kind": "none" });
+    for (first, second) in BOTH_WAYS {
+        // memory-m-0018: a choice by hand starts a new generation, whose first read only records the page.
+        let rules = json!([{ "match": "domain", "domain": first, "subdomains": true, "kind": "slot", "slot": "chinese" }]);
+        let steps = vec![
+            has_surface(comes_to_front("com.apple.Safari", "com.example.layout"), "browser"),
+            is_read("browser", first, 1, 1),
+            is_changed_by_hand("com.example.other", 2.0),
+            is_read("browser", first, 2, 2),
+            is_read("browser", second, 2, 3),
+        ];
+        let restores_there = restores("websiteRules", rules, steps);
+        assert_eq!((&restores_there[1]["slot"], &restores_there[4]), (&json!("chinese"), &nothing), "{first:?}");
+        // memory-m-0013
+        let rules = json!([{ "name": first, "kind": "slot", "slot": "english" }]);
+        let steps = vec![
+            has_surface(comes_to_front("com.mitchellh.ghostty", "com.example.layout"), "terminal"),
+            is_read("terminal", first, 1, 1),
+            is_changed_by_hand("com.example.other", 2.0),
+            is_read("terminal", second, 1, 2),
+        ];
+        let restores_there = restores("programRules", rules, steps);
+        assert_eq!((&restores_there[1]["slot"], &restores_there[3]), (&json!("english"), &nothing), "{first:?}");
+    }
+}
+
+/// An app's own identifier, written these ways.
+fn apps() -> [(String, String); 2] {
+    BOTH_WAYS.map(|(a, b)| (format!("com.example.{a}"), format!("com.example.{b}")))
+}
+
+#[test]
+fn an_app_rule_is_replaced_and_removed_whichever_way_the_app_is_written() {
+    for (kept, given) in apps() {
+        let config = settings("/appRules", json!([{ "app": kept, "kind": "slot", "slot": "english", "rememberInstead": false }]));
+        let rule = json!({ "app": given, "kind": "keepAsIs", "rememberInstead": false });
+        // rules-m-0301, rules-m-0304
+        assert_eq!(rules_after("rules.setApp", json!({ "config": config, "rule": rule }), "appRules"), json!([rule]));
+        // rules-m-0302, rules-m-0305
+        assert_eq!(rules_after("rules.removeApp", json!({ "config": config, "app": given }), "appRules"), json!([]));
+    }
+}
+
+#[test]
+fn an_app_has_its_rule_whichever_way_it_is_written() {
+    for (kept, running) in apps() {
+        let rule = |app: &str, slot: &str| json!({ "app": app, "kind": "slot", "slot": slot, "rememberInstead": false });
+        // memory-m-0014
+        let steps = vec![comes_to_front(&running, "com.example.layout")];
+        assert_eq!(restores("rules", json!([rule(&kept, "chinese")]), steps)[0], json!({ "kind": "selectSlot", "slot": "chinese" }));
+        // rules-m-0303, rules-m-0306, and of two rules for one app the later one.
+        let rules = json!([rule(&running, "chinese"), rule(&kept, "english")]);
+        let settings = json!({ "rules": rules, "remembersPerApp": true, "slotIDs": ["chinese", "english"] });
+        let answer = ok("rules.ofApp", json!({ "app": running, "settings": settings }));
+        assert_eq!((&answer["target"]["slot"], &answer["usesMemory"]), (&json!("english"), &json!(false)));
+    }
+}
+
+#[test]
+fn what_an_app_used_is_remembered_whichever_way_the_app_is_written() {
+    for (first, second) in apps() {
+        // memory-m-0015
+        let mut steps = vec![
+            comes_to_front(&first, "com.example.layout"),
+            is_changed_by_hand("com.example.other", 1.0),
+            comes_to_front("com.example.chat", "com.example.other"),
+            is_changed_by_hand("com.example.layout", 2.0),
+            comes_to_front(&second, "com.example.layout"),
+        ];
+        let put_back = json!({ "kind": "select", "sourceID": "com.example.other" });
+        assert_eq!(restores("rules", json!([]), steps.clone())[4], put_back);
+        // Once forgotten under either name, it has nothing to go back to.
+        let mut forgotten = steps.clone();
+        forgotten.insert(4, json!({ "event": "forget", "app": second }));
+        assert_eq!(restores("rules", json!([]), forgotten)[5], json!({ "kind": "none" }));
+        // What it used last counts, however the app was written that time.
+        steps.extend([
+            is_changed_by_hand("com.example.third", 3.0),
+            comes_to_front("com.example.chat", "com.example.third"),
+            is_changed_by_hand("com.example.layout", 4.0),
+            comes_to_front(&first, "com.example.layout"),
+        ]);
+        assert_eq!(restores("rules", json!([]), steps)[8]["sourceID"], "com.example.third");
+    }
+}
+
+#[test]
+fn a_chosen_source_is_found_whichever_way_it_is_written() {
+    for (chosen, listed) in apps() {
+        let config = settings("/inputSources/chinese", json!({ "preferredIDs": [chosen], "languagePrefixes": [], "nameContains": [] }));
+        let sources = json!([{ "id": listed, "localizedName": "Cafe", "languages": ["fr"], "isSelectCapable": true }]);
+        let input = json!({ "config": config, "slot": "chinese", "sources": sources, "source": chosen });
+        // slots-m-0222
+        assert_eq!(ok("match.find", input.clone()), json!({ "source": listed, "tier": "preferredID", "value": chosen }));
+        // slots-m-0223
+        assert_eq!(ok("match.slotOf", input.clone()), "chinese");
+        assert_eq!(ok("match.explain", input), json!({ "kind": "pinned" }));
+        // slots-m-0224
+        let pinned = ok("match.pin", json!({ "config": config, "slot": "chinese", "source": listed }));
+        let config = if pinned["config"].is_null() { &pinned } else { &pinned["config"] };
+        assert_eq!(config["inputSources"]["chinese"]["preferredIDs"], json!([listed]));
+    }
+}
+
+#[test]
+fn a_word_with_a_mark_on_its_last_letter_is_another_word() {
+    // slots-m-0226: a source called Emoji is not one to type with, this one is.
+    let named = |name: &str| json!({ "id": "com.example.made", "localizedName": name, "languages": ["en"], "isSelectCapable": true });
+    assert_eq!(ok("match.selectable", json!({ "sources": [named("Emoji\u{301}")] })), json!(["com.example.made"]));
+    assert_eq!(ok("match.selectable", json!({ "sources": [named("Emoji")] })), json!([]));
 }
 
 #[test]
