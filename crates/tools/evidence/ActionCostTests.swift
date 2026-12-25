@@ -3,6 +3,13 @@ import Foundation
 import XCTest
 @testable import KeyboardSwitcherCore
 
+#if CORE_IN_RUST
+/// What the app hands new settings to.
+private typealias Taker = InputSourceSwitcher
+#else
+private typealias Taker = EventTapMonitor
+#endif
+
 /// How long the rules take for one thing the user does: the calls the app makes for it, in its order, with nothing
 /// drawn, no key sent and no source selected. Copied into the tests of the tree to measure; the same file compiles
 /// before and after the rules moved to Rust. What each step stands for is named beside it.
@@ -69,7 +76,7 @@ final class ActionCostTests: XCTestCase {
         _ = launchers.recordLook(.other, pressedAt: 1, begunAt: 1, endedAt: 1.001)
         guard let target = sources.first(where: { $0.id == config.preference(for: role).preferredIDs.first }) else { return XCTFail("no source") }
         _ = SwitchActivationPolicy.strategy(for: target)
-        let pending = AppMemoryContext(isOwnSwitchPending: true, triggerPressedAt: 1)
+        let pending = AppMemoryContext(isOwnSwitchPending: true)
         if pending.isTriggerPending {
             let regular = LauncherCatalog.countsAsApp(bundleID: "com.example.app1", isRegularApp: true)
             tracker.triggerConfirmed(sourceID: target.id, actualFrontmostAppID: "com.example.app1", isRegularApp: regular, context: pending, at: 1)
@@ -80,7 +87,7 @@ final class ActionCostTests: XCTestCase {
     }
 
     /// AppModel.commitRecordedTrigger: the check, the change, AppModel.commit and the read back of the file it wrote.
-    private func changeTrigger(_ config: inout SwitcherConfig, _ store: ConfigStore, _ switcher: InputSourceSwitcher, _ tracker: inout AppMemoryTracker, edits: inout Int) throws {
+    private func changeTrigger(_ config: inout SwitcherConfig, _ store: ConfigStore, _ taker: Taker, _ tracker: inout AppMemoryTracker, edits: inout Int) throws {
         edits += 1
         let role = config.slots[2].id
         // Two keys no slot is given on its own.
@@ -92,7 +99,7 @@ final class ActionCostTests: XCTestCase {
         try store.save(next)
         config = next
         _ = InputSourceMatcher.selectableSources(from: sources).filter { next.sourceUsage(of: $0, among: sources) == .available }
-        switcher.updateConfig(next)
+        taker.updateConfig(next)
         _ = slot(of: Self.abc, next)
         let settings = AppActivationSettings(config: next)
         if settings.isAnythingOn { _ = tracker.update(settings: settings) }
@@ -154,14 +161,14 @@ final class ActionCostTests: XCTestCase {
     }
 
     /// The settings window coming up: drawn twice, the drafts of the triggers, and AppModel.refreshSources.
-    private func openSettings(_ config: SwitcherConfig, _ switcher: InputSourceSwitcher) {
+    private func openSettings(_ config: SwitcherConfig, _ taker: Taker) {
         slotsPage(config)
         for slot in config.slots { _ = trigger(for: slot.id, config) }
         guideStep(config)
         let found = InputSourceMatcher.uniqueByID(sources)
         _ = InputSourceMatcher.newSelectableSources(previous: sources, current: found)
         _ = InputSourceMatcher.selectableSources(from: found).filter { config.sourceUsage(of: $0, among: found) == .available }
-        switcher.updateConfig(config, sources: found)
+        taker.updateConfig(config, sources: found)
         _ = slot(of: Self.abc, config)
         slotsPage(config)
     }
@@ -217,22 +224,24 @@ final class ActionCostTests: XCTestCase {
             let store = ConfigStore(url: folder.appendingPathComponent("config.json"))
             _ = try store.loadOrDefault()
             try store.save(config)
-            #if os(macOS)
-            let switcher = InputSourceSwitcher(config: config, inputSources: Sources(sources), postKana: nil)
-            // Never started: it has no tap and only takes the bindings, as the app's does.
-            let monitor = EventTapMonitor(switcher: switcher)
+            // The listener is never started: it has no tap and only takes the bindings, as the app's does.
+            #if CMDIME_COUNT_ONLY
+            let taker = InputSourceSwitcher(config, sources)
+            #elseif CORE_IN_RUST
+            let taker = InputSourceSwitcher(config: config, inputSources: Sources(sources), postKana: nil)
+            let monitor = EventTapMonitor(switcher: taker)
             defer { withExtendedLifetime(monitor) {} }
             #else
-            let switcher = InputSourceSwitcher(config, sources)
+            let taker = EventTapMonitor(config: config, inputSources: Sources(sources))
             #endif
             var edited = config
             var edits = 0
             memory = tracker()
             try report("change-trigger", rules: rules) { _ in
-                try changeTrigger(&edited, store, switcher, &memory, edits: &edits)
+                try changeTrigger(&edited, store, taker, &memory, edits: &edits)
             }
             report("slots-page-drawn", rules: rules) { _ in slotsPage(config) }
-            report("settings-opened", rules: rules) { _ in openSettings(config, switcher) }
+            report("settings-opened", rules: rules) { _ in openSettings(config, taker) }
             XCTAssertNotNil(config.slot(japanese))
         }
     }

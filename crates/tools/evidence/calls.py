@@ -51,12 +51,14 @@ def prepare(version, args):
         sys.exit("%s: what is measured was changed:\n%s" % (tree, changed))
     if version.has_core:
         must(["bash", "script/build_rust_core.sh"], tree)
-    must(BUILD + version.flags, tree)
+    # The app hands its settings to another type since the rules moved; the test asks for the one there is.
+    version.calls_flags = version.flags + (["-Xswiftc", "-DCORE_IN_RUST"] if version.has_core else [])
+    must(BUILD + version.calls_flags, tree)
     version.calls = tree
 
 
 def play(version):
-    code, out = run(PLAY + version.flags, version.calls, {}, 900)
+    code, out = run(PLAY + version.calls_flags, version.calls, {}, 900)
     found = {"%s rules=%s" % (name, rules): [float(p50), float(p95), float(top)] for rules, name, p50, p95, top in LINE.findall(out)}
     if code or len(found) != EXPECTED:
         sys.exit("%s: %d of %d numbers came out (%d):\n%s" % (version.name, len(found), EXPECTED, code, out[-4000:]))
