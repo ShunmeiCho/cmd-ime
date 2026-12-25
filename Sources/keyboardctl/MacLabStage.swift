@@ -3,6 +3,46 @@ import AppKit
 import Foundation
 import KeyboardSwitcherCore
 
+/// The short-lived process the lab selects from, rather than this one.
+///
+/// Measured 2026-09-20: when the process that then synthesises the keystrokes is also the one
+/// that called TISSelectInputSource, WeType took every letter as committed latin (3 of 3),
+/// while the same selection made by a separate process composed every time (3 of 3). A lab
+/// that selected in-process would therefore report a failure of its own making.
+///
+/// The child only selects. It sends no key of its own, because nothing in it checks the focus.
+enum LabChild {
+    /// How long the child may take to see its selection arrive. It ends as soon as it does; what it waits by
+    /// itself is short, and a run must not stop because a Mac was slow once.
+    private static let confirmMs = 1000
+
+    /// The file this process runs. `CommandLine.arguments[0]` is only what was typed: found through PATH it has
+    /// no folder, and would name a file in the current one.
+    static func ownPath() -> String? {
+        // PROC_PIDPATHINFO_MAXSIZE, which Swift does not import.
+        var path = [CChar](repeating: 0, count: 4 * Int(MAXPATHLEN))
+        guard proc_pidpath(getpid(), &path, UInt32(path.count)) > 0 else { return nil }
+        return String(decoding: path.prefix { $0 != 0 }.map { UInt8(bitPattern: $0) }, as: UTF8.self)
+    }
+
+    static func select(_ sourceID: String, with executable: String?) throws {
+        func stop(_ reason: String) -> LabStop { .notSelected(source: sourceID, reason: reason) }
+        guard let executable else { throw stop("keyboardctl did not find its own file.") }
+        let child = Process()
+        child.executableURL = URL(fileURLWithPath: executable)
+        child.arguments = SourceCommandPolicy.selectOnlyArguments(id: sourceID) + [String(confirmMs)]
+        do {
+            try child.run()
+        } catch {
+            throw stop("\(executable) did not start: \(error.localizedDescription)")
+        }
+        child.waitUntilExit()
+        guard child.terminationReason == .exit, child.terminationStatus == 0 else {
+            throw stop("\(executable) ended with \(child.terminationReason == .exit ? "code" : "signal") \(child.terminationStatus).")
+        }
+    }
+}
+
 /// Sources and apps for the reliability lab, on the machine it runs on.
 struct MacLabStage: LabStage {
     let clientBundleID: String
@@ -12,20 +52,8 @@ struct MacLabStage: LabStage {
         self.clientBundleID = clientBundleID
     }
 
-    /// Selects from a short-lived child process rather than this one.
-    ///
-    /// Measured 2026-09-20: when the process that then synthesises the keystrokes is also the one
-    /// that called TISSelectInputSource, WeType took every letter as committed latin (3 of 3),
-    /// while the same selection made by a separate process composed every time (3 of 3). A lab
-    /// that selected in-process would therefore report a failure of its own making.
-    ///
-    /// The child only selects. It sends no key of its own, because nothing in it checks the focus.
-    func select(_ sourceID: String) {
-        let child = Process()
-        child.executableURL = URL(fileURLWithPath: CommandLine.arguments[0])
-        child.arguments = SourceCommandPolicy.selectOnlyArguments(id: sourceID)
-        try? child.run()
-        child.waitUntilExit()
+    func select(_ sourceID: String) throws {
+        try LabChild.select(sourceID, with: LabChild.ownPath())
     }
 
     func currentSource() -> InputSourceInfo? {

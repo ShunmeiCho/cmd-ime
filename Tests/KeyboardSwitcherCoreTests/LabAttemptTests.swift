@@ -30,6 +30,8 @@ final class LabAttemptTests: XCTestCase {
         var source = Source.abc
         /// Selecting changes nothing, as when the client does not follow the menu bar.
         var ignoresSelections = false
+        /// The process that selects fails once this many selections went well.
+        var selectionsBeforeFailure = Int.max
         private let field = Field()
         private let document: URL
         private var composing = ""
@@ -94,7 +96,10 @@ final class LabAttemptTests: XCTestCase {
             composing = ""
         }
 
-        func select(_ sourceID: String) {
+        func select(_ sourceID: String) throws {
+            guard selections.count < selectionsBeforeFailure else {
+                throw LabStop.notSelected(source: sourceID, reason: "it ended with code 3.")
+            }
             selections.append(sourceID)
             if !ignoresSelections { source = sourceID }
         }
@@ -119,17 +124,22 @@ final class LabAttemptTests: XCTestCase {
         return mac
     }
 
+    private func session(
+        on mac: FakeMac, config: SwitcherConfig = .default, _ change: (inout LabOptions) -> Void = { _ in }
+    ) throws -> LabSession {
+        var options = LabOptions()
+        options.attempts = 1
+        change(&options)
+        return LabSession(
+            config: config, sources: sources, options: options, typist: try LabTypist(confirming: draft, on: mac), stage: mac
+        )
+    }
+
     /// One attempt at a slot.
     private func attempt(
         _ role: InputRole, on mac: FakeMac, config: SwitcherConfig = .default, _ change: (inout LabOptions) -> Void = { _ in }
     ) throws -> LabSlotResult {
-        var options = LabOptions()
-        options.attempts = 1
-        change(&options)
-        let session = LabSession(
-            config: config, sources: sources, options: options, typist: try LabTypist(confirming: draft, on: mac), stage: mac
-        )
-        return try XCTUnwrap(try session.run(try XCTUnwrap(config.slot(role))))
+        try XCTUnwrap(try session(on: mac, config: config, change).run(try XCTUnwrap(config.slot(role))))
     }
 
     private func record(
@@ -236,6 +246,22 @@ final class LabAttemptTests: XCTestCase {
 
         guard case .void? = result.verdicts.first else { return XCTFail("\(result.verdicts)") }
         XCTAssertFalse(result.isJudged)
+    }
+
+    func testASelectionThatFailedStopsTheRun() throws {
+        let slot = try XCTUnwrap(SwitcherConfig.default.slot(.chinese))
+        let atTheStart = mac(.default)
+        atTheStart.selectionsBeforeFailure = 0
+        let stop = LabStop.notSelected(source: Source.abc, reason: "it ended with code 3.")
+        XCTAssertThrowsError(try session(on: atTheStart).run(slot)) { XCTAssertEqual($0 as? LabStop, stop) }
+        XCTAssertFalse(atTheStart.events.contains { $0.kind == .modifier }, "no trigger after a failed selection")
+
+        let inTheOtherApp = mac(.default)
+        inTheOtherApp.selectionsBeforeFailure = 1
+        XCTAssertThrowsError(try session(on: inTheOtherApp) { $0.awayBundleID = "com.example.other" }.run(slot)) {
+            XCTAssertEqual($0 as? LabStop, stop)
+        }
+        XCTAssertTrue(inTheOtherApp.events.contains { $0.kind == .modifier })
     }
 
     func testAnAttemptIsOneLineOfJSONWithEveryKey() throws {

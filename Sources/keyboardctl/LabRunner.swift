@@ -58,9 +58,13 @@ struct LabRunner {
         do {
             report(try measure(), json: json)
         } catch let stop as LabStop {
-            fputs("error: \(stop.message(client: clientName))\n", stderr)
-            exit(stop.exitCode)
+            Self.end(on: stop, client: clientName)
         }
+    }
+
+    static func end(on stop: LabStop, client: String) -> Never {
+        fputs("error: \(stop.message(client: client))\n", stderr)
+        exit(stop.exitCode)
     }
 
     private func measure() throws -> [LabSlotResult] {
