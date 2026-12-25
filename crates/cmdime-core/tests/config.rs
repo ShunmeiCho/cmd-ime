@@ -311,6 +311,38 @@ fn a_save_that_keeps_what_does_not_read_is_no_change_from_outside() {
     }
 }
 
+/// What someone else took out of the file does not come back with the next save, even when the program
+/// that saves still has it from the last time it read the file.
+#[test]
+fn a_save_does_not_bring_back_what_was_taken_out_of_the_file() {
+    let plain = Config::default().write();
+    let mut full = plain.clone();
+    full["launcherDefault"] = json!({ "kind": "future" });
+    full["future"] = json!(1);
+    full["slots"][0]["future"] = json!(1);
+    full["bindings"][0]["future"] = json!(1);
+    full["bindings"][0]["trigger"]["future"] = json!(1);
+    full["inputSources"]["english"]["future"] = json!(1);
+    full["switchIndicatorBehavior"]["future"] = json!(1);
+    for list in ["bindings", "appRules", "websiteRules", "programRules"] {
+        let mut entries = full.get(list).and_then(Value::as_array).cloned().unwrap_or_default();
+        entries.push(json!({ "future": 1 }));
+        full[list] = Value::Array(entries);
+    }
+    let (held, unread) = store::read(full.to_string().as_bytes()).unwrap();
+    assert_eq!(unread, 1);
+    let (text, _) = store::save(&held, Some(plain.to_string().as_bytes()));
+    assert!(!text.contains("future"), "{text}");
+    let (text, _) = store::save(&held, Some(full.to_string().as_bytes()));
+    assert!(same(&serde_json::from_str(&text).unwrap(), &full), "{text}");
+    // A binding moved to another trigger is not in the file yet, and keeps what it came with.
+    let mut moved = held;
+    moved.bindings[0].trigger.key_code += 100;
+    let (text, _) = store::save(&moved, Some(full.to_string().as_bytes()));
+    full["bindings"][0]["trigger"]["keyCode"] = json!(moved.bindings[0].trigger.key_code);
+    assert!(same(&serde_json::from_str(&text).unwrap(), &full), "{text}");
+}
+
 #[test]
 fn numbers_compare_to_the_last_digit() {
     let same = |a: &str, b: &str| same(&serde_json::from_str(a).unwrap(), &serde_json::from_str(b).unwrap());
