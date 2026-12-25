@@ -20,7 +20,7 @@ public struct AppMemoryContext: Equatable, Encodable, Sendable {
     /// A switch the user asked for with a trigger is still in flight. An app coming to the front
     /// meanwhile must not start an automatic switch: it would supersede the trigger.
     public var isTriggerPending: Bool {
-        Core.ask("memory.isTriggerPending", ["moment": self])
+        Core.ask("memory.isTriggerPending", ["moment": self], otherwise: isOwnSwitchPending)
     }
 
     public init(
@@ -150,6 +150,20 @@ public struct AppMemoryTracker: Equatable, Sendable {
         let view: View
         /// The sources whose slot the next event may need, besides the one selected then.
         let comparedSources: Set<String>
+
+        private enum CodingKeys: CodingKey {
+            case state, view, comparedSources
+        }
+
+        /// Remembers nothing and has nothing to select.
+        init(following front: String?, _ generation: Int) {
+            state = ""
+            view = View(
+                front: front, generation: generation, remembered: [:], website: nil, program: nil,
+                isHolding: false, awaitsSecureInputEnd: false, panelOpenedAfter: nil
+            )
+            comparedSources = []
+        }
     }
 
     private struct Surface: Encodable {
@@ -197,7 +211,7 @@ public struct AppMemoryTracker: Equatable, Sendable {
             "surface": Surface(browserPID: frontBrowserPID, terminalPID: frontTerminalPID),
             "generation": activationGeneration,
             "settings": settings,
-        ])
+        ], otherwise: Held(following: frontmostAppID, activationGeneration))
     }
 
     public var frontmostAppID: String? {
@@ -473,7 +487,9 @@ public struct AppMemoryTracker: Equatable, Sendable {
                 held = try Held(from: decoder)
             }
         }
-        let step = Core.ask("memory.step", input.with("event", event).with("state", held.state), as: Step.self)
+        guard let step = Core.ask("memory.step", input.with("event", event).with("state", held.state), as: Step?.self) else {
+            return .none
+        }
         held = step.held
         return step.restore
     }

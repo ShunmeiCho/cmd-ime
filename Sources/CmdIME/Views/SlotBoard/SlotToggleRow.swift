@@ -187,7 +187,7 @@ struct SlotToggleRow: View {
         do {
             _ = try model.config.replacingToggleBinding(with: candidate, slots: pair[0], pair[1])
             return nil
-        } catch .conflictingBinding(let binding) {
+        } catch ToggleBindingError.conflictingBinding(let binding) {
             return model.config.ownerDescription(of: binding)
         } catch {
             return nil

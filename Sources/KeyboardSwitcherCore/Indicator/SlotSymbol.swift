@@ -147,7 +147,7 @@ public enum SlotSymbolResolver {
 
 public extension SwitcherConfig {
     /// Sets or clears (nil or blank) the slot's symbol override.
-    func settingSlotSymbol(_ symbol: String?, for id: InputRole) throws(SlotError) -> SwitcherConfig {
+    func settingSlotSymbol(_ symbol: String?, for id: InputRole) throws -> SwitcherConfig {
         try changed(by: "slots.symbol", ["slot": id, "symbol": symbol], orThrow: SlotError.self)
     }
 }

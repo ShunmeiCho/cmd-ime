@@ -61,7 +61,7 @@ public struct ConfigStore: Sendable {
     /// Based on the on-disk shape, not its version: old binaries can drop `slots`.
     public var needsSlotsMigration: Bool {
         guard let fileData else { return false }
-        return SettingsFile.text(for: .default, over: fileData).backup == .beforeSlots
+        return (try? SettingsFile.text(for: .default, over: fileData))?.backup == .beforeSlots
     }
 
     /// The settings as they are on disk, before any migration.
@@ -69,7 +69,7 @@ public struct ConfigStore: Sendable {
         let data = try Data(contentsOf: url)
         do {
             return try SettingsFile.read(data)
-        } catch {
+        } catch let error as SettingsFile.Unreadable {
             throw ConfigStoreError.unreadable(url, reason: Self.oneLine(error.reason))
         }
     }
@@ -85,8 +85,17 @@ public struct ConfigStore: Sendable {
     ///   `<name>.corrupt.<uuid>` backup,
     ///   returns `.default`, and reports the backup URL so the caller can surface it.
     ///   A file existed, so this is no first run: the setup guide stays finished.
+    /// - The core fails, which says nothing about the file: throws and leaves the file, with a copy beside it
+    ///   in case the caller goes on with other settings and saves those.
     public func loadOrRecover() throws -> ConfigLoadResult {
-        switch SettingsFile.open(fileData) {
+        let opened: SettingsFile.Opened
+        do {
+            opened = try SettingsFile.open(fileData)
+        } catch {
+            _ = try backUpBeforeReset()
+            throw error
+        }
+        switch opened {
         case let .firstRun(config):
             return ConfigLoadResult(config: config, recoveredBackupURL: nil, isFirstRun: true)
         case let .loaded(config, migratedFrom):
@@ -116,7 +125,7 @@ public struct ConfigStore: Sendable {
         } catch {
             throw ConfigStoreError.unreadable(url, reason: Self.oneLine(error.localizedDescription))
         }
-        switch SettingsFile.open(data) {
+        switch try SettingsFile.open(data) {
         case let .loaded(config, migratedFrom):
             return ConfigLoadResult(config: config, recoveredBackupURL: nil, migratedFromVersion: migratedFrom)
         case let .unreadable(reason, _):
@@ -177,7 +186,7 @@ public struct ConfigStore: Sendable {
             at: url.deletingLastPathComponent(),
             withIntermediateDirectories: true
         )
-        let file = SettingsFile.text(for: config, over: fileData)
+        let file = try SettingsFile.text(for: config, over: fileData)
         var createdBackupURL: URL?
         switch file.backup {
         case .beforeSlots:

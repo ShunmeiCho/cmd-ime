@@ -36,7 +36,11 @@ public enum Core {
         file: Data? = nil,
         as output: Output.Type = Output.self
     ) throws -> Output {
-        let answer = answer(to: name, input: input, file: file)
+        try read(answer(to: name, input: input, file: file))
+    }
+
+    /// The result in an answer as the core gave it.
+    public static func read<Output: Decodable>(_ answer: Data, as output: Output.Type = Output.self) throws -> Output {
         do {
             return try JSONDecoder().decode(Answer<Output>.self, from: answer).value
         } catch let failure as Failure {

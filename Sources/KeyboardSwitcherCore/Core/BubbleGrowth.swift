@@ -28,13 +28,13 @@ public enum AdaptiveBubbleLayout {
         let theme = IndicatorBubbleResolver.resolvedTheme(id: themeID, in: themes).theme
         return Core.plain("layout.isAdaptive", [
             "archetype": theme.archetype, "expandsWhileSwitching": theme.expandsWhileSwitching,
-        ]).isTrue
+        ]).isTrue(otherwise: false)
     }
 
     public static func archetype(for theme: IndicatorTheme, occasion: Occasion) -> BubbleArchetype {
         Core.plain("layout.archetype", [
             "archetype": theme.archetype, "expandsWhileSwitching": theme.expandsWhileSwitching, "occasion": occasion.name,
-        ]).word()
+        ]).word(otherwise: theme.archetype)
     }
 }
 
@@ -93,7 +93,7 @@ public enum AdaptiveExpansion {
             let moment = Core.plain("layout.growthMoment", ["time": time, "maxDistance": maxDistance]).fields
             self.time = Exact(time)
             self.maxDistance = maxDistance
-            isFinished = moment["isFinished"].isTrue
+            isFinished = moment["isFinished"].isTrue(otherwise: true)
             progress = moment["progress"].number
             arrivals = (0..<max(maxDistance + 1, 0)).map { distance in
                 Arrival(reveal: Exact(moment["reveal\(distance)"].number), scale: moment["scale\(distance)"].number)

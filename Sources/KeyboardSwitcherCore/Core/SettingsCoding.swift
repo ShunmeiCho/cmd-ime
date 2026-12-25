@@ -87,7 +87,7 @@ extension SwitcherConfig: Codable {
     public init(from decoder: any Decoder) throws {
         do {
             let input: CoreInput = ["config": try JSONValue(from: decoder), "knownOnly": true]
-            self = try Core.call("config.read", json: input.json, as: SettingsFile.Answer.self).settings()
+            self = try Core.read(Core.reply(to: "config.read", input.json), as: SettingsFile.Answer.self).settings()
         } catch let error as CoreError {
             let reason = error.about(as: String.self) ?? error.kind
             throw DecodingError.dataCorrupted(.init(codingPath: decoder.codingPath, debugDescription: reason))
@@ -98,7 +98,8 @@ extension SwitcherConfig: Codable {
         struct Written: Decodable {
             let config: JSONValue
         }
-        try ask("config.read", as: Written.self).config.encode(to: encoder)
+        let input: CoreInput = ["config": Settings(config: self)]
+        try Core.askOrThrow("config.read", input, as: Written.self).config.encode(to: encoder)
     }
 }
 

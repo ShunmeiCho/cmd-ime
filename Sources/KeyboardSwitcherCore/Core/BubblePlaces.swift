@@ -16,9 +16,9 @@ public struct BubblePlacement: Equatable, Sendable {
     /// AppKit uses a bottom-left origin at that display's bottom-left corner. Only the primary
     /// display's height converts between them, whichever display the rect is on.
     public static func appKitRect(fromAccessibility rect: Rect, primaryDisplayHeight: Double) -> Rect {
-        Rect(Core.plain("layout.fromAccessibility", [
+        Core.plain("layout.fromAccessibility", [
             "rect": rect.numbers, "primaryDisplayHeight": primaryDisplayHeight,
-        ]))
+        ]).ifAny.map(Rect.init) ?? rect
     }
 
     public struct Rect: Equatable, Sendable {
@@ -68,7 +68,9 @@ public struct BubblePlacement: Equatable, Sendable {
             "caret": caret?.numbers, "pointerX": pointerX, "pointerY": pointerY,
             "bubble": bubble, "visible": visible.numbers,
         ]).fields
-        return BubblePlacement(originX: place["x"].number, originY: place["y"].number, anchor: place["anchor"].word())
+        return BubblePlacement(
+            originX: place["x"].number, originY: place["y"].number, anchor: place["anchor"].word(otherwise: .bottomLeading)
+        )
     }
 
     /// A re-trigger while the bubble is showing: the new size grows from the anchor
@@ -81,9 +83,9 @@ public struct BubblePlacement: Equatable, Sendable {
         visible: Rect
     ) -> Rect {
         let size: CoreNumbers = ["width": width, "height": height]
-        return Rect(Core.plain("layout.resize", [
+        return Core.plain("layout.resize", [
             "old": old.numbers, "anchor": anchor, "size": size, "visible": visible.numbers,
-        ]))
+        ]).ifAny.map(Rect.init) ?? old
     }
 }
 
@@ -121,7 +123,7 @@ public enum CaretNeighbor {
 
     /// A zero-width caret rect at the character's trailing or leading edge, as tall as the character.
     public static func caret(fromCharacter rect: Rect, side: Side) -> Rect {
-        Rect(Core.plain("layout.caretBeside", ["rect": rect.numbers, "side": side]))
+        Core.plain("layout.caretBeside", ["rect": rect.numbers, "side": side]).ifAny.map(Rect.init) ?? rect
     }
 
     /// What asking about one side gave.
@@ -176,6 +178,6 @@ public enum CaretNeighbor {
 
     /// Text with nothing visible in it: an empty Electron editor can report itself as one newline (Slack).
     public static func isBlank(_ text: String?) -> Bool {
-        Core.ask("layout.isBlank", ["text": text])
+        Core.ask("layout.isBlank", ["text": text], otherwise: false)
     }
 }

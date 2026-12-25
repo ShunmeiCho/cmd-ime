@@ -1,5 +1,8 @@
 import CmdimeCore
 import Foundation
+#if canImport(os)
+import os
+#endif
 
 /// What a call to the core takes: values by name. One that is nil counts as left out.
 struct CoreInput: ExpressibleByDictionaryLiteral {
@@ -54,8 +57,45 @@ struct CoreInput: ExpressibleByDictionaryLiteral {
         do {
             return try encoder.encode(value)
         } catch {
-            fatalError("cannot write \(type(of: value)) for the core")
+            // The core refuses it, and that is the fault the caller hears of.
+            return Data("null".utf8)
         }
+    }
+}
+
+/// The core gave no answer where it always has one, because this build has a fault. Whoever asked changes
+/// nothing, and the app goes on.
+public struct CoreFault: Error, Equatable, LocalizedError, Sendable {
+    let function: String
+    let reason: String
+
+    public var errorDescription: String? {
+        CoreLocalization.text("CmdIME ran into an internal error (%@). Nothing was changed.", "\(function): \(reason)")
+    }
+}
+
+enum CoreFaults {
+    #if DEBUG
+    /// Answers in the core's place, in a test of what happens when that fails.
+    @TaskLocal static var standIn: (@Sendable (_ function: String) -> Data?)?
+    #endif
+
+    /// Notes a fault. A build for development stops at it, so that none hides behind the answer that stands in.
+    @discardableResult
+    static func report(_ function: String, _ reason: String) -> CoreFault {
+        let fault = CoreFault(function: function, reason: reason)
+        #if canImport(os)
+        Logger(subsystem: Bundle.main.bundleIdentifier ?? "keyboardctl", category: "core")
+            .fault("the core did not answer \(function, privacy: .public): \(reason, privacy: .public)")
+        #endif
+        #if DEBUG
+        assert(standIn != nil, "the core did not answer \(function): \(reason)")
+        #endif
+        return fault
+    }
+
+    static func report(_ function: String, _ error: any Error) -> CoreFault {
+        report(function, (error as? CoreError)?.kind ?? "wrong shape")
     }
 }
 
@@ -64,27 +104,62 @@ protocol CoreRefusal: Error {
     init?(_ error: CoreError)
 }
 
+/// An answer that can say nothing at all, which stands in for it when the core fails.
+protocol CanBeNothing {
+    static var nothing: Self { get }
+}
+
+extension Optional: CanBeNothing {
+    static var nothing: Wrapped? { nil }
+}
+
+extension Array: CanBeNothing {
+    static var nothing: [Element] { [] }
+}
+
 extension Core {
-    /// For what the core always has an answer to. None coming back is a fault in this build.
-    static func ask<Output: Decodable>(_ name: String, _ input: CoreInput = [:], file: Data? = nil,
-                                       as output: Output.Type = Output.self) -> Output {
+    static func reply(to name: String, _ input: Data, file: Data? = nil) -> Data {
+        #if DEBUG
+        if let answer = CoreFaults.standIn?(name) { return answer }
+        #endif
+        return answer(to: name, input: input, file: file)
+    }
+
+    /// For what somebody waits for, who has to hear when there is no answer.
+    static func askOrThrow<Output: Decodable>(_ name: String, _ input: CoreInput = [:], file: Data? = nil,
+                                              as output: Output.Type = Output.self) throws(CoreFault) -> Output {
         do {
-            return try call(name, json: input.json, file: file)
+            return try read(reply(to: name, input.json, file: file))
         } catch {
-            fatalError("the core did not answer \(name): \((error as? CoreError)?.kind ?? "wrong shape")")
+            throw CoreFaults.report(name, error)
         }
     }
 
-    /// For what the core can refuse.
+    /// For the rest, with what stands in for an answer: whatever has the app do nothing.
+    static func ask<Output: Decodable>(_ name: String, _ input: CoreInput = [:], file: Data? = nil,
+                                       as output: Output.Type = Output.self, otherwise: @autoclosure () -> Output) -> Output {
+        do {
+            return try askOrThrow(name, input, file: file)
+        } catch {
+            return otherwise()
+        }
+    }
+
+    static func ask<Output: Decodable & CanBeNothing>(_ name: String, _ input: CoreInput = [:], file: Data? = nil,
+                                                      as output: Output.Type = Output.self) -> Output {
+        ask(name, input, file: file, otherwise: .nothing)
+    }
+
+    /// For what the core can refuse. Throws the refusal, or a `CoreFault`.
     static func ask<Output: Decodable, Refusal: CoreRefusal>(
         _ name: String, _ input: CoreInput, file: Data? = nil, orThrow refusal: Refusal.Type,
         as output: Output.Type = Output.self
-    ) throws(Refusal) -> Output {
+    ) throws -> Output {
         do {
-            return try call(name, json: input.json, file: file)
+            return try read(reply(to: name, input.json, file: file))
         } catch {
-            if let error = error as? CoreError, let refusal = Refusal(error) { throw refusal }
-            fatalError("the core did not answer \(name): \((error as? CoreError)?.kind ?? "wrong shape")")
+            if let refusal = (error as? CoreError).flatMap(Refusal.init) { throw refusal }
+            throw CoreFaults.report(name, error)
         }
     }
 }
@@ -95,23 +170,30 @@ struct ChangedSettings: Decodable {
 }
 
 extension SwitcherConfig {
-    func ask<Output: Decodable>(_ name: String, _ input: CoreInput = [:], as output: Output.Type = Output.self) -> Output {
+    func ask<Output: Decodable>(_ name: String, _ input: CoreInput = [:], as output: Output.Type = Output.self,
+                                otherwise: @autoclosure () -> Output) -> Output {
+        Core.ask(name, input.with("config", self), otherwise: otherwise())
+    }
+
+    func ask<Output: Decodable & CanBeNothing>(_ name: String, _ input: CoreInput = [:],
+                                               as output: Output.Type = Output.self) -> Output {
         Core.ask(name, input.with("config", self))
     }
 
     func ask<Output: Decodable, Refusal: CoreRefusal>(
         _ name: String, _ input: CoreInput = [:], orThrow refusal: Refusal.Type, as output: Output.Type = Output.self
-    ) throws(Refusal) -> Output {
+    ) throws -> Output {
         try Core.ask(name, input.with("config", self), orThrow: refusal)
     }
 
+    /// The settings as they were when the core fails.
     func changed(by name: String, _ input: CoreInput = [:]) -> SwitcherConfig {
-        taking(ask(name, input, as: ChangedSettings.self).config)
+        taking(ask(name, input, otherwise: ChangedSettings(config: Settings(config: self))).config)
     }
 
     func changed<Refusal: CoreRefusal>(
         by name: String, _ input: CoreInput = [:], orThrow refusal: Refusal.Type
-    ) throws(Refusal) -> SwitcherConfig {
+    ) throws -> SwitcherConfig {
         taking(try ask(name, input, orThrow: refusal, as: ChangedSettings.self).config)
     }
 

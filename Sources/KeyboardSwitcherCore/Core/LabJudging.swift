@@ -13,7 +13,14 @@ private struct LabTables: Decodable {
     let latinModeOfPinyin: LabLatinMode
     let probeKeyCodes: [Int]
 
-    static let shared: LabTables = Core.ask("lab.tables")
+    static let shared: LabTables = {
+        let nothing = LabExpectation(keyCodes: [], letters: "", commitKeyCode: nil, acceptedScalarRanges: [], isVerified: false)
+        let noMode = LabLatinMode(keyCode: 0, isModifier: false)
+        return Core.ask("lab.tables", otherwise: LabTables(
+            space: 0, return: 0, pinyin: nothing, japanese: nothing, korean: nothing, keyboardLayout: nothing,
+            latinModeOfJapanese: noMode, latinModeOfPinyin: noMode, probeKeyCodes: []
+        ))
+    }()
 }
 
 /// What the reliability lab types into a real text client for one input source, and what the committed
@@ -64,7 +71,7 @@ public struct LabExpectation: Codable, Equatable, Sendable {
 
     /// True when the text holds at least one character this expectation accepts.
     public func accepts(_ text: String) -> Bool {
-        Core.ask("lab.accepts", ["expectation": self, "text": text])
+        Core.ask("lab.accepts", ["expectation": self, "text": text], otherwise: false)
     }
 }
 
@@ -89,7 +96,7 @@ public struct LabLatinMode: Codable, Equatable, Sendable {
 
     /// True when the probe came out as latin letters only, so the input method is in latin mode.
     public static func holds(probeText text: String) -> Bool {
-        Core.ask("lab.isLatinMode", ["probe": text])
+        Core.ask("lab.isLatinMode", ["probe": text], otherwise: false)
     }
 }
 
@@ -131,6 +138,9 @@ public enum LabVerdict: Equatable, Sendable {
     case notThroughApp(reason: String)
     /// The attempt could not be trusted and has to be repeated.
     case void(reason: String)
+
+    fileprivate static let notJudgedReason = "the core did not judge it"
+    static let notJudged = LabVerdict.void(reason: notJudgedReason)
 
     fileprivate enum Outcome: String, Codable {
         case pass, fail, unjudged, notThroughApp, void
@@ -176,7 +186,7 @@ public enum LabFailure: String, Equatable, Sendable, Codable {
     case leftComposing
 
     public var message: String {
-        Core.ask("lab.failureMessage", ["failure": self])
+        Core.ask("lab.failureMessage", ["failure": self], otherwise: rawValue)
     }
 }
 
@@ -186,7 +196,7 @@ public enum LabJudge {
         Core.ask("lab.judge", [
             "before": observation.textBefore, "baseline": observation.baselineText, "text": observation.text,
             "expectation": expectation,
-        ])
+        ], otherwise: .notJudged)
     }
 }
 
@@ -203,7 +213,17 @@ public struct LabRunShape: Decodable, Equatable, Sendable {
 
     /// Judged attempts only. `unjudged` and `void` say something about the run, not the slot.
     public init(verdicts: [LabVerdict]) {
-        self = Core.ask("lab.runShape", ["outcomes": verdicts.map(\.outcome)])
+        self = Core.ask("lab.runShape", ["outcomes": verdicts.map(\.outcome)], otherwise: LabRunShape(notReadFrom: verdicts.count))
+    }
+
+    private init(notReadFrom attempts: Int) {
+        self.attempts = attempts
+        failures = 0
+        longestFailureStreak = 0
+        longestPassStreak = 0
+        clustering = .tooFewFailures(0)
+        failureRate = .nan
+        summary = LabVerdict.notJudgedReason
     }
 }
 
@@ -219,7 +239,7 @@ public enum LabClustering: Equatable, Sendable {
     case noPattern(runs: Int, expected: Double)
 
     public var summary: String {
-        Core.ask("lab.clusteringSummary", ["clustering": self])
+        Core.ask("lab.clusteringSummary", ["clustering": self], otherwise: "")
     }
 }
 

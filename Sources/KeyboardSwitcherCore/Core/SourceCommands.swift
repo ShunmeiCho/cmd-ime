@@ -10,7 +10,7 @@ public enum SourceCommandPolicy {
         let selectOnly: String
     }
 
-    private static let tables: Tables = Core.ask("source.tables")
+    private static let tables: Tables = Core.ask("source.tables", otherwise: Tables(verbs: [], flags: [], selectOnly: ""))
 
     /// What the arguments after the `source` noun asked for.
     public enum Request: Equatable {
@@ -36,7 +36,7 @@ public enum SourceCommandPolicy {
             case let .installedButNotEnabled(id): (.installedButNotEnabled, id)
             case let .notAKeyboardSource(id): (.notAKeyboardSource, id)
             }
-            return Core.ask("source.rejectionMessage", ["rejection": kind, "source": id])
+            return Core.ask("source.rejectionMessage", ["rejection": kind, "source": id], otherwise: "\(id): \(kind)")
         }
     }
 
@@ -79,7 +79,7 @@ public enum SourceCommandPolicy {
         }
         let step = Core.ask("source.step", [
             "target": target, "current": current, "recipes": userRecipes, "canPostKeys": canPostKeys, "arguments": arguments,
-        ], as: Step.self)
+        ], otherwise: Step(kind: .needsAccessibility, postsKana: nil))
         return switch step.kind {
         case .alreadyCurrent: .alreadyCurrent
         case .needsAccessibility: .needsAccessibility
@@ -92,13 +92,13 @@ public enum SourceCommandPolicy {
             let source: String?
             let waitMs: Int?
         }
-        let parsed = Core.ask("source.parse", ["arguments": arguments], as: Parsed.self)
+        let parsed = Core.ask("source.parse", ["arguments": arguments], otherwise: Parsed(source: nil, waitMs: nil))
         return parsed.source.map { .select(id: $0, waitMilliseconds: parsed.waitMs) } ?? .read
     }
 
     /// True when a bare first argument should be read as an input source id rather than a mistyped command.
     public static func looksLikeInputSourceID(_ token: String, knownCommands: Set<String>) -> Bool {
-        Core.ask("source.looksLikeID", ["word": token, "commands": knownCommands])
+        Core.ask("source.looksLikeID", ["word": token, "commands": knownCommands], otherwise: false)
     }
 
     /// `selectable` and `keyboardSources` come from the live system; `isInstalled` answers the
@@ -111,7 +111,7 @@ public enum SourceCommandPolicy {
     ) -> Rejection? {
         let kind = Core.ask("source.rejection", [
             "source": id, "selectable": selectable, "keyboardSources": keyboardSources, "isInstalled": isInstalled,
-        ], as: Rejection.Kind?.self)
+        ], as: Rejection.Kind?.self, otherwise: .unknown)
         return switch kind {
         case .unknown: .unknown(id: id)
         case .installedButNotEnabled: .installedButNotEnabled(id: id)
@@ -122,6 +122,6 @@ public enum SourceCommandPolicy {
 
     /// Retrying a selection is only ours to do while nothing else has moved the input source.
     public static func shouldRetrySelection(current: String?, target: String, previous: String?) -> Bool {
-        Core.ask("source.shouldRetry", ["current": current, "target": target, "previous": previous])
+        Core.ask("source.shouldRetry", ["current": current, "target": target, "previous": previous], otherwise: false)
     }
 }

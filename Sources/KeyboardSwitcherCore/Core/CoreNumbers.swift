@@ -50,7 +50,8 @@ struct Exact: Codable, Equatable {
     }
 }
 
-/// Numbers by name. A handful at most, so they are looked up one after another.
+/// Numbers by name. A handful at most, so they are looked up one after another. With none at all every number
+/// is zero: that is what stands in for an answer of numbers when the core fails, and nothing is drawn.
 struct CoreNumbers: Codable, Equatable, ExpressibleByDictionaryLiteral {
     private let names: [String]
     private let numbers: [Exact]
@@ -72,7 +73,10 @@ struct CoreNumbers: Codable, Equatable, ExpressibleByDictionaryLiteral {
     }
 
     subscript(name: String) -> Double {
-        guard let place = names.firstIndex(of: name) else { fatalError("the core gave no \(name)") }
+        guard let place = names.firstIndex(of: name) else {
+            if !names.isEmpty { CoreFaults.report(name, "missing") }
+            return 0
+        }
         return numbers[place].value
     }
 
@@ -138,61 +142,82 @@ extension BubblePlacement.Anchor: PlainValue {}
 extension CaretNeighbor.Side: PlainValue {}
 extension SwitcherVariant: PlainValue {}
 
-/// The answer to such a question: a number, a count, a word, yes or no, or an object of those.
+/// The answer to such a question: a number, a count, a word, yes or no, or an object of those. When the core
+/// fails, a number is zero, and the rest is what the caller says.
 struct PlainAnswer {
     private let function: String
-    private let text: Substring
+    /// Nil when there is no answer, which is noted already.
+    private let text: Substring?
 
-    fileprivate init(_ function: String, _ text: Substring) {
+    fileprivate init(_ function: String, _ text: Substring?) {
         (self.function, self.text) = (function, text)
     }
 
     /// Nil when the core answers with nothing.
-    var ifAny: PlainAnswer? { text == "null" ? nil : self }
+    var ifAny: PlainAnswer? { text == nil || text == "null" ? nil : self }
 
-    var number: Double { needed(Exact(json: text)).value }
+    var number: Double { read(otherwise: 0) { Exact(json: $0)?.value } }
 
-    var count: Int { needed(Int(text)) }
+    var count: Int { read(otherwise: 0) { Int($0) } }
 
-    var isTrue: Bool { needed(Bool(String(text))) }
+    func isTrue(otherwise: Bool) -> Bool { read(otherwise: otherwise) { Bool(String($0)) } }
 
-    func word<Word: RawRepresentable>(as word: Word.Type = Word.self) -> Word where Word.RawValue == String {
-        needed(Word(rawValue: String(text.dropFirst().dropLast())))
+    func word<Word: RawRepresentable>(otherwise: Word) -> Word where Word.RawValue == String {
+        read(otherwise: otherwise) { Word(rawValue: String($0.dropFirst().dropLast())) }
     }
 
     /// The fields of an object, split once.
     var fields: Fields {
-        Fields(all: text.utf8.dropFirst().dropLast().split(separator: UInt8(ascii: ",")).map { field in
-            let colon = needed(field.firstIndex(of: UInt8(ascii: ":")))
-            let name = field[..<colon].dropFirst().dropLast()
-            return (Substring(name), PlainAnswer(function, Substring(field[field.index(after: colon)...])))
+        Fields(function: function, all: read(otherwise: nil) { text in
+            guard text.utf8.first == UInt8(ascii: "{") else { return nil }
+            var all: [(name: Substring, value: PlainAnswer)] = []
+            for field in text.utf8.dropFirst().dropLast().split(separator: UInt8(ascii: ",")) {
+                guard let colon = field.firstIndex(of: UInt8(ascii: ":")) else { return nil }
+                let name = field[..<colon].dropFirst().dropLast()
+                all.append((Substring(name), PlainAnswer(function, Substring(field[field.index(after: colon)...]))))
+            }
+            return .some(all)
         })
     }
 
     struct Fields {
-        fileprivate let all: [(name: Substring, value: PlainAnswer)]
+        fileprivate let function: String
+        /// Nil when there is no answer.
+        fileprivate let all: [(name: Substring, value: PlainAnswer)]?
 
         func ifAny(_ name: String) -> PlainAnswer? {
-            all.first { $0.name == name }?.value
+            all?.first { $0.name == name }?.value
         }
 
         subscript(name: String) -> PlainAnswer {
-            guard let value = ifAny(name) else { fatalError("the core gave no \(name)") }
-            return value
+            if let value = ifAny(name) { return value }
+            if all != nil { CoreFaults.report(function, "no \(name)") }
+            return PlainAnswer(function, nil)
         }
     }
 
-    private func needed<Value>(_ value: Value?) -> Value {
-        guard let value else { fatalError("the core did not answer \(function): \(text)") }
-        return value
+    private func read<Value>(otherwise: Value, _ read: (Substring) -> Value?) -> Value {
+        guard let text else { return otherwise }
+        if let value = read(text) { return value }
+        CoreFaults.report(function, "wrong shape")
+        return otherwise
     }
 }
 
 extension Core {
     static func plain(_ name: String, _ input: PlainInput) -> PlainAnswer {
-        let text = String(decoding: answer(to: name, input: Data(input.json.utf8)), as: UTF8.self)
+        let answer = reply(to: name, Data(input.json.utf8))
+        let text = String(decoding: answer, as: UTF8.self)
         let start = "{\"ok\":"
-        guard text.utf8.starts(with: start.utf8) else { fatalError("the core did not answer \(name): \(text)") }
+        guard text.utf8.starts(with: start.utf8) else {
+            do {
+                _ = try read(answer, as: JSONValue.self)
+                CoreFaults.report(name, "wrong shape")
+            } catch {
+                _ = CoreFaults.report(name, error)
+            }
+            return PlainAnswer(name, nil)
+        }
         return PlainAnswer(name, Substring(text.utf8.dropFirst(start.utf8.count).dropLast()))
     }
 

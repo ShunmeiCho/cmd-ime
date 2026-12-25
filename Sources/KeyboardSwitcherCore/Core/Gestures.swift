@@ -9,7 +9,9 @@ public enum TapTiming {
         let maximumTapHold: TimeInterval
     }
 
-    private static let timings: Timings = Core.ask("gesture.timings")
+    private static let timings: Timings = Core.ask(
+        "gesture.timings", otherwise: Timings(doubleTapWindow: 0, doubleTapOnlyWindow: 0, maximumTapHold: 0)
+    )
 
     /// The window a single tap waits for a second tap.
     public static let doubleTapWindow = timings.doubleTapWindow
@@ -26,7 +28,7 @@ struct PostedKey: Decodable, Equatable, Sendable {
 
     /// The key each binding posts, nil for one that posts nothing.
     static func all(for bindings: [KeyBinding]) -> [PostedKey?] {
-        Core.ask("gesture.postedKeys", ["bindings": bindings])
+        Core.ask("gesture.postedKeys", ["bindings": bindings], otherwise: bindings.map { _ in nil })
     }
 }
 
@@ -39,7 +41,7 @@ enum AutoSpace {
     }
 
     static func classify(_ beforeCaret: String?) -> Arbiter.BeforeCaret {
-        switch Core.ask("autoSpace.before", ["text": beforeCaret], as: String.self) {
+        switch Core.ask("autoSpace.before", ["text": beforeCaret], as: String?.self) {
         case "han": .han
         case "asciiLetterOrDigit": .asciiLetterOrDigit
         case "noSpaceNeeded": .noSpaceNeeded
@@ -51,6 +53,6 @@ enum AutoSpace {
 extension SwitcherConfig {
     /// Whether a trigger pressed under these settings proves nothing about the next ones.
     func startsEpoch(with next: SwitcherConfig) -> Bool {
-        ask("triggers.startsEpoch", ["next": next])
+        ask("triggers.startsEpoch", ["next": next], otherwise: true)
     }
 }

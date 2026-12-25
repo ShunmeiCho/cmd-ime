@@ -88,7 +88,7 @@ extension KeyTrigger {
     /// Whether macOS takes this trigger as one of `chords`. Sides do not matter: the system shortcut
     /// answers to either side of each modifier.
     public func isReserved(by chords: [SystemChord]) -> Bool {
-        Core.ask("triggers.reserved", ["trigger": self, "reserved": chords])
+        Core.ask("triggers.reserved", ["trigger": self, "reserved": chords], otherwise: false)
     }
 
     /// Whether macOS currently takes this trigger for input source switching.

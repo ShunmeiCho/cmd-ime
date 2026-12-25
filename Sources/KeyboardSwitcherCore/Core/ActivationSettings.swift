@@ -71,7 +71,7 @@ public struct AppActivationSettings: Equatable, Sendable {
     }
 
     public init(config: SwitcherConfig) {
-        self = config.ask("rules.settings")
+        self = config.ask("rules.settings", otherwise: AppActivationSettings())
     }
 
     /// The program rules' targets by name.
@@ -81,7 +81,7 @@ public struct AppActivationSettings: Equatable, Sendable {
 
     /// Whether anything needs to follow app activations at all.
     public var isAnythingOn: Bool {
-        Core.ask("rules.isAnythingOn", ["settings": self])
+        Core.ask("rules.isAnythingOn", ["settings": self], otherwise: false)
     }
 
     /// Whether the pages of browser `appID` are read: only with a website rule to apply, and never
@@ -129,10 +129,14 @@ public struct AppActivationSettings: Equatable, Sendable {
         let leavesSourceAlone: Bool
         let watchesWebsites: Bool
         let watchesPrograms: Bool
+
+        static let leftAlone = AboutApp(
+            target: .none, usesMemory: false, leavesSourceAlone: true, watchesWebsites: false, watchesPrograms: false
+        )
     }
 
     private func about(_ appID: String, remembered: String? = nil) -> AboutApp {
-        Core.ask("rules.ofApp", ["settings": self, "app": appID, "remembered": remembered])
+        Core.ask("rules.ofApp", ["settings": self, "app": appID, "remembered": remembered], otherwise: .leftAlone)
     }
 }
 
