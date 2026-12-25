@@ -6,12 +6,12 @@ enum SettingsFile {
     enum Opened {
         case firstRun(SwitcherConfig)
         case loaded(SwitcherConfig, migratedFrom: Int?)
-        case unreadable(reason: String, replacement: SwitcherConfig)
+        case unreadable(Unreadable, replacement: SwitcherConfig)
     }
 
     enum Imported {
         case tooNew(Int)
-        case unreadable(reason: String)
+        case unreadable(Unreadable)
         case ready(SwitcherConfig, text: String)
     }
 
@@ -33,8 +33,11 @@ enum SettingsFile {
         let unreadableBindings: Int?
         let migratedFrom: Int?
         let reason: String?
+        let missing: Bool?
         let version: Int?
         let text: String?
+
+        var unreadable: Unreadable { Unreadable(reason: reason ?? "", missing: missing ?? false) }
 
         func settings() throws(CoreFault) -> SwitcherConfig {
             guard var config = config?.config else { throw CoreFaults.report("config", "no settings") }
@@ -43,12 +46,16 @@ enum SettingsFile {
         }
     }
 
-    struct Unreadable: CoreRefusal {
+    /// Why a file cannot be used.
+    struct Unreadable: Decodable, LocalizedError {
+        /// Where and what, in English: for the command line.
         let reason: String
+        /// Something that has to be there is not, rather than being of another kind.
+        let missing: Bool
 
-        init?(_ error: CoreError) {
-            guard error.kind == "unreadableFile", let reason = error.about(as: String.self) else { return nil }
-            self.reason = reason
+        /// What the app says, in the user's language: the system's own sentence for a file that does not decode.
+        var errorDescription: String? {
+            CocoaError(missing ? .coderValueNotFound : .coderReadCorrupt).localizedDescription
         }
     }
 
@@ -63,7 +70,7 @@ enum SettingsFile {
         switch answer.kind {
         case "firstRun": return .firstRun(settings)
         case "loaded": return .loaded(settings, migratedFrom: answer.migratedFrom)
-        case "unreadable": return .unreadable(reason: answer.reason ?? "", replacement: settings)
+        case "unreadable": return .unreadable(answer.unreadable, replacement: settings)
         default: throw CoreFaults.report("config.open", "wrong shape")
         }
     }
@@ -78,13 +85,20 @@ enum SettingsFile {
         switch (answer.kind, answer.text) {
         case ("tooNew", _): return .tooNew(answer.version ?? 0)
         case let ("ready", text?): return .ready(try answer.settings(), text: text)
-        case ("unreadable", _): return .unreadable(reason: answer.reason ?? "")
+        case ("unreadable", _): return .unreadable(answer.unreadable)
         default: throw CoreFaults.report("config.import", "wrong shape")
         }
     }
 
     /// The app's own types hold what this build knows. What else the file has stays in the file.
     fileprivate static let known: CoreInput = ["knownOnly": true]
+}
+
+extension SettingsFile.Unreadable: CoreRefusal {
+    init?(_ error: CoreError) {
+        guard error.kind == "unreadableFile", let why = error.about(as: Self.self) else { return nil }
+        self = why
+    }
 }
 
 /// What the running app does when its config file changes. A save rewrites this file, and so does
@@ -109,7 +123,7 @@ public enum ConfigReload {
             return switch answer.kind {
             case "unchanged": .unchanged
             case "apply": .apply(try answer.settings())
-            default: .unreadable(answer.reason ?? "")
+            default: .unreadable(answer.unreadable.localizedDescription)
             }
         } catch {
             return .unreadable(error.localizedDescription)

@@ -11,13 +11,23 @@ fn value_of(bytes: &[u8]) -> ReadResult<Value> {
     json::parse(&json::text_of(bytes)?)
 }
 
+/// Why a file cannot be used.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Unreadable {
+    /// Where and what, on one short line, for the person who edited the file. It gives nothing of the file but the
+    /// names of its keys: people paste it into issues.
+    pub reason: String,
+    /// Something that has to be there is not, rather than being of another kind.
+    pub missing: bool,
+}
+
 /// A file as it is, before any migration, with the number of bindings it holds that this build
-/// cannot read, or why it cannot be used, in words for the person who edited it.
-pub fn read(bytes: &[u8]) -> Result<(Config, usize), String> {
-    let value = value_of(bytes).map_err(|e| e.problem)?;
+/// cannot read, or why it cannot be used.
+pub fn read(bytes: &[u8]) -> Result<(Config, usize), Unreadable> {
+    let value = value_of(bytes).map_err(|e| Unreadable { reason: e.problem, missing: e.missing })?;
     Config::read_counting(&value).map_err(|error| {
-        let place = if error.path.is_empty() { "the top level".to_owned() } else { error.path.join(".") };
-        format!("{place} has the wrong shape ({})", error.problem)
+        let place = if error.path.is_empty() { "the top level".to_owned() } else { error.place() };
+        Unreadable { reason: format!("{place} has the wrong shape ({})", error.problem), missing: error.missing }
     })
 }
 
@@ -32,7 +42,7 @@ pub enum Opened {
     /// The caller moves the file aside and writes this configuration instead. A file was there, so
     /// this is no first run and the setup guide stays finished.
     Unreadable {
-        reason: String,
+        why: Unreadable,
         replacement: Config,
     },
 }
@@ -45,7 +55,7 @@ pub fn open(file: Option<&[u8]>) -> Opened {
             config: config.migrated(),
             unread_bindings,
         },
-        Err(reason) => Opened::Unreadable { reason, replacement: Config { has_completed_setup: true, ..Config::default() } },
+        Err(why) => Opened::Unreadable { why, replacement: Config { has_completed_setup: true, ..Config::default() } },
     }
 }
 
@@ -89,13 +99,13 @@ pub enum Reloaded {
         unread_bindings: usize,
     },
     /// The app keeps its settings and leaves the file where it is.
-    Unreadable(String),
+    Unreadable(Unreadable),
 }
 
 pub fn reload(file: Option<&[u8]>, applied: &Config) -> Reloaded {
     match file.map(read) {
         None => Reloaded::Unchanged,
-        Some(Err(reason)) => Reloaded::Unreadable(reason),
+        Some(Err(why)) => Reloaded::Unreadable(why),
         Some(Ok((config, unread_bindings))) => {
             let config = config.migrated();
             // A save keeps the bindings that do not read, so how many there are is no change either.
@@ -109,7 +119,7 @@ pub fn reload(file: Option<&[u8]>, applied: &Config) -> Reloaded {
 pub enum Imported {
     /// From a newer CmdIME. Refused before it is read, because it could read here and lose things.
     TooNew(i64),
-    Unreadable(String),
+    Unreadable(Unreadable),
     /// The settings, and the text to write for them.
     Ready {
         config: Config,
@@ -124,7 +134,7 @@ pub fn import(file: &[u8]) -> Imported {
         return Imported::TooNew(version);
     }
     match read(file) {
-        Err(reason) => Imported::Unreadable(reason),
+        Err(why) => Imported::Unreadable(why),
         Ok((config, unread_bindings)) => {
             let imported = Config { has_completed_setup: true, ..config.migrated() };
             Imported::Ready { text: json::pretty(&imported.write()), config: imported, unread_bindings }

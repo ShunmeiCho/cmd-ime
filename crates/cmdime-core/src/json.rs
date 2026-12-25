@@ -12,22 +12,45 @@ pub type Object = Map<String, Value>;
 pub struct ReadError {
     pub path: Vec<String>,
     pub problem: String,
+    /// Something that has to be there is not, or is null, rather than being of another kind.
+    pub missing: bool,
 }
 
 impl ReadError {
     pub fn new(problem: impl Into<String>) -> Self {
-        ReadError { path: Vec::new(), problem: problem.into() }
+        ReadError { path: Vec::new(), problem: problem.into(), missing: false }
+    }
+
+    pub fn missing(key: &str) -> Self {
+        ReadError { path: vec![key.to_owned()], problem: "is missing".to_owned(), missing: true }
     }
 
     pub fn within(mut self, key: impl Into<String>) -> Self {
         self.path.insert(0, key.into());
         self
     }
+
+    /// A choice this build does not know. The error does not repeat it: see `store::Unreadable`.
+    pub fn unknown() -> Self {
+        Self::new("unknown value")
+    }
+
+    /// The keys down to it. A key of a file may hold anything, so each stays on the line and ends.
+    pub fn place(&self) -> String {
+        const LONGEST: usize = 60;
+        let shown = |key: &String| -> String {
+            let end = key.char_indices().nth(LONGEST);
+            let cut = end.map_or(key.as_str(), |(end, _)| &key[..end]);
+            let breaks = |c: char| c.is_control() || matches!(c, '\u{2028}' | '\u{2029}');
+            cut.replace(breaks, " ") + if end.is_some() { "…" } else { "" }
+        };
+        self.path.iter().map(shown).collect::<Vec<_>>().join(".")
+    }
 }
 
 impl fmt::Display for ReadError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        if self.path.is_empty() { write!(f, "{}", self.problem) } else { write!(f, "{}: {}", self.path.join("."), self.problem) }
+        if self.path.is_empty() { write!(f, "{}", self.problem) } else { write!(f, "{}: {}", self.place(), self.problem) }
     }
 }
 
@@ -44,7 +67,7 @@ fn wrong(expected: &str, found: &Value) -> ReadError {
         Value::Array(_) => "a list",
         Value::Object(_) => "an object",
     };
-    ReadError::new(format!("expected {expected}, found {kind}"))
+    ReadError { missing: found.is_null(), ..ReadError::new(format!("expected {expected}, found {kind}")) }
 }
 
 pub trait Json: Sized {
@@ -78,7 +101,7 @@ impl Json for i64 {
         }
         match number.as_f64() {
             Some(n) if n.fract() == 0.0 && (-9.2e18..9.2e18).contains(&n) => Ok(n as i64),
-            _ => Err(ReadError::new(format!("{number} is not a whole number"))),
+            _ => Err(ReadError::new("expected a whole number, found another number")),
         }
     }
     fn write(&self) -> Value {
@@ -89,7 +112,7 @@ impl Json for i64 {
 impl Json for f64 {
     fn read(value: &Value) -> ReadResult<Self> {
         let Value::Number(number) = value else { return Err(wrong("a number", value)) };
-        number.as_f64().filter(|n| n.is_finite()).ok_or_else(|| ReadError::new(format!("{number} is out of range")))
+        number.as_f64().filter(|n| n.is_finite()).ok_or_else(|| ReadError::new("the number is out of range"))
     }
     /// A whole value is written without a fraction, as the settings file always had it.
     fn write(&self) -> Value {
@@ -183,7 +206,7 @@ impl<'a> Fields<'a> {
     pub fn need<T: Json>(&self, key: &str) -> ReadResult<T> {
         match self.raw(key) {
             Some(value) => T::read(value).map_err(|e| e.within(key)),
-            None => Err(ReadError::new("is missing").within(key)),
+            None => Err(ReadError::missing(key)),
         }
     }
 
@@ -323,7 +346,7 @@ macro_rules! json_choice {
         impl $crate::json::Json for $name {
             fn read(value: &serde_json::Value) -> $crate::json::ReadResult<Self> {
                 let text = <String as $crate::json::Json>::read(value)?;
-                Self::from_text(&text).ok_or_else(|| $crate::json::ReadError::new(format!("unknown value \"{text}\"")))
+                Self::from_text(&text).ok_or_else($crate::json::ReadError::unknown)
             }
             fn write(&self) -> serde_json::Value {
                 serde_json::Value::String(self.text().to_owned())

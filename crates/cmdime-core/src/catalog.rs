@@ -173,7 +173,7 @@ impl Json for LauncherRead {
             "launcher" => Ok(LauncherRead::Launcher(f.need("pid")?)),
             "other" => Ok(LauncherRead::Other),
             "failed" => Ok(LauncherRead::Failed),
-            _ => Err(ReadError::new(format!("unknown value \"{kind}\"")).within("kind")),
+            _ => Err(ReadError::unknown().within("kind")),
         }
     }
     fn write(&self) -> Value {

@@ -527,7 +527,7 @@ impl Json for Clustering {
             "clustered" => Clustering::Clustered { runs: f.need("runs")?, expected: f.need::<Exact>("expected")?.0 },
             "noPattern" => Clustering::NoPattern { runs: f.need("runs")?, expected: f.need::<Exact>("expected")?.0 },
             "tooFewFailures" => Clustering::TooFewFailures(f.need("failures")?),
-            _ => return Err(ReadError::new(format!("unknown value \"{kind}\"")).within("kind")),
+            _ => return Err(ReadError::unknown().within("kind")),
         })
     }
     fn write(&self) -> Value {

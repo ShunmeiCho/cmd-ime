@@ -897,7 +897,7 @@ impl Json for Lookup {
             "found" => Lookup::Found { rect: f.need("rect")?, text: f.maybe("text")? },
             "none" => Lookup::Nothing,
             "unknown" => Lookup::Unknown,
-            _ => return Err(ReadError::new(format!("unknown value \"{kind}\"")).within("kind")),
+            _ => return Err(ReadError::unknown().within("kind")),
         })
     }
     fn write(&self) -> Value {

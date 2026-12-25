@@ -751,7 +751,7 @@ impl Config {
             Unreadable::split::<WebsiteRule>(f.raw("websiteRules")).map_err(|e| e.within("websiteRules"))?;
         let (program_rules, unread_program_rules) =
             Unreadable::split::<ProgramRule>(f.raw("programRules")).map_err(|e| e.within("programRules"))?;
-        let Some(stored_bindings) = f.raw("bindings") else { return Err(ReadError::new("is missing").within("bindings")) };
+        let Some(stored_bindings) = f.raw("bindings") else { return Err(ReadError::missing("bindings")) };
         let (bindings, unread_bindings) = Unreadable::split::<Binding>(Some(stored_bindings)).map_err(|e| e.within("bindings"))?;
         let slots = f.maybe("slots")?.unwrap_or_else(Slot::legacy_defaults);
         let (launcher_default, launcher) = match f.raw("launcherDefault") {

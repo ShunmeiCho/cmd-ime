@@ -123,8 +123,8 @@ public struct SettingsTransfer: Sendable {
         switch try SettingsFile.importing(data) {
         case let .tooNew(version):
             throw SettingsTransferError.newerVersion(found: version, supported: SwitcherConfig.currentVersion)
-        case let .unreadable(reason):
-            throw SettingsTransferError.unreadableConfig(reason)
+        case let .unreadable(why):
+            throw SettingsTransferError.unreadableConfig(why.localizedDescription)
         case let .ready(imported, text):
             (config, configText) = (imported, text)
         }

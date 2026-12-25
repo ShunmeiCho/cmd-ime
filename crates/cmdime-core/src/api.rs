@@ -135,6 +135,10 @@ fn settings(call: &Call<'_>, config: Config) -> ReadResult<Value> {
     Ok(if call.fields.or("knownOnly", false)? { config.known_only() } else { config }.write())
 }
 
+fn unreadable(why: &store::Unreadable) -> Value {
+    json!({ "kind": "unreadable", "reason": why.reason, "missing": why.missing })
+}
+
 fn changed(config: Config) -> Answer {
     Ok(json!({ "config": config.write() }))
 }
@@ -190,7 +194,7 @@ const FUNCTIONS: &[(&str, Function)] = &[
     ("config.default", |_| Ok(Config::default().write())),
     ("config.read", |c| {
         let (config, unread) = match c.raw {
-            Some(file) => store::read(file).map_err(|reason| Fail { kind: "unreadableFile", about: Value::String(reason) })?,
+            Some(file) => store::read(file).map_err(|why| Fail { kind: "unreadableFile", about: unreadable(&why) })?,
             None => Config::read_counting(&c.need("config")?)?,
         };
         Ok(json!({ "config": settings(c, config)?, "unreadableBindings": unread }))
@@ -205,8 +209,10 @@ const FUNCTIONS: &[(&str, Function)] = &[
                 "migratedFrom": migrated_from.write(),
                 "unreadableBindings": unread_bindings,
             }),
-            Opened::Unreadable { reason, replacement } => {
-                json!({ "kind": "unreadable", "reason": reason, "config": replacement.write() })
+            Opened::Unreadable { why, replacement } => {
+                let mut answer = unreadable(&why);
+                answer["config"] = replacement.write();
+                answer
             }
         })
     }),
@@ -224,13 +230,13 @@ const FUNCTIONS: &[(&str, Function)] = &[
             Reloaded::Apply { config, unread_bindings } => {
                 json!({ "kind": "apply", "config": settings(c, config)?, "unreadableBindings": unread_bindings })
             }
-            Reloaded::Unreadable(reason) => json!({ "kind": "unreadable", "reason": reason }),
+            Reloaded::Unreadable(why) => unreadable(&why),
         })
     }),
     ("config.import", |c| {
         Ok(match store::import(c.raw.unwrap_or_default()) {
             Imported::TooNew(version) => json!({ "kind": "tooNew", "version": version, "supported": CURRENT_VERSION }),
-            Imported::Unreadable(reason) => json!({ "kind": "unreadable", "reason": reason }),
+            Imported::Unreadable(why) => unreadable(&why),
             Imported::Ready { config, text, unread_bindings } => {
                 json!({ "kind": "ready", "config": settings(c, config)?, "text": text, "unreadableBindings": unread_bindings })
             }

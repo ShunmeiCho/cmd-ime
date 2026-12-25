@@ -66,12 +66,7 @@ public struct ConfigStore: Sendable {
 
     /// The settings as they are on disk, before any migration.
     public func load() throws -> SwitcherConfig {
-        let data = try Data(contentsOf: url)
-        do {
-            return try SettingsFile.read(data)
-        } catch let error as SettingsFile.Unreadable {
-            throw ConfigStoreError.unreadable(url, reason: Self.oneLine(error.reason))
-        }
+        try SettingsFile.read(Data(contentsOf: url))
     }
 
     public func loadOrDefault() throws -> SwitcherConfig {
@@ -128,8 +123,8 @@ public struct ConfigStore: Sendable {
         switch try SettingsFile.open(data) {
         case let .loaded(config, migratedFrom):
             return ConfigLoadResult(config: config, recoveredBackupURL: nil, migratedFromVersion: migratedFrom)
-        case let .unreadable(reason, _):
-            throw ConfigStoreError.unreadable(url, reason: Self.oneLine(reason))
+        case let .unreadable(why, _):
+            throw ConfigStoreError.unreadable(url, reason: why.reason)
         case let .firstRun(config):
             return ConfigLoadResult(config: config, recoveredBackupURL: nil, isFirstRun: true)
         }

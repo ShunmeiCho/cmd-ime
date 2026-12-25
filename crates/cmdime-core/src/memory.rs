@@ -82,7 +82,7 @@ impl Json for Restore {
             "select" => Ok(Restore::Select(f.need("sourceID")?)),
             "selectSlot" => Ok(Restore::SelectSlot(f.need("slot")?)),
             "putBack" => Ok(Restore::PutBack(f.need("sourceID")?)),
-            _ => Err(crate::json::ReadError::new(format!("unknown value \"{kind}\"")).within("kind")),
+            _ => Err(crate::json::ReadError::unknown().within("kind")),
         }
     }
     fn write(&self) -> Value {
@@ -128,7 +128,7 @@ impl Json for PageContext {
             "unknown" => Ok(PageContext::Unknown),
             "noRule" => Ok(PageContext::NoRule),
             "rule" => Ok(PageContext::Rule(f.need("key")?)),
-            _ => Err(crate::json::ReadError::new(format!("unknown value \"{kind}\"")).within("kind")),
+            _ => Err(crate::json::ReadError::unknown().within("kind")),
         }
     }
     fn write(&self) -> Value {
