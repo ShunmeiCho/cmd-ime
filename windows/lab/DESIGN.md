@@ -371,7 +371,7 @@ its look for a person, and there are eight at most.
     folder with the file. That the run stopped by itself is checked without that file.
 
 **A self test that does not pass in Visual Studio Code.** Unlike the points above, this one was seen: in five of the
-last nine rehearsals, and once before them. The tool noticed it every time and measured nothing there.
+last ten rehearsals that waited three seconds for the text, and once before them. The tool noticed it every time and measured nothing there.
 
 - Four times the file was late. The tool reads what was typed from the file that the editor saves, and waited three
   seconds for it then (`settle.timeout_ms`). What was typed was right every time, but it was in the file only after
@@ -388,10 +388,10 @@ last nine rehearsals, and once before them. The tool noticed it every time and m
   element than the text of the test document had it. The tool does not write down which one, and why is not known. The
   test window did not come to the front afterwards, so the internal modes were not put back, the file with the state
   from before stayed, and every later run of that rehearsal refused to begin.
-- The time before the last nine, one of ten attempts of the group that begins with the target selected did not read as
+- The time before those ten, one of ten attempts of the group that begins with the target selected did not read as
   right. That the file was late then too is only likely; the attempts of that rehearsal were not kept.
 
-**A self test that does not pass in Edge.** Seen once, in the last nine rehearsals: a focus test ended because another
+**A self test that does not pass in Edge.** Seen once, in the same ten rehearsals: a focus test ended because another
 field than the one of the test document had the focus. Which one was not written down, and why is not known. The
 internal modes were not put back then. The next step of the rehearsal did that first, in about six seconds, and the
 cells that were left had their numbers.
@@ -423,11 +423,12 @@ earlier one left behind. That lets the cells that are left have their numbers an
 outside, runs only when it is asked for.
 
 Fifteen seconds instead of three cost little as long as text comes, because a read ends once the text has settled.
-Only the group without the commit key always waits for all of it: about four minutes more for all self tests, which
-took eight and a half. An attempt without text takes about 17 seconds. A cell that shows none at all is given up after
-about 11 minutes at the latest, and three such cells in one host after about half an hour. All 24 cells took about 21
-minutes when their text came. So one batch of 55 minutes can do all of it, and `measure` has two more for what is
-left. These are estimates from rehearsals with the old limit.
+Only the group without the commit key always waits for all of it. In the first rehearsals with the new limit all self
+tests took 9 minutes in `trial`, where one command does them, and 13 in `measure`, which has a command for each host.
+All 24 cells took 21 minutes in both, as their text came. An attempt without text takes about 17 seconds. By that, a
+cell that shows none at all is given up after about 11 minutes at the latest, and three such cells in one host after
+about half an hour; that was not seen. So one batch of 55 minutes can do all of it, and `measure` has two more for what
+is left.
 
 `trial` answered these questions for its machine, and the self test asks them again on
 every other:
@@ -464,11 +465,11 @@ Still open:
   as tabs, and whether its button to give up a text has the name for programs that the tool looks for;
 - path 乙 from an input method to a layout. The protocol had it only from the layout to Pinyin before version 12,
   which adds the cell `B-lab-zh-latin`. Before that the call alone was tried in the cloud in eight directions, six
-  times each on four machines, always from a new program. The tool calls from one that stays, so the cell may come out
-  otherwise. To Pinyin and to Japanese it switched every time, whatever was active before. To the US and to the
+  times each on the first four machines, always from a new program. The tool calls from one that stays; what the cell
+  gave in rehearsals is said in PROTOCOL.md, under "What was known before". To Pinyin and to Japanese it switched every time, whatever was active before. To the US and to the
   Russian layout it never did: it reported `S_OK`, and only the thread that called had switched. What was typed after
   such a call from Pinyin to the US layout was Chinese. Between two input methods of one language, Pinyin and Wubi, it
-  switched 18 times of 18; there nothing was typed. All that was in two windows of the tool, and it is no result of
+  switched 18 times of 18 on the first three machines; there nothing was typed. All that was in two windows of the tool, and it is no result of
   the protocol;
 - whether the mode of another program can be put back from outside as fast as a product has to. In the cloud, in test
   windows of the tool, every path and the keys of the system lose the mode of the window that is switched away and back.
@@ -478,7 +479,7 @@ Still open:
   the message alone, and written again: 80 attempts on two machines, and all 80 typed English. In half of them another
   window covered this one, but only after it had switched back in front and come to rest. The 24 in which nothing was
   written all typed Chinese. All this writing waited more than two seconds, and an elevated process did it.
-  How early it can be was tried since, on one machine, five times in each program after each wait. In front, 19 of 20
+  How early it can be was tried since, first on one machine, five times in each program after each wait. In front, 19 of 20
   that were written at once were undone: the window first answers with the mode that it had, and within 35 ms after
   it has the layout it changes to Chinese by itself. After 50, 200 and 1000 ms all 60 stayed and typed English. A window that was
   asked and written to while it was behind changed only when it came to the front, so there all 80 were undone, however
