@@ -138,6 +138,81 @@ final class LabAttemptTests: XCTestCase {
         try XCTUnwrap(try attempt(role, on: mac, config: config, change).records.first)
     }
 
+    // MARK: - What makes a pass
+
+    func testASlotWithAChordIsSwitchedWithThatChord() throws {
+        let mac = mac(.default)
+        let record = try record(.japanese, on: mac)
+
+        XCTAssertEqual(record.plan.route, .app)
+        XCTAssertEqual(record.plan.gesture, "left-option+j")
+        XCTAssertEqual(record.verdict, .pass)
+        XCTAssertFalse(mac.selections.contains(Source.japanese), "the lab leaves the switch to the app")
+        let held: UInt64 = 0x8_0020
+        XCTAssertEqual(mac.events.filter { $0.keyCode == 58 || $0.keyCode == 38 }, [
+            LabKeyEvent(keyCode: 58, isDown: true, flags: held, kind: .modifier),
+            LabKeyEvent(keyCode: 38, isDown: true, flags: held),
+            LabKeyEvent(keyCode: 38, isDown: false, flags: held),
+            LabKeyEvent(keyCode: 58, isDown: false, flags: 0, kind: .modifier),
+        ])
+
+        var rightHand = SwitcherConfig.default
+        rightHand.bindings = [KeyBinding(
+            trigger: KeyTrigger(kind: .keyPress, keyCode: 38, keyName: "j", modifiers: [.option]).requiringSides([.option: .right]),
+            action: .switchInputSource(.japanese)
+        )]
+        let right = self.mac(rightHand)
+        XCTAssertEqual(try self.record(.japanese, on: right, config: rightHand).plan.gesture, "right-option+j")
+        XCTAssertTrue(right.events.contains(LabKeyEvent(keyCode: 61, isDown: true, flags: 0x8_0040, kind: .modifier)))
+
+        mac.appSwitches = false
+        XCTAssertNotEqual(try self.record(.japanese, on: mac).verdict, .pass, "the chord did nothing")
+    }
+
+    func testASlotOnABCStartsFromAnotherSource() throws {
+        let mac = mac(.default)
+        let record = try record(.english, on: mac)
+
+        XCTAssertEqual(record.plan.start.source.id, Source.pinyin)
+        XCTAssertFalse(record.plan.startsFromTarget)
+        XCTAssertEqual(record.verdict, .pass)
+        XCTAssertEqual(record.typedText, "nihao1")
+
+        mac.appSwitches = false
+        let failed = try self.record(.english, on: mac)
+        XCTAssertEqual(failed.verdict, .fail(.producedWrongScript))
+        XCTAssertFalse(failed.outcome.matched)
+    }
+
+    func testPinyinLeftAsItIsDoesNotCountAsABC() throws {
+        let mac = mac(.default)
+        mac.appSwitches = false
+        mac.leavesPinyinAfterTrigger = true
+        let record = try record(.english, on: mac)
+
+        XCTAssertEqual(record.typedText, "nihao")
+        XCTAssertEqual(record.verdict, .fail(.leftComposing))
+        XCTAssertFalse(record.outcome.matched)
+        XCTAssertEqual(record.outcome.expectedText, "nihao1")
+    }
+
+    func testASlotWithoutATriggerDoesNotCountAsThroughTheApp() throws {
+        var config = SwitcherConfig.default
+        config.bindings = []
+        let mac = mac(config)
+        let result = try attempt(.chinese, on: mac, config: config)
+        let record = try XCTUnwrap(result.records.first)
+
+        XCTAssertEqual(record.plan.route, .direct)
+        XCTAssertNil(record.plan.gesture)
+        XCTAssertEqual(record.typedText, "你好")
+        XCTAssertTrue(record.outcome.matched)
+        XCTAssertEqual(record.verdict, .notThroughApp(reason: "the lab selected the source itself"))
+        XCTAssertFalse(result.passed)
+        XCTAssertFalse(result.isJudged)
+        XCTAssertEqual(LabRunShape(verdicts: result.verdicts).attempts, 0)
+    }
+
     // MARK: - How an attempt is carried out
 
     func testAVoidAttemptIsRepeatedAndCountedOnce() throws {
