@@ -65,7 +65,6 @@ public struct LabExpectation: Equatable, Sendable {
 
     /// Longest matching prefix wins, so a specific mode beats its parent bundle.
     static let table: [(prefix: String, expectation: LabExpectation)] = [
-        ("com.apple.keylayout.", keyboardLayout),
         ("com.apple.inputmethod.SCIM.ITABC", pinyin),
         ("com.tencent.inputmethod.wetype.pinyin", pinyin),
         // Run 2026-09-24 on macOS 27.0: 29 of 30 composed 你好; the other typed nothing.
@@ -78,8 +77,30 @@ public struct LabExpectation: Equatable, Sendable {
         ("com.apple.inputmethod.Korean.2SetKorean", korean),
     ]
 
+    static let keyboardLayoutPrefix = "com.apple.keylayout."
+
+    /// The layouts whose letter keys give Latin letters, by the rest of their id. A Cyrillic, Greek,
+    /// Hebrew or Arabic layout reports the same prefix and types its own script, so an id that is not
+    /// listed here is left unjudged.
+    static let latinLayouts: Set<String> = [
+        "ABC", "ABC-AZERTY", "ABC-India", "ABC-QWERTZ", "Australian", "Austrian", "Belgian",
+        "Brazilian", "Brazilian-ABNT2", "Brazilian-Pro", "British", "British-PC", "Canadian",
+        "Canadian-CSA", "CanadianFrench-PC", "Colemak", "Croatian", "Croatian-PC", "Czech",
+        "Czech-QWERTY", "Danish", "DVORAK-QWERTYCMD", "Dutch", "Dvorak", "Dvorak-Left", "Dvorak-Right",
+        "Estonian", "Finnish", "FinnishExtended", "French", "French-PC", "French-numerical", "German",
+        "German-DIN-2137", "Hungarian", "Hungarian-QWERTY", "Icelandic", "Irish", "IrishExtended",
+        "Italian", "Italian-Pro", "LatinAmerican", "Latvian", "Lithuanian", "Maltese", "Norwegian",
+        "NorwegianExtended", "Polish", "PolishPro", "Portuguese", "Romanian", "Romanian-Standard",
+        "Serbian-Latin", "Slovak", "Slovak-QWERTY", "Slovenian", "Spanish", "Spanish-ISO", "Swedish",
+        "Swedish-Pro", "SwissFrench", "SwissGerman", "Turkish", "Turkish-QWERTY", "Turkish-QWERTY-PC",
+        "Turkish-Standard", "US", "USExtended", "USInternational-PC", "Vietnamese", "Welsh",
+    ]
+
     public static func forSource(id: String) -> LabExpectation? {
-        table
+        if id.hasPrefix(keyboardLayoutPrefix) {
+            return latinLayouts.contains(String(id.dropFirst(keyboardLayoutPrefix.count))) ? keyboardLayout : nil
+        }
+        return table
             .filter { id.hasPrefix($0.prefix) }
             .max { $0.prefix.count < $1.prefix.count }?
             .expectation

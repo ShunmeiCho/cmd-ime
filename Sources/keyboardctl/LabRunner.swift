@@ -1,7 +1,6 @@
 #if os(macOS)
 import AppKit
 import ApplicationServices
-import Carbon
 import CoreGraphics
 import Foundation
 import KeyboardSwitcherCore
@@ -73,7 +72,6 @@ struct LabRunner {
     let service = MacInputSourceService()
     static let textEditID = "com.apple.TextEdit"
     private let baselineID = "com.apple.keylayout.ABC"
-    private let eventSource = CGEventSource(stateID: .hidSystemState)
 
     func run(json: Bool) throws {
         guard AXIsProcessTrusted() else {
@@ -94,12 +92,28 @@ struct LabRunner {
                 exit(9)
             }
         }
+        do {
+            report(try measure(), json: json)
+        } catch let stop as LabStop {
+            fputs("error: \(stop.message(client: clientName))\n", stderr)
+            exit(stop.exitCode)
+        }
+    }
+
+    private func measure() throws -> [SlotResult] {
         let sources = try service.listInputSources()
         let originalSource = try? service.currentInputSource()
         defer { if let originalSource { _ = try? service.selectInputSource(id: originalSource.id) } }
 
-        let document = try openScratchDocument()
-        defer { try? FileManager.default.removeItem(at: document) }
+        // A name of its own for every run: a draft left open by an earlier run is not this one.
+        let folder = FileManager.default.temporaryDirectory
+            .appendingPathComponent("cmd-ime-lab-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let document = try openScratchDocument(in: folder)
+        let typist = try LabTypist(
+            confirming: document, on: MacLabDesktop(draftIsPage: clientBundleID != Self.textEditID)
+        )
 
         var results: [SlotResult] = []
         for slot in config.slots {
@@ -125,7 +139,9 @@ struct LabRunner {
                 var verdict = LabVerdict.void(reason: "not run")
                 var note = ""
                 for _ in 0..<3 {
-                    (verdict, note) = attempt(source: source, trigger: trigger?.trigger, expectation: expectation)
+                    (verdict, note) = try attempt(
+                        source: source, trigger: trigger?.trigger, expectation: expectation, typist: typist
+                    )
                     if case .void = verdict { continue }
                     break
                 }
@@ -134,7 +150,7 @@ struct LabRunner {
             }
             results.append(result)
         }
-        report(results, json: json)
+        return results
     }
 
     // MARK: - One attempt
@@ -142,21 +158,24 @@ struct LabRunner {
     private func attempt(
         source: InputSourceInfo,
         trigger: KeyTrigger?,
-        expectation: LabExpectation?
-    ) -> (LabVerdict, String) {
-        clearDocument()
-        let textBefore = readText()
+        expectation: LabExpectation?,
+        typist: LabTypist
+    ) throws -> (LabVerdict, String) {
+        try typist.emptyDraft()
+        let textBefore = try typist.draftText()
 
         // The previous input method can stay attached to the client after a switch; typing one
         // letter in a plain layout first tells that apart from a failure of the slot under test.
         var baseline = "n"
         if leavesLatinMode, let mode = LabLatinMode.forSource(id: source.id) {
-            if let refusal = enterLatinMode(mode, of: source) { return (.void(reason: refusal), refusal) }
+            if let refusal = try enterLatinMode(mode, of: source, typist: typist) {
+                return (.void(reason: refusal), refusal)
+            }
         }
         // The switch away happens either way: without it the next attempt would select a source
         // that is already current and pass without ever switching.
         if skipsBaseline {
-            key(53)
+            try typist.press(53)
             selectFromAnotherProcess(baselineID)
             settle(max(settleMs, 400))
         }
@@ -164,12 +183,12 @@ struct LabRunner {
             // Escape first: a composition left pending by the previous attempt would otherwise
             // take the baseline keystroke, and the input method it belongs to would still be
             // attached when we typed. That looked exactly like the failure this lab hunts.
-            key(53)
+            try typist.press(53)
             selectFromAnotherProcess(baselineID)
             settle(max(settleMs, 400))
-            key(45)
-            baseline = readStableText()
-            clearDocument()
+            try typist.press(45)
+            baseline = try readStableText(typist)
+            try typist.emptyDraft()
         }
         // Let the client finish with the keys just sent before switching. Measured 2026-09-20:
         // switching 80 ms after clearing the document made WeType take the replayed letters as
@@ -179,9 +198,9 @@ struct LabRunner {
 
         if restMs > 0 { settle(restMs) }
         if let trigger {
-            fire(trigger)
+            try fire(trigger, typist: typist)
         } else {
-            selectDirectly(source)
+            try select(source, typist: typist)
         }
         settle(settleMs)
         if let awayBundleID {
@@ -198,11 +217,11 @@ struct LabRunner {
             settle(max(settleMs, 400))
         }
         if warmupModifierKeyCode > 0 {
-            tapModifier(CGKeyCode(warmupModifierKeyCode), flag: Self.modifierFlag(forKeyCode: warmupModifierKeyCode))
+            try typist.tapModifier(warmupModifierKeyCode, flags: Self.modifierFlag(forKeyCode: warmupModifierKeyCode).rawValue)
             settle(200)
         }
         if warmupKeyCode > 0 {
-            key(CGKeyCode(warmupKeyCode))
+            try typist.press(warmupKeyCode)
             settle(200)
         }
         if refocuses, let app = NSRunningApplication.runningApplications(withBundleIdentifier: clientBundleID).first {
@@ -210,7 +229,7 @@ struct LabRunner {
             settle(200)
         }
         if reselectMs > 0 {
-            selectFromAnotherProcess(source.id)
+            try select(source, typist: typist)
             settle(reselectMs)
         }
         let reported = try? service.currentInputSource()
@@ -222,15 +241,15 @@ struct LabRunner {
             return (LabJudge.judge(observation, expectation: nil), "reported \(reported?.id ?? "nothing")")
         }
         for code in expectation.keyCodes {
-            key(CGKeyCode(code))
+            try typist.press(code)
             settle(110)
         }
         if let commit = expectation.commitKeyCode {
             settle(450)
-            key(CGKeyCode(commit))
+            try typist.press(commit)
         }
-        let text = readStableText()
-        clearDocument()
+        let text = try readStableText(typist)
+        try typist.emptyDraft()
         let observation = LabObservation(
             textBefore: textBefore,
             baselineText: baseline,
@@ -243,23 +262,25 @@ struct LabRunner {
 
     /// Selects `source`, sends its latin-mode key and checks with a probe that the mode took.
     /// Returns why not when it did not, which voids the attempt rather than failing the switch.
-    private func enterLatinMode(_ mode: LabLatinMode, of source: InputSourceInfo) -> String? {
-        key(53)
-        selectFromAnotherProcess(source.id)
+    private func enterLatinMode(
+        _ mode: LabLatinMode, of source: InputSourceInfo, typist: LabTypist
+    ) throws -> String? {
+        try typist.press(53)
+        try select(source, typist: typist)
         settle(max(settleMs, 400))
         if mode.isModifier {
-            tapModifier(CGKeyCode(mode.keyCode), flag: Self.modifierFlag(forKeyCode: mode.keyCode))
+            try typist.tapModifier(mode.keyCode, flags: Self.modifierFlag(forKeyCode: mode.keyCode).rawValue)
         } else {
-            key(CGKeyCode(mode.keyCode))
+            try typist.press(mode.keyCode)
         }
         settle(200)
-        clearDocument()
+        try typist.emptyDraft()
         for code in LabLatinMode.probeKeyCodes {
-            key(CGKeyCode(code))
+            try typist.press(code)
             settle(110)
         }
-        let probe = readStableText()
-        clearDocument()
+        let probe = try readStableText(typist)
+        try typist.emptyDraft()
         guard LabLatinMode.holds(probeText: probe) else {
             return "could not leave \(source.localizedName) in latin mode first (probe typed \"\(probe)\"); "
                 + "if its latin-mode key is switched off in its own settings, this case cannot happen to you"
@@ -273,38 +294,33 @@ struct LabRunner {
     /// that called TISSelectInputSource, WeType took every letter as committed latin (3 of 3),
     /// while the same selection made by a separate process composed every time (3 of 3). A lab
     /// that selected in-process would therefore report a failure of its own making.
+    ///
+    /// The child only selects. It sends no key of its own, because nothing in it checks the focus.
     private func selectFromAnotherProcess(_ id: String) {
         let child = Process()
         child.executableURL = URL(fileURLWithPath: CommandLine.arguments[0])
-        child.arguments = ["source", id, "--quiet"]
+        child.arguments = SourceCommandPolicy.selectOnlyArguments(id: id)
         try? child.run()
         child.waitUntilExit()
     }
 
-    private func selectDirectly(_ source: InputSourceInfo) {
-        SwitchActivationPolicy.selectWithKanaPrelude(
-            target: source,
-            current: { try? service.currentInputSource() },
+    private func select(_ source: InputSourceInfo, typist: LabTypist) throws {
+        try typist.enter(
+            source,
+            current: try? service.currentInputSource(),
             userRecipes: ActivationRecipeStore().load().recipes,
-            postKana: EventTapMonitor.postKanaKeyEvent,
-            wait: { delay, then in
-                RunLoop.current.run(until: Date(timeIntervalSinceNow: delay))
-                then()
-            },
-            select: {}
+            select: { selectFromAnotherProcess(source.id) }
         )
-        selectFromAnotherProcess(source.id)
     }
 
     /// Fires the user's own trigger, unmarked, so CmdIME's event tap treats it as a real key press.
-    private func fire(_ trigger: KeyTrigger) {
-        let code = CGKeyCode(trigger.keyCode)
-        let flag = Self.modifierFlag(forKeyCode: trigger.keyCode)
-        tapModifier(code, flag: flag)
+    private func fire(_ trigger: KeyTrigger, typist: LabTypist) throws {
+        let flags = Self.modifierFlag(forKeyCode: trigger.keyCode).rawValue
+        try typist.tapModifier(trigger.keyCode, flags: flags)
         if trigger.gesture == .doubleTap {
             // Inside the double-tap window, or the second tap reads as another single tap.
             settle(80)
-            tapModifier(code, flag: flag)
+            try typist.tapModifier(trigger.keyCode, flags: flags)
         }
     }
 
@@ -329,10 +345,10 @@ struct LabRunner {
         return FileManager.default.displayName(atPath: url.path).replacingOccurrences(of: ".app", with: "")
     }
 
-    private func openScratchDocument() throws -> URL {
+    /// Opens the draft of this run in the client. Whether it got the focus is `LabTypist`'s to confirm.
+    private func openScratchDocument(in folder: URL) throws -> URL {
         let isTextEdit = clientBundleID == Self.textEditID
-        let url = FileManager.default.temporaryDirectory
-            .appendingPathComponent(isTextEdit ? "cmd-ime-lab.txt" : "cmd-ime-lab.html")
+        let url = folder.appendingPathComponent(isTextEdit ? "cmd-ime-lab.txt" : "cmd-ime-lab.html")
         try (isTextEdit ? "" : Self.scratchPage).write(to: url, atomically: true, encoding: .utf8)
         let opener = Process()
         opener.executableURL = URL(fileURLWithPath: "/usr/bin/open")
@@ -357,8 +373,7 @@ struct LabRunner {
                 return url
             }
         }
-        fputs("error: \(clientName) did not come to the front, so nothing was typed.\n", stderr)
-        exit(7)
+        throw LabStop.draftNotConfirmed
     }
 
     /// One text area that takes focus on load, and nothing else that could catch a key.
@@ -392,59 +407,20 @@ struct LabRunner {
         return NSWorkspace.shared.frontmostApplication?.bundleIdentifier
     }
 
-    /// Every key is guarded: the user can click away at any moment, and this must never type
-    /// into whatever they clicked on.
-    private func guardFront() {
-        guard frontmostBundleID() == clientBundleID else {
-            fputs("error: \(clientName) lost focus, so the run stopped.\n", stderr)
-            exit(8)
-        }
-    }
-
-    private func key(_ code: CGKeyCode, flags: CGEventFlags = []) {
-        guardFront()
-        for down in [true, false] {
-            let event = CGEvent(keyboardEventSource: eventSource, virtualKey: code, keyDown: down)!
-            event.flags = flags
-            event.post(tap: .cghidEventTap)
-            settle(30)
-        }
-    }
-
-    private func tapModifier(_ code: CGKeyCode, flag: CGEventFlags) {
-        guardFront()
-        let down = CGEvent(keyboardEventSource: eventSource, virtualKey: code, keyDown: true)!
-        down.type = .flagsChanged
-        down.flags = flag
-        down.post(tap: .cghidEventTap)
-        settle(60)
-        let up = CGEvent(keyboardEventSource: eventSource, virtualKey: code, keyDown: false)!
-        up.type = .flagsChanged
-        up.flags = []
-        up.post(tap: .cghidEventTap)
-    }
-
     /// How long the client is left alone between the last keystroke and the switch.
     static let quietBeforeSwitchMs = 200
-
-    private func clearDocument() {
-        key(0, flags: .maskCommand)  // Command+A
-        settle(80)
-        key(51)                      // Delete
-        settle(80)
-    }
 
     /// Reads until the text stops changing. An input method with inline preedit, Squirrel for one,
     /// shows the pinyin in the client while it composes; reading once, too early, catches that raw
     /// latin and looks exactly like the failure this lab is meant to catch.
-    private func readStableText(timeoutMs: Int = 2000) -> String {
-        var previous = readText()
+    private func readStableText(_ typist: LabTypist, timeoutMs: Int = 2000) throws -> String {
+        var previous = try typist.draftText()
         var stableFor = 0
         var waited = 0
         while waited < timeoutMs {
             settle(120)
             waited += 120
-            let current = readText()
+            let current = try typist.draftText()
             if current == previous {
                 stableFor += 120
                 if stableFor >= 360, !current.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
@@ -456,20 +432,6 @@ struct LabRunner {
             }
         }
         return previous
-    }
-
-    private func readText() -> String {
-        guard let app = NSRunningApplication.runningApplications(withBundleIdentifier: clientBundleID).first else {
-            return ""
-        }
-        let element = AXUIElementCreateApplication(app.processIdentifier)
-        var focused: CFTypeRef?
-        guard AXUIElementCopyAttributeValue(element, kAXFocusedUIElementAttribute as CFString, &focused) == .success,
-              let focused else { return "" }
-        var value: CFTypeRef?
-        guard AXUIElementCopyAttributeValue(focused as! AXUIElement, kAXValueAttribute as CFString, &value) == .success
-        else { return "" }
-        return value as? String ?? ""
     }
 
     private func settle(_ milliseconds: Int) {

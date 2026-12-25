@@ -3,14 +3,6 @@ import Combine
 import Foundation
 import KeyboardSwitcherCore
 
-enum BoardNotice: Equatable {
-    case rejected(String)
-    /// Something the app tried to do did not work; the text is what went wrong.
-    case failed(String)
-    case removed(slotName: String)
-    case found(sourceID: String, name: String)
-}
-
 /// What the Apps page says about the last App Rule edit, under its board; VoiceOver hears it too.
 /// Kept apart from `BoardNotice` so a rule that could not be saved is reported where it was
 /// edited, not later on the Slots page.
@@ -82,7 +74,11 @@ final class AppModel: ObservableObject {
     @Published var updateStatus: UpdateStatus
     @Published private(set) var slotNotices: [InputRole: String] = [:]
 
-    @Published private(set) var boardNotice: BoardNotice?
+    @Published private(set) var notices = SettingsNotices()
+    private(set) var boardNotice: BoardNotice? {
+        get { notices.board }
+        set { notices.board = newValue }
+    }
     @Published private(set) var appRuleNotice: AppRuleNotice?
     @Published private(set) var canUndoRemoval = false
     @Published private(set) var newSourceIDs: Set<String> = []
@@ -118,6 +114,7 @@ final class AppModel: ObservableObject {
     }
     let launchedInterfaceLanguage = InterfaceLanguage.stored
     private var updateReminderTimer: Timer?
+    private let updateReminderCheck = UpdateReminderCheck()
     @Published private(set) var sourceRefreshMessage: String?
     private var selectedSourceObserver: InputSourceChangeObserver?
     private var sourceChangeObserver: InputSourceChangeObserver?
@@ -188,6 +185,12 @@ final class AppModel: ObservableObject {
         slotNotices[role] = message
     }
 
+    /// A Switch button that did nothing shows on its slot, and counts as a failed switch like any other.
+    private func reportSwitchFailure(_ message: String, for role: InputRole) {
+        reportSlotFailure(message, for: role)
+        switchEnded(.failed(message))
+    }
+
     static var currentVersion: String {
         Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "0.0.0"
     }
@@ -198,12 +201,13 @@ final class AppModel: ObservableObject {
         var initialConfig: SwitcherConfig
         var isFirstRun = false
         var recoveryMessage: String?
+        var resetMessage: String?
         do {
             let result = try configStore.loadOrRecover()
             initialConfig = result.config
             isFirstRun = result.isFirstRun
             if let backupURL = result.recoveredBackupURL {
-                recoveryMessage = String(localized: "Config was unreadable; backed it up to \(backupURL.lastPathComponent) and reset to defaults.")
+                resetMessage = String(localized: "Config was unreadable; backed it up to \(backupURL.lastPathComponent) and reset to defaults.")
             } else if result.config.unreadableBindingCount > 0 {
                 // A config written by a newer CmdIME, or a binding for an action since removed
                 // (pinyin recovery, after 0.8.3). Everything else was kept, but the user has to
@@ -216,7 +220,7 @@ final class AppModel: ObservableObject {
         } catch {
             // A config file exists but could not be moved aside: not a first run.
             initialConfig = SwitcherConfig.default.completingSetup()
-            recoveryMessage = String(localized: "Could not read config: \(error.localizedDescription). Using defaults.")
+            resetMessage = String(localized: "Could not read config: \(error.localizedDescription). Using defaults.")
         }
 
         self.isFreshConfig = isFirstRun
@@ -242,13 +246,14 @@ final class AppModel: ObservableObject {
         refreshRuntimeStatus()
         startListeningIfReady()
         syncSystemInputIndicator()
-        if let recoveryMessage {
-            statusText = recoveryMessage
+        if let resetMessage { notices.configWasReset(resetMessage) }
+        if let message = resetMessage ?? recoveryMessage {
+            statusText = message
         }
     }
 
     /// Picks up config.json edits made outside the app (`keyboardctl`, an editor, an import).
-    /// The app's own saves read back as unchanged and do nothing.
+    /// The app's own saves read back as unchanged, which leaves nothing to apply.
     func reloadConfigFromDisk() {
         // An import writes config.json before its themes, fonts and recipes and makes them
         // live together when it ends; reading now would apply half of it.
@@ -256,12 +261,14 @@ final class AppModel: ObservableObject {
             isReloadHeldBackByImport = true
             return
         }
-        switch ConfigReload.decide(fileData: try? Data(contentsOf: configStore.url), applied: config) {
+        let decision = ConfigReload.decide(fileData: try? Data(contentsOf: configStore.url), applied: config)
+        notices.configReloaded(decision)
+        switch decision {
         case .unchanged:
-            return
-        case let .unreadable(reason):
+            syncSystemInputIndicator()
+        case .unreadable:
             // Kept as is: a later save here copies the file aside before replacing it.
-            statusText = String(localized: "config.json changed but could not be read (\(reason)). Keeping the current settings.")
+            if let failure = notices.failure(.configReload) { statusText = failure }
         case let .apply(next):
             applyConfigFromDisk(next)
             statusText = String(localized: "Applied the changes made to config.json")
@@ -640,39 +647,19 @@ final class AppModel: ObservableObject {
 
     private lazy var updateCard = UpdateCardController(model: self)
 
-    private static let systemBadgeHiddenByCmdIMEKey = "systemInputBadgeHiddenByCmdIME"
+    private let systemBadge = SystemInputBadge()
     /// Set by Quit CmdIME on the General page; applied once the quit really goes through.
     private var restoresSystemBadgeOnExit = false
 
     /// The process is exiting (AppDelegate.applicationWillTerminate).
     func willTerminate() {
-        if restoresSystemBadgeOnExit { syncSystemInputIndicator(bubbleOn: false) }
+        if restoresSystemBadgeOnExit { try? systemBadge.restoreBeforeQuitting() }
     }
 
-    /// The only system-wide preference CmdIME writes: macOS's own input source badge (macOS 14+)
-    /// stays hidden while the switch indicator is on and comes back when it goes off. A flag in the
-    /// app's defaults records that CmdIME hid it, so a badge the user hid by hand is never restored.
-    func syncSystemInputIndicator(bubbleOn: Bool? = nil, reportsFailure: Bool = false) {
-        guard #available(macOS 14, *) else { return }
-        let defaults = UserDefaults.standard
-        let isHidden = SystemInputIndicator.isHidden()
-        if !isHidden { defaults.removeObject(forKey: Self.systemBadgeHiddenByCmdIMEKey) }
-        let action = SystemInputIndicator.sync(
-            bubbleOn: bubbleOn ?? config.showSwitchIndicator,
-            isHidden: isHidden,
-            hiddenByCmdIME: defaults.bool(forKey: Self.systemBadgeHiddenByCmdIMEKey)
-        )
+    /// macOS's own input source badge follows the switch indicator; `SystemInputBadge` decides how.
+    func syncSystemInputIndicator(reportsFailure: Bool = false) {
         do {
-            switch action {
-            case .keep:
-                return
-            case .hide:
-                try SystemInputIndicator.setHidden(true)
-                defaults.set(true, forKey: Self.systemBadgeHiddenByCmdIMEKey)
-            case .restore:
-                try SystemInputIndicator.setHidden(false)
-                defaults.removeObject(forKey: Self.systemBadgeHiddenByCmdIMEKey)
-            }
+            try systemBadge.sync(bubbleOn: config.showSwitchIndicator)
         } catch {
             guard reportsFailure else { return }
             boardNotice = .failed(
@@ -988,7 +975,9 @@ final class AppModel: ObservableObject {
         Task {
             do {
                 let result = try await updates.check(currentVersion: currentVersion)
-                updateStatus = result.isUpdateAvailable
+                let offers = result.isUpdateAvailable
+                    && UpdateReminderPolicy.shouldOffer(latest: result.latestVersion, state: reminderState, askedByUser: true)
+                updateStatus = offers
                     ? .available(result)
                     : .upToDate(result)
                 statusText = updateStatus.message
@@ -1063,27 +1052,35 @@ final class AppModel: ObservableObject {
     func startUpdateReminder() {
         runUpdateReminderIfDue()
         updateReminderTimer = Timer.scheduledTimer(withTimeInterval: 60 * 60, repeats: true) { [weak self] _ in
-            MainActor.assumeIsolated { self?.runUpdateReminderIfDue() }
+            MainActor.assumeIsolated { self?.runUpdateReminderIfDue(isHourly: true) }
         }
     }
 
-    private func runUpdateReminderIfDue() {
-        guard UpdateReminderPolicy.shouldCheck(now: Date(), state: reminderState), !updateStatus.isChecking else { return }
-        UserDefaults.standard.set(Date(), forKey: ReminderKey.lastCheck)
+    private func runUpdateReminderIfDue(isHourly: Bool = false) {
+        guard !updateStatus.isChecking else { return }
         let currentVersion = Self.currentVersion
         Task {
-            // A failed background check stays quiet; the next one comes with the next interval.
-            guard let result = try? await updates.check(currentVersion: currentVersion), result.isUpdateAvailable else { return }
+            // A failed background check stays quiet; the hourly timer brings the next one.
+            guard let result = await updateReminderCheck.runIfDue(
+                isHourly: isHourly, now: Date(), state: reminderState,
+                check: { try await self.updates.check(currentVersion: currentVersion) },
+                answered: { UserDefaults.standard.set(Date(), forKey: ReminderKey.lastCheck) }
+            ), result.isUpdateAvailable,
+                UpdateReminderPolicy.shouldOffer(latest: result.latestVersion, state: reminderState,
+                                                 askedByUser: false) else { return }
             updateStatus = .available(result)
             guard UpdateReminderPolicy.shouldNotify(latest: result.latestVersion, current: currentVersion,
                                                     state: reminderState) else { return }
             // Once per version: the notification when macOS allows it, otherwise the card, which
             // shows the same as the settings window's update bar without taking focus.
+            // The permission prompt can sit for a while: the user may have turned this off or skipped
+            // the version meanwhile.
+            let isStillWanted: @MainActor () -> Bool = {
+                UpdateReminderPolicy.shouldNotify(latest: result.latestVersion, current: currentVersion, state: self.reminderState)
+            }
             if !(await UpdateNotification.post(version: result.latestVersion, headline: result.notes.headline,
-                                               releaseURL: result.releaseURL,
-                                               isStillWanted: { [weak self] in self?.reminderState.notifies ?? false })) {
-                // The permission prompt can sit for a while; the user may have turned this off meanwhile.
-                guard reminderState.notifies else { return }
+                                               releaseURL: result.releaseURL, isStillWanted: isStillWanted)) {
+                guard isStillWanted() else { return }
                 updateCard.show()
             }
             UserDefaults.standard.set(result.latestVersion, forKey: ReminderKey.lastNotified)
@@ -1276,6 +1273,10 @@ final class AppModel: ObservableObject {
         }
     }
 
+    func dismissFailure(_ kind: SettingsNotices.FailureKind) {
+        notices.dismissFailure(kind)
+    }
+
     func dismissBoardNotice() {
         if case .removed = boardNotice { pendingUndo = nil }
         restoreUndoNotice()
@@ -1410,7 +1411,7 @@ final class AppModel: ObservableObject {
             scan()
         }
         guard let source = matchedSource(for: role) else {
-            reportSlotFailure(String(localized: "No input source matched this slot"), for: role)
+            reportSwitchFailure(String(localized: "No input source matched this slot"), for: role)
             return
         }
         settingsSwitchDeadline = Date(timeIntervalSinceNow: Self.settingsSwitchBudget)
@@ -1430,14 +1431,15 @@ final class AppModel: ObservableObject {
         do {
             let current = try inputSources.selectInputSourceAndConfirm(id: source.id)
             guard current?.id == source.id else {
-                reportSlotFailure(InputSourceInfo.verificationMessage(requested: source, current: current), for: role)
+                reportSwitchFailure(InputSourceInfo.verificationMessage(requested: source, current: current), for: role)
                 return
             }
             showSwitchIndicator(for: role, source: source)
             clearSlotNotice(for: role)
+            switchEnded(.confirmed)
             statusText = String(localized: "Selected \(source.localizedName)")
         } catch {
-            reportSlotFailure(error.localizedDescription, for: role)
+            reportSwitchFailure(error.localizedDescription, for: role)
         }
     }
 
@@ -1620,6 +1622,9 @@ final class AppModel: ObservableObject {
                     self?.statusText = message
                 }
             }
+            nextMonitor.onSwitchOutcome = { [weak self] outcome in
+                MainActor.assumeIsolated { self?.switchEnded(outcome) }
+            }
             // Already on the main thread: the monitor reports from work it scheduled
             // there itself. Hopping again only pushed the bubble one run-loop turn
             // further from the key that asked for it.
@@ -1638,6 +1643,10 @@ final class AppModel: ObservableObject {
                 MainActor.assumeIsolated {
                     self?.triggeredSwitches.send(SetupTriggeredSwitch(slotID: role, sourceID: source.id, trigger: trigger))
                 }
+            }
+            // From the tap callback, which runs on the main run loop.
+            nextMonitor.onTriggerPress = { [weak self] in
+                MainActor.assumeIsolated { self?.appMemory.triggerDidPress() }
             }
             nextMonitor.onPeek = { [weak self] in
                 MainActor.assumeIsolated { self?.showPeekIndicator() }
@@ -1660,6 +1669,13 @@ final class AppModel: ObservableObject {
             keyboardControlState = permissions.isReady ? "Failed" : "Needs permission"
             statusText = error.localizedDescription
         }
+    }
+
+    /// Every switch ends here, so an unchanged answer must not redraw the settings window.
+    private func switchEnded(_ outcome: SwitchOutcome) {
+        var next = notices
+        next.switchEnded(outcome)
+        if next != notices { notices = next }
     }
 
     /// Another app in front: the caret auto space read belongs to the app that was left.

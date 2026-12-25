@@ -46,6 +46,9 @@ struct ContentView: View {
             guard navigation.selection != .slots, case let .failed(reason)? = notice else { return }
             SetupGuideNavigation.announce(reason)
         }
+        .onChange(of: model.notices.failures) { [announced = model.notices.failures] failures in
+            for failure in failures where !announced.contains(failure) { SetupGuideNavigation.announce(failure.text) }
+        }
         .onAppear {
             resetDrafts()
         }
@@ -60,6 +63,11 @@ struct ContentView: View {
                 // A replayed guide hides the notice only where the two would stack.
                 WhatsNewNoticeBar(model: model,
                                   isSetupGuideReopened: setupSession.isReopened && navigation.selection == .setup)
+                // Failures from while nobody was looking: settings reset or not read again, a switch
+                // that did not happen. Every page shows them until dismissed or put right.
+                ForEach(model.notices.failures) { failure in
+                    WindowFailureBar(message: failure.text) { model.dismissFailure(failure.kind) }
+                }
                 // Saving and the login item report failures through the board notice, which
                 // the Slots page shows itself; every other page shows them here.
                 if navigation.selection != .slots, case let .failed(reason) = model.boardNotice {
@@ -222,7 +230,7 @@ struct UpdateAvailableBar: View {
     }
 }
 
-/// A failure from saving or the login item, drawn like the Slots page's failure notice.
+/// A failure that belongs to no control on the page, drawn like the Slots page's failure notice.
 private struct WindowFailureBar: View {
     let message: String
     let onDismiss: () -> Void

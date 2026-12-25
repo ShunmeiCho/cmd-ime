@@ -108,7 +108,7 @@ struct IndicatorSettingsSection: View {
                     .font(.caption)
                     .foregroundStyle(DesignTokens.Colors.textMuted)
                     .explanation()
-                if #available(macOS 14, *) {
+                if SystemInputIndicator.hidesBadge(on: ProcessInfo.processInfo.operatingSystemVersion) {
                     Text("While it is on, CmdIME hides the macOS badge under the cursor. Turn it off to get the badge back.")
                         .font(.caption)
                         .foregroundStyle(DesignTokens.Colors.textMuted)

@@ -33,5 +33,10 @@ let package = Package(
             name: "KeyboardSwitcherCoreTests",
             dependencies: ["KeyboardSwitcherCore", "TestProcessType"]
         ),
+        // Runs the built keyboardctl as a child process, against files of its own.
+        .testTarget(
+            name: "keyboardctlTests",
+            dependencies: ["keyboardctl", "KeyboardSwitcherCore", "TestProcessType"]
+        ),
     ]
 )
