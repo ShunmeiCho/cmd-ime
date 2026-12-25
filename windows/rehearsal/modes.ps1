@@ -17,6 +17,9 @@ param(
   [int] $Writes = 1,
   [int[]] $Waits = (0, 50, 200, 1000),
   [int] $Soon = 5,
+  [int] $Seen = 5,
+  [int] $Limit = 1000,
+  [int] $Later = 200,
   [int] $Untouched = 3,
   [int] $Lowly = 3
 )
@@ -107,6 +110,7 @@ namespace Lab {
     public static readonly List<string> Seen = new List<string>();
     public static string Last, Before, After;
     public static double WrittenAt;
+    public static bool Changed;
     public static double Now() { return Math.Round(clock.Elapsed.TotalMilliseconds, 1); }
     static void Until(double time) {
       for (double left; (left = time - clock.Elapsed.TotalMilliseconds) > 0;) Thread.Sleep(left > 20 ? 1 : 0);
@@ -144,6 +148,17 @@ namespace Lab {
       Look(window);
       After = Last;
       return answers;
+    }
+    // The same as soon as the window no longer answers with the mode to write, or once the limit is up. Changed says which.
+    public static long?[] WriteOnChange(IntPtr window, double limit, long open, long conversion) {
+      double end = clock.Elapsed.TotalMilliseconds + limit;
+      for (Changed = false; !Changed && clock.Elapsed.TotalMilliseconds < end;) {
+        Look(window);
+        long? now = Control(InputWindowOf(window), 5, 0);
+        Changed = now.HasValue && (now.Value != 0) != (open != 0);
+        if (!Changed) Thread.Sleep(5);
+      }
+      return WriteAt(window, 0, open, conversion);
     }
     // Says when the window was in front and something in it had the focus.
     public static double? ToFront(IntPtr window) {
@@ -930,6 +945,9 @@ function Keep-Row($row) {
 # What a program would do that remembers the mode of a window: ask the window to go back to the input method, wait so many
 # milliseconds from the moment it has it, write the mode that it had, and let the person type. Without a wait nothing is
 # written, and when the mode changes by itself can be seen. A window behind is asked and written to while it is behind.
+# With "seen" the writing waits until the window no longer answers with the mode that it had, or until the limit, and what
+# it answers is looked at once more a while later. In one that is "left" another window takes the front as soon as it has
+# the input method, and nothing is written before it is in front again.
 function Try-Soon($name, $place, $wait) {
   $way = "$name, $place"
   if ($script:in_vain[$way] -ge 3) { throw 'three times in a row the request did not switch it' }
@@ -938,11 +956,27 @@ function Try-Soon($name, $place, $wait) {
     $kept = Leave-English $app
     if ($place -eq 'behind') { Cover $app us }
     $before = Read-App $app
+    $another = Top $other
     $switched = [Lab.Native]::AskFor($app.top, $layouts.pinyin)
     if ($null -eq $switched) { $script:in_vain[$way]++; throw "the request did not switch it while it was $place" }
     $script:in_vain[$way] = 0
-    $answers, $front = $null, $null
-    if ($null -eq $wait) { [Lab.Native]::Watch($app.top, $switched + 1500) } else { $answers = [Lab.Native]::WriteAt($app.top, $switched + $wait, $kept.open, $kept.conversion) }
+    $answers, $front, $gone, $stayed = $null, $null, $null, $null
+    if ($place -eq 'left') {
+      $gone = [Lab.Native]::ToFront($another)
+      if ($null -eq $gone) { throw 'the other window did not come to the front' }
+      [Lab.Native]::Watch($app.top, $gone + 500)
+      $front = [Lab.Native]::ToFront($app.top)
+      if ($null -eq $front) { throw 'it did not come to the front again' }
+    }
+    if ($null -eq $wait) {
+      [Lab.Native]::Watch($app.top, $switched + 1500)
+    } elseif ($wait -eq 'seen') {
+      $answers = [Lab.Native]::WriteOnChange($app.top, $Limit, $kept.open, $kept.conversion)
+      [Lab.Native]::Watch($app.top, [Lab.Native]::Now() + $Later)
+      $stayed = [Lab.Native]::Last
+    } else {
+      $answers = [Lab.Native]::WriteAt($app.top, $switched + $wait, $kept.open, $kept.conversion)
+    }
     if ($place -eq 'behind') {
       $front = [Lab.Native]::ToFront($app.top)
       if ($null -eq $front) { throw 'it did not come to the front again' }
@@ -958,17 +992,18 @@ function Try-Soon($name, $place, $wait) {
     $back = $null -ne $answers -and [Lab.Native]::After -eq $wanted
     $undone = if ($back) { $seen | Select-Object -Skip ($from + 1) | Where-Object { $_ -notlike "*: $wanted" } | Select-Object -First 1 }
     $row = [ordered]@{
-      cell = $script:cell; step = 'result'; program = $name; place = $place; way = $(if ($null -eq $wait) { 'not written' } else { "after $wait ms" })
-      kept = Show $kept; switched_ms = $switched; written_ms = $(if ($answers) { [Lab.Native]::WrittenAt }); front_ms = $front; first_key_ms = $first_key
+      cell = $script:cell; step = 'result'; program = $name; place = $place; way = $(if ($null -eq $wait) { 'not written' } elseif ($wait -eq 'seen') { 'once it changed' } else { "after $wait ms" })
+      kept = Show $kept; switched_ms = $switched; gone_ms = $gone; changed = $(if ($wait -eq 'seen') { [Lab.Native]::Changed }); written_ms = $(if ($answers) { [Lab.Native]::WrittenAt }); front_ms = $front; first_key_ms = $first_key
       before = [Lab.Native]::Before; answers = $answers; after = [Lab.Native]::After; typed = $typed; end = Show $end; seen = $seen
-      call_right = $null -ne $answers -and $answers[0] -eq 0 -and $answers[1] -eq 0; back_right = $back; undone = $undone
+      call_right = $null -ne $answers -and $answers[0] -eq 0 -and $answers[1] -eq 0; back_right = $back
+      later = $stayed; later_right = $(if ($stayed) { $stayed -eq $wanted }); undone = $undone
     }
     # In another layout the probe comes out in English whatever the mode is.
     $strayed = $seen | Where-Object { $_ -notlike '*: 0x08040804 *' -and $_ -notlike '* ms: written' } | Select-Object -First 1
     if ($strayed) { Record $row; throw "Pinyin did not stay active: $strayed" }
     Keep-Row $row
     $did = if ($answers) {
-      "had $([Lab.Native]::Before), wrote at $([Lab.Native]::WrittenAt), answers $($answers[0]) and $($answers[1]), then $([Lab.Native]::After)$(if ($undone) { ", LATER $undone" })"
+      "$(if ($wait -eq 'seen' -and -not [Lab.Native]::Changed) { 'NO CHANGE SEEN, ' })had $([Lab.Native]::Before), wrote at $([Lab.Native]::WrittenAt), answers $($answers[0]) and $($answers[1]), then $([Lab.Native]::After)$(if ($stayed) { ", $Later ms on $stayed" })$(if ($undone) { ", LATER $undone" })"
     } else { $seen -join '; ' }
     "in Pinyin at $switched, $did, first key at $first_key, types $typed"
   } finally { Close-App $app }
@@ -1009,7 +1044,7 @@ function Measure-Back {
     foreach ($name in 'notepad', 'chromium', 'vscode', 'terminal') {
       $script:unopened = 0
       # One of each in turn, so that a slow quarter of an hour does not meet one of them only.
-      for ($time = 1; $time -le ($Soon, $Untouched, $Lowly | Measure-Object -Maximum).Maximum; $time++) {
+      for ($time = 1; $time -le ($Soon, $Seen, $Untouched, $Lowly | Measure-Object -Maximum).Maximum; $time++) {
         foreach ($place in 'in front', 'behind') {
           foreach ($wait in $Waits) {
             if ($time -le $Soon) { Measure-It "$name, $place, after $wait ms, $time" { Try-Soon $name $place $wait } }
@@ -1017,14 +1052,18 @@ function Measure-Back {
           if ($time -le $Untouched) { Measure-It "$name, $place, not written, $time" { Try-Soon $name $place $null } }
           if ($time -le $Lowly) { Measure-It "$name, $place, not elevated, $time" { Try-Lowly $name $place } }
         }
+        foreach ($place in 'in front', 'left') {
+          if ($time -le $Seen) { Measure-It "$name, $place, once it changed, $time" { Try-Soon $name $place seen } }
+        }
       }
-      foreach ($place in 'in front', 'behind') {
-        foreach ($way in @($Waits | ForEach-Object { "after $_ ms" }) + 'not written', 'not elevated') {
+      foreach ($place in 'in front', 'behind', 'left') {
+        $ways = @(if ($place -ne 'left') { @($Waits | ForEach-Object { "after $_ ms" }) + 'not written' + 'not elevated' }) + @(if ($place -ne 'behind') { 'once it changed' })
+        foreach ($way in $ways) {
           $of = @($script:rows | Where-Object { $_.program -eq $name -and $_.place -eq $place -and $_.way -eq $way })
           $count = { param($what) @($of | Where-Object $what).Count }
-          $asked = switch ($way) { 'not written' { $Untouched } 'not elevated' { $Lowly } default { $Soon } }
+          $asked = switch ($way) { 'not written' { $Untouched } 'not elevated' { $Lowly } 'once it changed' { $Seen } default { $Soon } }
           $keys = @($of | Where-Object first_key_ms | ForEach-Object { $_.first_key_ms } | Sort-Object)
-          '{0,-52} {1}' -f "$name, $place, $way, in all", ("measured $($of.Count) of $($asked): call right $(& $count call_right), read back right $(& $count back_right), changed later $(& $count undone), " +
+          '{0,-52} {1}' -f "$name, $place, $way, in all", ("measured $($of.Count) of $($asked): call right $(& $count call_right), read back right $(& $count back_right)$(if ($way -eq 'once it changed') { ", still right $Later ms on $(& $count later_right), change seen $(& $count changed)" }), changed later $(& $count undone), " +
             "types English $(& $count { $_.typed -eq 'English' }), Chinese $(& $count { $_.typed -eq 'Chinese' }), neither $(& $count { $_.typed -like 'neither*' })" +
             $(if ($keys) { "; first key at $($keys[0]) to $($keys[-1])" }))
         }
