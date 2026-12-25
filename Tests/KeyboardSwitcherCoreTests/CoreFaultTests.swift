@@ -50,8 +50,8 @@ struct CoreFaultTests {
 
         // The app goes on with other settings, and its next save writes those over the file.
         #expect(try Data(contentsOf: store.url) == before)
+        #expect(try FileManager.default.contentsOfDirectory(atPath: root.path).sorted() == ["config.json", "config.json.before-reset.bak"])
         #expect(try Data(contentsOf: store.url.appendingPathExtension("before-reset.bak")) == before)
-        #expect(try FileManager.default.contentsOfDirectory(atPath: root.path).count == 2)
     }
 
     @Test("a command that the core fails says so and writes nothing")
