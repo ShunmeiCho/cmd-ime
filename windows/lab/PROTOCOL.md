@@ -25,8 +25,9 @@ take to arrive and what an editor shows during a composition, and the rules for 
 changed for it. A later rehearsal made one of 691 attempts that produced no text, which left its cell with
 29 attempts of the wide N and no way to a conclusion; since version 4 such attempts are made up for, by a
 rule that does not ask which language came out. An upper bound asked for all 100 attempts in the wide N, so
-one such attempt would have ruled it out for good; since version 6 it asks for 90. No rule for a conclusion
-was chosen after looking at a result, and nothing typed in a rehearsal counts as data.
+one such attempt would have ruled it out for good; since version 6 it asks for 90. Both changes came from
+attempts that showed no text at all. No rule was chosen by which language came out, and nothing typed in a
+rehearsal counts as data.
 
 ## Cells
 

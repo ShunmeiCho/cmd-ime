@@ -103,15 +103,15 @@ that gives no answer, says nothing about the focus; that read has failed, and th
 its own. The down and up of a key are one injection, so no key stays down.
 
 **What is left between the look and the key** cannot be taken away from outside, because Windows has no call
-that types only if a certain window is in front. In each of the rehearsals of versions 4 to 6 half of the looks had
-ended 1 µs or less before the key was sent, and none more than 0.2 ms; for the 4230 keys of the probes that
-was 2.4 ms or less altogether. The answer of step 4 is older, about 4 ms as a rule and 0.2 s at worst, but in
-that time only the field inside the same window can go unnoticed. A window that comes to the front in such a moment gets
-one key, whichever is next: a letter, Space, Enter, Esc, Shift, or in Notepad one of the two shortcuts.
-Enter may press a button there. It is one key and no more, since the next one has its own look, which ends
-the batch and says so in the record. What keeps it from happening is that nobody uses the machine, that
-nothing is typed for longer than an hour, and that the first run with keys on a machine is watched by its
-owner.
+that types only if a certain window is in front. In each of the rehearsals of versions 4 to 6 half of the
+looks had ended 1 µs or less before the key was sent, and none more than 0.2 ms; for the 4230 keys of the
+probes that was 2.4 ms or less altogether. The answer of step 4 is older, about 4 ms as a rule and 0.2 s at
+worst, but in that time only the field inside the same window can go unnoticed. A window that comes to the
+front in such a moment gets one key, whichever is next: a letter, Space, Enter, Esc, Shift, or one of the
+shortcuts below. Enter may press a button there, and Ctrl and W may close a tab. It is one key and no more,
+since the next one has its own look, which ends the batch and says so in the record. What keeps it from
+happening is that nobody uses the machine, that nothing is typed for longer than an hour, and that the first
+run with keys on a machine is watched by its owner.
 
 **Whose window it is** is settled before anything in it is read (`windows_on_screen.rs`). Every document has
 a name that nothing else on the machine has. The tool looks at the windows that were not there before and
@@ -251,9 +251,10 @@ used. It answered these questions for that machine, and the self test asks them 
 - the whole check before the first key costs 3 to 4 ms in the four other programs. In the rehearsal of
   version 4, of 200 ms asked for, half of the attempts kept less than 204 ms; the slowest took 280 ms, in the
   browser. In the test window it costs nothing;
-- once in about 90 attempts Windows Terminal gave nothing to its program for three seconds, and handed the
-  text over while the next attempt typed its baseline. The first attempt then reads 没出字, or 无效 where the
-  baseline was what came late, and the second 无效. Neither passes for a result of the switch.
+- now and then, in one to three of about 90 attempts, Windows Terminal gives nothing to its program for three
+  seconds or longer, and hands the text over while a later attempt types its baseline. An attempt that waits
+  for its text then reads 没出字, and one whose baseline came late or holds the text of another reads 无效.
+  Neither passes for a result of the switch.
 
 The tests drive no line of `src/win`. What is known about that part comes from the rehearsal and from
 reading it. The rehearsal machine is a server, so nothing is known yet about the machine the tool was
