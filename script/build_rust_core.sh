@@ -3,7 +3,7 @@
 # Run it before the first swift build and after a change under crates/.
 set -euo pipefail
 
-ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)"
 TARGET="aarch64-apple-darwin"
 FRAMEWORK="$ROOT_DIR/crates/CmdimeCore/CmdimeFFI.xcframework"
 SLICE="$FRAMEWORK/macos-arm64"
@@ -24,8 +24,17 @@ put() {
   cmp -s "$1" "$2" || cp "$1" "$2"
 }
 LIBRARY="$ROOT_DIR/target/$TARGET/release/libcmdime_ffi.a"
-IS_NEW_LIBRARY=1
-if cmp -s "$LIBRARY" "$SLICE/libcmdime_ffi.a"; then IS_NEW_LIBRARY=0; fi
+# Names the library that what SwiftPM has linked was last cleared for. It goes before a new library comes, so that a
+# run cut short anywhere leaves the next one with it all to do.
+CLEARED_FOR="$ROOT_DIR/.build/cmdime-core.sha256"
+DIGEST="$(shasum -a 256 < "$LIBRARY")"
+IS_CLEARED=0
+if [[ -f "$CLEARED_FOR" && "$(cat "$CLEARED_FOR")" == "$DIGEST" ]]; then IS_CLEARED=1; fi
+if [[ $IS_CLEARED == 0 ]]; then
+  # A folder that is a link may be anybody's.
+  [[ ! -L "$ROOT_DIR/.build" ]] || { echo "error: $ROOT_DIR/.build is a link, and nothing outside this folder is deleted here. Make it a folder, and run this again." >&2; exit 1; }
+  rm -f "$CLEARED_FOR"
+fi
 put "$LIBRARY" "$SLICE/libcmdime_ffi.a"
 put "$ROOT_DIR/crates/cmdime-ffi/include/cmdime.h" "$SLICE/Headers/cmdime.h"
 put "$ROOT_DIR/crates/cmdime-ffi/include/module.modulemap" "$SLICE/Headers/module.modulemap"
@@ -33,22 +42,20 @@ put "$ROOT_DIR/crates/cmdime-ffi/xcframework.plist" "$FRAMEWORK/Info.plist"
 
 # SwiftPM does not look at the library when it decides what to link, and would leave a program with the old
 # core in it. One that is not there is linked again.
-if [[ $IS_NEW_LIBRARY == 1 ]]; then
-  # Until this is through, the next run has to do it again.
-  trap 'rm -f "$SLICE/libcmdime_ffi.a"' EXIT
+if [[ $IS_CLEARED == 0 ]]; then
   for configuration in debug release; do
     PRODUCTS="$(swift build --package-path "$ROOT_DIR" --configuration "$configuration" --show-bin-path)"
-    # Not ${PRODUCTS:?}: the bash of macOS leaves with what the trap returns then, which is 0.
     [[ -n "$PRODUCTS" ]] || { echo "error: SwiftPM names no folder for its $configuration build." >&2; exit 1; }
     [[ -d "$PRODUCTS" ]] || continue
-    # A folder that is a link may be anybody's. Nothing is deleted but what this package has linked itself.
+    # Nothing is deleted but what this package has linked itself.
     PRODUCTS="$(cd "$PRODUCTS" && pwd -P)"
-    if [[ "$PRODUCTS" != "$(cd "$ROOT_DIR" && pwd -P)/.build/"* ]]; then
+    if [[ "$PRODUCTS" != "$ROOT_DIR/.build/"* ]]; then
       echo "error: SwiftPM builds into $PRODUCTS, which is not in this folder's .build. Delete the CmdIME, keyboardctl and CmdIMEPackageTests.xctest there, and run this again." >&2
       exit 1
     fi
     rm -rf "$PRODUCTS/CmdIME" "$PRODUCTS/keyboardctl" "$PRODUCTS/CmdIMEPackageTests.xctest"
   done
-  trap - EXIT
+  mkdir -p "$ROOT_DIR/.build"
+  echo "$DIGEST" > "$CLEARED_FOR"
 fi
 echo "$FRAMEWORK"

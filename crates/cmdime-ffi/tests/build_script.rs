@@ -44,6 +44,10 @@ impl Checkout {
         Self { folder, root }
     }
 
+    fn library(&self, text: &str) {
+        fs::write(self.root.join("target/aarch64-apple-darwin/release/libcmdime_ffi.a"), text).unwrap();
+    }
+
     /// Whether the script ends well, with SwiftPM naming this folder.
     fn build(&self, products: &str) -> bool {
         let path = format!("{}:/usr/bin:/bin", self.folder.join("bin").display());
@@ -93,6 +97,52 @@ fn a_new_library_removes_what_this_package_has_linked_and_nothing_else() {
     fill(&products);
     assert!(checkout.build(products.to_str().unwrap()));
     assert_eq!(left_in(&products).len(), 5);
+}
+
+/// The new library is in its place, and the run ends before anything is removed: what is there still has the old one.
+#[test]
+fn a_run_cut_short_leaves_the_next_one_with_everything_to_remove() {
+    let checkout = Checkout::new("cut-short");
+    let products = checkout.root.join(".build/debug");
+    fill(&products);
+    assert!(checkout.build(products.to_str().unwrap()));
+
+    let header = checkout.root.join("crates/cmdime-ffi/include/cmdime.h");
+    let away = header.with_extension("away");
+    // Then the same library again, and then the one from before: somebody may have linked in between.
+    for next in ["two", "one"] {
+        fill(&products);
+        checkout.library("two");
+        fs::rename(&header, &away).unwrap();
+        assert!(!checkout.build(products.to_str().unwrap()), "there is no header to copy");
+        assert_eq!(left_in(&products).len(), 5);
+        let placed = checkout.root.join("crates/CmdimeCore/CmdimeFFI.xcframework/macos-arm64/libcmdime_ffi.a");
+        assert_eq!(fs::read_to_string(placed).unwrap(), "two");
+
+        fs::rename(&away, &header).unwrap();
+        checkout.library(next);
+        assert!(checkout.build(products.to_str().unwrap()));
+        assert_eq!(left_in(&products), NOT_OURS, "{next}");
+
+        fill(&products);
+        assert!(checkout.build(products.to_str().unwrap()));
+        assert_eq!(left_in(&products).len(), 5, "{next}: it was all removed");
+    }
+}
+
+#[test]
+fn a_build_folder_that_is_a_link_is_left_alone() {
+    let checkout = Checkout::new("linked");
+    let outside = checkout.folder.join("somebody else's");
+    fill(&outside.join("debug"));
+    fs::write(outside.join("cmdime-core.sha256"), "theirs").unwrap();
+    symlink(&outside, checkout.root.join(".build")).unwrap();
+
+    for _ in 0..2 {
+        assert!(!checkout.build(checkout.root.join(".build/debug").to_str().unwrap()));
+    }
+    assert_eq!(left_in(&outside.join("debug")).len(), 5);
+    assert_eq!(fs::read_to_string(outside.join("cmdime-core.sha256")).unwrap(), "theirs");
 }
 
 #[test]
