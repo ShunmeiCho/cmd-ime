@@ -110,6 +110,14 @@ final class UnreadableConfigTests: XCTestCase {
         try assertRefuses(["remap", "right-control", "escape"], contents: "{\"version\": 2,", reason: "invalid JSON")
     }
 
+    /// Selects nothing either way: there is no source with that id.
+    func testAMistypedCommandIsNotTakenForASourceID() throws {
+        let outcome = try run(["shwo"])
+
+        XCTAssertEqual(outcome.status, 1)
+        XCTAssertEqual(outcome.errorLines, ["error: Unknown command: shwo."])
+    }
+
     func testAnAbsentFileMeansTheDefaultsAndIsNotCreated() throws {
         let outcome = try run(["show"])
 
