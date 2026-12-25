@@ -5,8 +5,9 @@
 //! the samples come from.
 
 use cmdime_core::json::{self, Json};
+use cmdime_core::model::Config;
 use cmdime_core::store;
-use serde_json::{Map, Value, json};
+use serde_json::{Map, Number, Value, json};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
@@ -104,8 +105,17 @@ fn same(a: &Value, b: &Value) -> bool {
     match (a, b) {
         (Value::Object(a), Value::Object(b)) => a.len() == b.len() && a.iter().all(|(k, v)| b.get(k).is_some_and(|w| same(v, w))),
         (Value::Array(a), Value::Array(b)) => a.len() == b.len() && a.iter().zip(b).all(|(a, b)| same(a, b)),
-        (Value::Number(x), Value::Number(y)) => x == y || (x.as_i64().is_none() || y.as_i64().is_none()) && x.as_f64() == y.as_f64(),
+        (Value::Number(a), Value::Number(b)) => same_number(a, b),
         _ => a == b,
+    }
+}
+
+/// To the last digit: 38 is 38.0, and no whole number is another one that rounds to the same double.
+fn same_number(a: &Number, b: &Number) -> bool {
+    let whole = |n: &Number| n.as_i128().or_else(|| n.as_f64().filter(|f| f.fract() == 0.0 && f.abs() < 1e30).map(|f| f as i128));
+    match (whole(a), whole(b)) {
+        (None, None) => a.as_f64() == b.as_f64(),
+        (a, b) => a == b,
     }
 }
 
@@ -274,6 +284,48 @@ fn the_tables_describe_the_samples() {
             _ => panic!("{place} is of the kind {kind}"),
         }
     }
+}
+
+/// What a file holds beyond this build's understanding does not make other settings of it, as in the Swift
+/// implementation, which drops it on reading and counts the bindings among it.
+#[test]
+fn settings_differ_by_how_many_bindings_do_not_read_and_by_nothing_else_unknown() {
+    let settings = |more: &str| store::read(format!(r#"{{"version":3,"inputSources":{{}}{more}}}"#).as_bytes()).unwrap().0;
+    let plain = settings(r#","bindings":[]"#);
+    for unknown in [r#""future":1"#, r#""appRules":["text"]"#, r#""programRules":[7]"#, r#""launcherDefault":{"kind":"future"}"#] {
+        assert_eq!(settings(&format!(r#","bindings":[],{unknown}"#)), plain, "{unknown}");
+    }
+    assert_ne!(settings(r#","bindings":[7]"#), plain);
+    assert_eq!(settings(r#","bindings":[7]"#), settings(r#","bindings":[{"future":1}]"#));
+}
+
+/// The app's own save keeps what the file held, so what comes back is no change from outside.
+#[test]
+fn a_save_that_keeps_what_does_not_read_is_no_change_from_outside() {
+    let applied = Config::default();
+    for (key, unknown) in [
+        ("launcherDefault", json!({ "kind": "future" })),
+        ("launcherDefault", json!({ "kind": "english", "future": 1 })),
+        ("bindings", json!([{ "future": 1 }])),
+        ("appRules", json!(["future"])),
+    ] {
+        let mut file = applied.write();
+        file[key] = unknown.clone();
+        let (text, backup) = store::save(&applied, Some(file.to_string().as_bytes()));
+        assert_eq!(backup, None, "{key} {unknown}");
+        assert!(text.contains("future"), "{key} {unknown} is kept in {text}");
+        assert_eq!(store::reload(Some(text.as_bytes()), &applied), store::Reloaded::Unchanged, "{key} {unknown}");
+    }
+}
+
+#[test]
+fn numbers_compare_to_the_last_digit() {
+    let same = |a: &str, b: &str| same(&serde_json::from_str(a).unwrap(), &serde_json::from_str(b).unwrap());
+    assert!(same("38", "38.0"));
+    assert!(same("0.25", "0.250"));
+    assert!(!same("9007199254740993", "9007199254740992.0"));
+    assert!(!same("9007199254740993", "9007199254740992"));
+    assert!(!same("1", "1.5"));
 }
 
 #[test]

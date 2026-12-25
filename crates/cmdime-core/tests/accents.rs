@@ -404,17 +404,20 @@ fn what_is_not_known_in_a_rule_stays_when_its_name_is_written_the_other_way() {
     for (kept, given) in BOTH_WAYS {
         let rules = |name: &str| {
             let website = json!([{ "match": "domain", "domain": format!("{name}.com"), "subdomains": true, "kind": "keepAsIs" }]);
-            (website, json!([{ "name": name, "kind": "keep" }]))
+            (website, json!([{ "name": name, "kind": "keep" }]), json!([{ "app": name, "kind": "keepAsIs" }]))
         };
         let mut file = ok("config.default", json!({}));
-        (file["websiteRules"], file["programRules"]) = rules(kept);
+        (file["websiteRules"], file["programRules"], file["appRules"]) = rules(kept);
         file["websiteRules"][0]["future"] = json!("website");
         file["programRules"][0]["future"] = json!("program");
+        file["appRules"][0]["future"] = json!("app");
         let mut config = ok("config.default", json!({}));
-        (config["websiteRules"], config["programRules"]) = rules(given);
+        (config["websiteRules"], config["programRules"], config["appRules"]) = rules(given);
         let saved = call("config.save", &json!({ "config": config }), Some(&serde_json::to_vec(&file).unwrap()));
         let written: Value = serde_json::from_str(saved["ok"]["text"].as_str().unwrap()).unwrap();
-        for (list, key, name) in [("websiteRules", "domain", format!("{given}.com")), ("programRules", "name", given.to_owned())] {
+        let names =
+            [("websiteRules", "domain", format!("{given}.com")), ("programRules", "name", given.into()), ("appRules", "app", given.into())];
+        for (list, key, name) in names {
             assert_eq!(written[list][0]["future"], file[list][0]["future"], "{list}");
             assert_eq!(written[list][0][key], json!(name), "{list}");
         }

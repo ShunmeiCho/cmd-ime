@@ -2,7 +2,7 @@
 //! the ones EXCEPTIONS.tsv lists, and those have to differ the way it says. tests/vectors/README.md has
 //! the format.
 
-use serde_json::Value;
+use serde_json::{Number, Value};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
@@ -76,11 +76,28 @@ fn same(expected: &Value, actual: &Value, tolerance: f64) -> bool {
             a.len() == b.len() && a.iter().all(|(k, v)| b.get(k).is_some_and(|w| same(v, w, tolerance)))
         }
         (Value::Array(a), Value::Array(b)) => a.len() == b.len() && a.iter().zip(b).all(|(a, b)| same(a, b, tolerance)),
-        (Value::Number(a), Value::Number(b)) => match (a.as_f64(), b.as_f64()) {
-            (Some(a), Some(b)) => a == b || (a - b).abs() <= tolerance,
-            _ => a == b,
-        },
+        (Value::Number(a), Value::Number(b)) => same_number(a, b, tolerance),
         _ => expected == actual,
+    }
+}
+
+/// Without a tolerance to the last digit: 38 is 38.0, and no whole number is another one that rounds to
+/// the same double.
+fn same_number(a: &Number, b: &Number, tolerance: f64) -> bool {
+    let whole = |n: &Number| n.as_i128().or_else(|| n.as_f64().filter(|f| f.fract() == 0.0 && f.abs() < 1e30).map(|f| f as i128));
+    match (whole(a), whole(b), a.as_f64(), b.as_f64()) {
+        (Some(a), Some(b), _, _) if a == b => true,
+        (None, None, Some(a), Some(b)) if a == b => true,
+        (_, _, Some(a), Some(b)) => tolerance > 0.0 && (a - b).abs() <= tolerance,
+        _ => false,
+    }
+}
+
+fn holds_null(value: &Value) -> bool {
+    match value {
+        Value::Object(object) => object.values().any(holds_null),
+        Value::Array(list) => list.iter().any(holds_null),
+        _ => value.is_null(),
     }
 }
 
@@ -191,6 +208,7 @@ fn every_recording_says_where_it_comes_from_and_is_whole() {
         for case in &recording.cases {
             assert!(functions.contains(case.function.as_str()), "{} calls {}", case.id, case.function);
             assert!(ids.insert(case.id.clone()), "{} is there twice", case.id);
+            assert!(!holds_null(&case.expected), "{} expects null; a key that holds nothing is left out", case.id);
         }
     }
 }
