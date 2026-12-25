@@ -351,18 +351,28 @@ its look for a person, and there are eight at most.
 10. The tool has nothing that handles Ctrl+C. When Windows ends the process for it, nothing is put back and no test
     window is closed by the tool. The file with the state from before is still there.
 
-**A self test that does not pass in Visual Studio Code.** Unlike the points above, this one was seen: in three of the
-last six rehearsals. The tool noticed it every time and measured nothing there.
+**A self test that does not pass in Visual Studio Code.** Unlike the points above, this one was seen: in five of the
+last eight rehearsals, and once before them. The tool noticed it every time and measured nothing there.
 
-- The third time the records say why. Two of ten attempts of the group that does not switch were not valid. The keys
-  before the switch had been typed, but the file that the editor saves, which is where the tool reads, did not have
-  them after more than three seconds. The next attempt found them there together with its own.
-- The first time one of ten attempts of the group that begins with the target selected did not read as right. That it
-  was the same is only likely; the attempts of that rehearsal were not kept.
-- The second time the run that a focus test interrupts stopped before anything had taken the focus from it, because
-  another element than the text of the test document had it. The tool does not write down which one, and why is not
-  known. The test window did not come to the front afterwards, so the internal modes were not put back, the file with
-  the state from before stayed, and every later run of that rehearsal refused to begin.
+- Four times the file was late. The tool reads what was typed from the file that the editor saves, and waits three
+  seconds for it (`settle.timeout_ms`). What was typed was right every time, but it was in the file only after 3.2 to
+  about 9.5 seconds; the longest of these is reckoned from the order of the attempts. A later attempt could find it there
+  together with its own. That is not the delay of the autosave, which the tool sets to 50 ms (`apps.rs`).
+- The last of these four shows one part of it. [To save, the editor first empties the file and then writes it][vssave].
+  An Enter key was in the file only after more than four seconds, and for at least one of them the file was empty. The
+  next attempt began just then, took the whole document for its own text, and read as other text. Why the editor
+  needed so long is not known.
+- Once the run that a focus test interrupts stopped before anything had taken the focus from it, because another
+  element than the text of the test document had it. The tool does not write down which one, and why is not known. The
+  test window did not come to the front afterwards, so the internal modes were not put back, the file with the state
+  from before stayed, and every later run of that rehearsal refused to begin.
+- The time before the last eight, one of ten attempts of the group that begins with the target selected did not read as
+  right. That the file was late then too is only likely; the attempts of that rehearsal were not kept.
+
+**A self test that does not pass in Edge.** Seen once, in the last eight rehearsals: a focus test ended because another
+field than the one of the test document had the focus. Which one was not written down, and why is not known. The
+internal modes were not put back then. The next step of the rehearsal did that first, in about six seconds, and the
+cells that were left had their numbers.
 
 **A self test that does not pass in the tool's own window.** Seen once, from the US layout to Russian, in the group that
 does not switch. The group before it ends in the Japanese input method with text that was not submitted. The window
@@ -419,17 +429,23 @@ Still open:
 - the Notepad of Windows 11, which has tabs and another text control: whether it keeps the test documents
   as tabs, and whether its button to give up a text has the name for programs that the tool looks for;
 - path 乙 from an input method to a layout. The protocol has it only from the layout to Pinyin. In the cloud the call
-  alone was tried in eight directions, three times each, always from a new program. To Pinyin and to Japanese it switched
-  every time, whatever was active before. To the US and to the Russian layout it never did: it reported `S_OK`, and only
-  the thread that called had switched. What was typed after such a call from Pinyin to the US layout was Chinese. That was
-  one machine and two windows of the tool, and it is no result of the protocol;
-- whether the mode of another program can be put back from outside. In the cloud, in test windows of the tool, every path
-  and the keys of the system lose the mode of the window that is switched away and back. 乙 and 丙 take the windows behind
-  along to an input method, and one that was taken to Japanese and back had lost its mode; the message alone left it as it
-  was. The mode could be read from outside, and written when both of its numbers were. The job `modes` now tries that in
-  Notepad, Edge, Visual Studio Code and the terminal: it reads the mode, switches away and back by the message alone,
-  writes what it had read and types. It opens the test documents for it itself, on the cloud machine only, with
-  `windows/rehearsal/modes.ps1`; the tool does nothing of the kind;
+  alone was tried in eight directions, five times each on three machines, always from a new program. To Pinyin and to
+  Japanese it switched every time, whatever was active before. To the US and to the Russian layout it never did: it
+  reported `S_OK`, and only the thread that called had switched. What was typed after such a call from Pinyin to the US
+  layout was Chinese. Between two input methods of one language, Pinyin and Wubi, it switched twelve times of twelve;
+  there nothing was typed. All that was in two windows of the tool, and it is no result of the protocol;
+- whether the mode of another program can be put back from outside as fast as a product has to. In the cloud, in test
+  windows of the tool, every path and the keys of the system lose the mode of the window that is switched away and back.
+  乙 and 丙 take the windows behind along to an input method, and one that was taken to Japanese and back had lost its
+  mode; the message alone left it as it was. The mode can be read from outside, and written when both of its numbers are.
+  In Notepad, Edge, Visual Studio Code and the terminal the English mode was read, lost by switching away and back with
+  the message alone, and written again: 80 attempts on two machines, half of them with the window behind another one, and
+  all 80 typed English. The 24 in which nothing was written all typed Chinese. But every writing waited more than two
+  seconds, and an elevated process did it. The job `modes` now writes 0, 50, 200 and 1000 ms after the window has its
+  layout back, and also from a process that is not elevated. It opens the test documents for it itself, on the cloud
+  machine only, with `windows/rehearsal/modes.ps1`; the tool does nothing of the kind;
+- why the Chinese mode, written back in a test window in front, once in eight times left the text unsubmitted, with only
+  its first letter to be seen;
 - whether injected scan codes are treated like those of a real keyboard by every input method. Only a
   person who types the same probe can show that.
 
@@ -463,4 +479,5 @@ Still open:
 [rawinput]: https://learn.microsoft.com/en-us/windows/win32/api/winuser/nf-winuser-registerrawinputdevices
 [rawheader]: https://learn.microsoft.com/en-us/windows/win32/api/winuser/ns-winuser-rawinputheader
 [autosave]: https://code.visualstudio.com/docs/editing/codebasics
+[vssave]: https://github.com/microsoft/vscode/blob/1.151.1/src/vs/platform/files/node/diskFileSystemProvider.ts#L475-L488
 [keyevent]: https://learn.microsoft.com/en-us/windows/console/key-event-record-str

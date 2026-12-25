@@ -15,8 +15,10 @@ param(
   [string] $Protocol = 'windows/lab/PROTOCOL.md',
   [int] $Times = 1,
   [int] $Writes = 1,
-  [int] $Backs = 5,
-  [int] $Untouched = 3
+  [int[]] $Waits = (0, 50, 200, 1000),
+  [int] $Soon = 5,
+  [int] $Untouched = 3,
+  [int] $Lowly = 3
 )
 $ErrorActionPreference = 'Stop'
 $null = New-Item -ItemType Directory -Force $Out
@@ -26,8 +28,11 @@ $script:failed = 0
 #region windows
 Add-Type -TypeDefinition @'
 using System;
+using System.Collections.Generic;
+using System.Diagnostics;
 using System.Runtime.InteropServices;
 using System.Text;
+using System.Threading;
 
 namespace Lab {
   [StructLayout(LayoutKind.Sequential)]
@@ -69,13 +74,13 @@ namespace Lab {
       return FindWindowW("STATIC", "  CmdIME lab is typing. Press any key or move the mouse to stop it.") != IntPtr.Zero;
     }
 
-    // The control that has the focus. It may belong to another thread than the window around it.
-    static IntPtr FocusIn(IntPtr window) {
+    static IntPtr Focus(IntPtr window) {
       uint process;
       var info = new GuiThread { Size = Marshal.SizeOf(typeof(GuiThread)) };
-      bool known = GetGUIThreadInfo(GetWindowThreadProcessId(window, out process), ref info);
-      return known && info.Focus != IntPtr.Zero ? info.Focus : window;
+      return GetGUIThreadInfo(GetWindowThreadProcessId(window, out process), ref info) ? info.Focus : IntPtr.Zero;
     }
+    // The control that has the focus. It may belong to another thread than the window around it.
+    static IntPtr FocusIn(IntPtr window) { var focus = Focus(window); return focus != IntPtr.Zero ? focus : window; }
     public static long LayoutOf(IntPtr window) {
       uint process;
       return GetKeyboardLayout(GetWindowThreadProcessId(FocusIn(window), out process)).ToInt64() & 0xffffffff;
@@ -94,6 +99,62 @@ namespace Lab {
       if (inputWindow == 0) return null;
       var came = SendMessageTimeoutW(new IntPtr(inputWindow), 0x283, new IntPtr(command), new IntPtr(value), 2, 500, out answer);
       return came == IntPtr.Zero ? (long?)null : answer.ToInt64();
+    }
+
+    // A mode that is written as soon as a window is back at its input method. Every time is in milliseconds since the
+    // window was asked for the layout. Seen holds every change of what it answers, and the writing.
+    static readonly Stopwatch clock = new Stopwatch();
+    public static readonly List<string> Seen = new List<string>();
+    public static string Last, Before, After;
+    public static double WrittenAt;
+    public static double Now() { return Math.Round(clock.Elapsed.TotalMilliseconds, 1); }
+    static void Until(double time) {
+      for (double left; (left = time - clock.Elapsed.TotalMilliseconds) > 0;) Thread.Sleep(left > 20 ? 1 : 0);
+    }
+    static void Look(IntPtr window) {
+      long input = InputWindowOf(window);
+      string now = string.Format("0x{0:x8} ({1}, {2})", LayoutOf(window), Control(input, 5, 0), Control(input, 1, 0));
+      if (now != Last) Seen.Add(Now() + " ms: " + now);
+      Last = now;
+    }
+    // Says when the window had the layout. Null when it did not get it within five seconds.
+    public static double? AskFor(IntPtr window, long layout) {
+      Seen.Clear();
+      Last = Before = After = null;
+      clock.Restart();
+      PostMessageW(window, 0x50, IntPtr.Zero, new IntPtr(layout));
+      while (LayoutOf(window) != layout) {
+        if (clock.ElapsedMilliseconds > 5000) return null;
+        Thread.Sleep(0);
+      }
+      return Now();
+    }
+    public static void Watch(IntPtr window, double time) {
+      while (clock.Elapsed.TotalMilliseconds < time) { Look(window); Thread.Sleep(20); }
+    }
+    // Reads, writes both numbers whatever was read, and reads again. The answers to the two calls.
+    public static long?[] WriteAt(IntPtr window, double time, long open, long conversion) {
+      Until(time);
+      Look(window);
+      Before = Last;
+      long input = InputWindowOf(window);
+      WrittenAt = Now();
+      var answers = new[] { Control(input, 6, open), Control(input, 2, conversion) };
+      Seen.Add(Now() + " ms: written");
+      Look(window);
+      After = Last;
+      return answers;
+    }
+    // Says when the window was in front and something in it had the focus.
+    public static double? ToFront(IntPtr window) {
+      mouse_event(1, 0, 0, 0, IntPtr.Zero);
+      SetForegroundWindow(window);
+      double begun = clock.Elapsed.TotalMilliseconds;
+      while (GetForegroundWindow() != window || Focus(window) == IntPtr.Zero) {
+        if (clock.Elapsed.TotalMilliseconds > begun + 5000) return null;
+        Thread.Sleep(1);
+      }
+      return Now();
     }
   }
 }
@@ -142,6 +203,14 @@ static class Caller {
   [DllImport("advapi32.dll")] static extern IntPtr GetSidSubAuthorityCount(IntPtr sid);
   [DllImport("advapi32.dll")] static extern IntPtr GetSidSubAuthority(IntPtr sid, uint which);
 
+  [StructLayout(LayoutKind.Sequential)]
+  struct GuiThread { public int Size, Flags; public IntPtr Active, Focus, Capture, MenuOwner, MoveSize, Caret; public int Left, Top, Right, Bottom; }
+
+  [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr window, out uint process);
+  [DllImport("user32.dll")] static extern bool GetGUIThreadInfo(uint thread, ref GuiThread info);
+  [DllImport("user32.dll")] static extern IntPtr SendMessageTimeoutW(IntPtr window, uint message, IntPtr what, IntPtr value, uint how, uint limit, out IntPtr answer);
+  [DllImport("imm32.dll")] static extern IntPtr ImmGetDefaultIMEWnd(IntPtr window);
+
   static readonly Queue<string> lines = new Queue<string>();
 
   static void Hear() {
@@ -166,6 +235,24 @@ static class Caller {
   static int Activate(ITfInputProcessorProfileMgr manager, ushort language, string service, string profile, long layout, uint flags) {
     Guid first = new Guid(service), second = new Guid(profile);
     return manager.ActivateProfile(layout == 0 ? 1u : 2u, language, ref first, ref second, new IntPtr(layout), flags);
+  }
+
+  static string Control(IntPtr input, int command, long value) {
+    IntPtr answer;
+    if (input == IntPtr.Zero) return "none";
+    var came = SendMessageTimeoutW(input, 0x283, new IntPtr(command), new IntPtr(value), 2, 500, out answer);
+    return came == IntPtr.Zero ? "none" : answer.ToInt64().ToString();
+  }
+
+  // Reads the mode of a window, writes it, and reads it again, with nothing but the rights of this program.
+  static void Write(IntPtr window, long open, long conversion) {
+    uint process;
+    var info = new GuiThread { Size = Marshal.SizeOf(typeof(GuiThread)) };
+    bool known = GetGUIThreadInfo(GetWindowThreadProcessId(window, out process), ref info);
+    var input = ImmGetDefaultIMEWnd(known && info.Focus != IntPtr.Zero ? info.Focus : window);
+    string before = "(" + Control(input, 5, 0) + ", " + Control(input, 1, 0) + ")";
+    string answers = Control(input, 6, open) + " and " + Control(input, 2, conversion);
+    Console.WriteLine(before + "|" + answers + "|(" + Control(input, 5, 0) + ", " + Control(input, 1, 0) + ")");
   }
 
   static void Say(long number) { Console.WriteLine("0x{0:x8}", number & 0xffffffff); }
@@ -193,6 +280,7 @@ static class Caller {
       uint flags = 0x20000004;
       if (line != null && line.StartsWith("plain ")) { line = line.Substring(6); flags = 0x20000000; }
       if (line != null && line.StartsWith("start\t")) { var words = line.Split('\t'); Begin(words[1], words[2]); continue; }
+      if (line != null && line.StartsWith("write\t")) { var words = line.Split('\t'); Write(new IntPtr(long.Parse(words[1])), long.Parse(words[2]), long.Parse(words[3])); continue; }
       switch (line) {
         case null: Thread.Sleep(5); break;
         case "level": Say(Level()); break;
@@ -770,14 +858,16 @@ function Send-To($app, $source) {
   $seen
 }
 
-# Types the probe, and waits for it longer than an editor was ever seen to take before its file has it.
-function Type-Into($app) {
-  $before = Read-App $app
+# Types the probe, and waits for it longer than an editor was ever seen to take before its file has it. At once means that
+# the mode is looked at between the keys, and that something else is a finding too.
+function Type-Into($app, $before = (Read-App $app), $at_once = $false) {
   if ($null -eq $before) { throw 'its text cannot be read' }
+  $script:first_key = $null
   foreach ($key in $probe) {
     Need-Front $app 'probe'
+    if ($null -eq $script:first_key) { $script:first_key = [Lab.Native]::Now() }
     Press $key[0] $key[1]
-    Pause-For 80
+    if ($at_once) { [Lab.Native]::Watch($app.top, [Lab.Native]::Now() + 80) } else { Pause-For 80 }
   }
   $typed, $waited = $null, 0
   while ($typed -cnotin '你好', 'nihao ' -and $waited -lt 60) {
@@ -787,98 +877,163 @@ function Type-Into($app) {
     $typed = if ($null -ne $after -and $after.StartsWith($before, [StringComparison]::Ordinal)) { $after.Substring($before.Length) }
   }
   Record @{ cell = $script:cell; step = 'probe'; before = $before; after = $after; waits = $waited }
-  if ($typed -ceq '你好') { 'Chinese' } elseif ($typed -ceq 'nihao ') { 'English' } else { throw "the probe gave something else: $typed" }
+  if ($typed -ceq '你好') { 'Chinese' } elseif ($typed -ceq 'nihao ') { 'English' } elseif ($at_once) { "neither: $typed" } else { throw "the probe gave something else: $typed" }
 }
 
-function Says-Chinese($seen) { [bool] $seen.open -and [bool] ($seen.conversion -band 1) }
-function Same-Mode($one, $two) { $one.open -eq $two.open -and $one.conversion -eq $two.conversion }
 function Show($seen) { "($($seen.open), $($seen.conversion))" }
 
-# What a program would do that remembers the mode of a window: read it before the input method is left, and when it is
-# there again and says something else, write back what was read. Everything is new for every time: the program, its
-# document, and Pinyin in the English mode, which Shift selects and typing proves.
-function Try-Back($name, $place) {
+function Open-Next($name) {
   if ($script:unopened -ge 3) { throw 'it failed to open three times in a row' }
   $script:unopened++
-  $app = Open-App $name
+  Open-App $name
   $script:unopened = 0
-  try {
-    $null = Bring $app 'newly opened'
-    $null = Send-To $app us
-    # A first key that arrives says that the field has the focus and can be read.
-    for ($n = 0; $n -lt 3 -and (Read-App $app) -cne 'x'; $n++) {
-      Need-Front $app 'first key'
-      Press 0x58 0x2d
-      for ($wait = 0; $wait -lt 60 -and (Read-App $app) -cne 'x'; $wait++) { Pause-For 250 }
-    }
-    if ((Read-App $app) -cne 'x') { throw 'a first key did not arrive' }
+}
 
-    $fresh = Send-To $app pinyin
-    for ($n = 1; $true; $n++) {
-      Need-Front $app Shift
-      Press 0xa0 0x2a
-      $null = Rest $app "after Shift, $n"
-      if ((Type-Into $app) -eq 'English') { break }
-      if ($n -eq 3) { throw 'Shift did not make Pinyin type English' }
-    }
-    $kept = Rest $app 'to remember'
-    $null = Send-To $app us
-    $came = Send-To $app pinyin
+# Everything is new for every time: the program, its document, and Pinyin in the English mode, which Shift selects and
+# typing proves. Says what the program answers in that mode, and leaves it in the US layout.
+function Leave-English($app) {
+  $null = Bring $app 'newly opened'
+  $null = Send-To $app us
+  # A first key that arrives says that the field has the focus and can be read.
+  for ($n = 0; $n -lt 3 -and (Read-App $app) -cne 'x'; $n++) {
+    Need-Front $app 'first key'
+    Press 0x58 0x2d
+    for ($wait = 0; $wait -lt 60 -and (Read-App $app) -cne 'x'; $wait++) { Pause-For 250 }
+  }
+  if ((Read-App $app) -cne 'x') { throw 'a first key did not arrive' }
+
+  $null = Send-To $app pinyin
+  for ($n = 1; $true; $n++) {
+    Need-Front $app Shift
+    Press 0xa0 0x2a
+    $null = Rest $app "after Shift, $n"
+    if ((Type-Into $app) -eq 'English') { break }
+    if ($n -eq 3) { throw 'Shift did not make Pinyin type English' }
+  }
+  Rest $app 'to remember'
+  $null = Send-To $app us
+}
+
+# Another window in front, in Pinyin, so that this one is not taken to a layout when it comes back.
+function Cover($app, $layout) {
+  $null = Look $other 'in front of it'
+  $null = Switch-By message $other pinyin
+  $now = [Lab.Native]::LayoutOf($app.top)
+  if ($now -ne $layouts[$layout]) { throw "it did not stay in $layout behind another window but has 0x$($now.ToString('x8'))" }
+}
+
+function Keep-Row($row) {
+  Record $row
+  $script:rows += [pscustomobject] $row
+}
+
+# What a program would do that remembers the mode of a window: ask the window to go back to the input method, wait so many
+# milliseconds from the moment it has it, write the mode that it had, and let the person type. Without a wait nothing is
+# written, and when the mode changes by itself can be seen. A window behind is asked and written to while it is behind.
+function Try-Soon($name, $place, $wait) {
+  $way = "$name, $place"
+  if ($script:in_vain[$way] -ge 3) { throw 'three times in a row the request did not switch it' }
+  $app = Open-Next $name
+  try {
+    $kept = Leave-English $app
+    if ($place -eq 'behind') { Cover $app us }
+    $before = Read-App $app
+    $switched = [Lab.Native]::AskFor($app.top, $layouts.pinyin)
+    if ($null -eq $switched) { $script:in_vain[$way]++; throw "the request did not switch it while it was $place" }
+    $script:in_vain[$way] = 0
+    $answers, $front = $null, $null
+    if ($null -eq $wait) { [Lab.Native]::Watch($app.top, $switched + 1500) } else { $answers = [Lab.Native]::WriteAt($app.top, $switched + $wait, $kept.open, $kept.conversion) }
     if ($place -eq 'behind') {
-      $null = Look $other 'in front of it'
-      $null = Switch-By message $other pinyin
+      $front = [Lab.Native]::ToFront($app.top)
+      if ($null -eq $front) { throw 'it did not come to the front again' }
     }
-    $answers, $written, $now = $null, $null, $came
-    if ($place -ne 'not written' -and -not (Same-Mode $came $kept)) {
-      $answers = Send-Mode $app.top $kept open, conversion
-      $written = $now = Rest $app written
-    }
-    if ($place -eq 'behind') {
-      $now = Bring $app 'in front again'
-      if ($now.layout -ne '0x08040804') { throw 'Pinyin is not active at the end' }
-    }
-    $typed = Type-Into $app
+    $typed = Type-Into $app $before $true
+    $first_key = $script:first_key
+    $end = Rest $app 'at the end'
+    $wanted = "0x08040804 $(Show $kept)"
+    # What the program answered after it was written to, until the end.
+    $seen = @([Lab.Native]::Seen) + "end: $($end.layout) $(Show $end)"
+    $from = 0
+    while ($from -lt $seen.Count -and $seen[$from] -notlike '* ms: written') { $from++ }
+    $back = $null -ne $answers -and [Lab.Native]::After -eq $wanted
+    $undone = if ($back) { $seen | Select-Object -Skip ($from + 1) | Where-Object { $_ -notlike "*: $wanted" } | Select-Object -First 1 }
     $row = [ordered]@{
-      cell = $script:cell; step = 'result'; program = $name; place = $place; fresh = Show $fresh; kept = Show $kept; came = Show $came
-      answers = $answers; written = $(if ($written) { Show $written }); now = Show $now; typed = $typed
-      # Before leaving the probe had typed English.
-      read_right = -not (Says-Chinese $kept)
-      end_fits = (Says-Chinese $now) -eq ($typed -eq 'Chinese')
-      lost = -not (Same-Mode $came $kept)
-      call_right = $null -ne $answers -and $answers.open -eq 0 -and $answers.conversion -eq 0
-      back_right = $null -ne $written -and (Same-Mode $written $kept) -and (Same-Mode $now $kept)
+      cell = $script:cell; step = 'result'; program = $name; place = $place; way = $(if ($null -eq $wait) { 'not written' } else { "after $wait ms" })
+      kept = Show $kept; switched_ms = $switched; written_ms = $(if ($answers) { [Lab.Native]::WrittenAt }); front_ms = $front; first_key_ms = $first_key
+      before = [Lab.Native]::Before; answers = $answers; after = [Lab.Native]::After; typed = $typed; end = Show $end; seen = $seen
+      call_right = $null -ne $answers -and $answers[0] -eq 0 -and $answers[1] -eq 0; back_right = $back; undone = $undone
     }
-    Record $row
-    $script:rows += [pscustomobject] $row
-    $did = if ($answers) { "wrote it, answers $($answers.open) and $($answers.conversion), then $($row.written)$(if ($place -eq 'behind') { " and in front $($row.now)" })" } else { 'nothing written' }
-    "in English $($row.kept), came back $($row.came), $did, types $typed"
+    # In another layout the probe comes out in English whatever the mode is.
+    $strayed = $seen | Where-Object { $_ -notlike '*: 0x08040804 *' -and $_ -notlike '* ms: written' } | Select-Object -First 1
+    if ($strayed) { Record $row; throw "Pinyin did not stay active: $strayed" }
+    Keep-Row $row
+    $did = if ($answers) {
+      "had $([Lab.Native]::Before), wrote at $([Lab.Native]::WrittenAt), answers $($answers[0]) and $($answers[1]), then $([Lab.Native]::After)$(if ($undone) { ", LATER $undone" })"
+    } else { $seen -join '; ' }
+    "in Pinyin at $switched, $did, first key at $first_key, types $typed"
+  } finally { Close-App $app }
+}
+
+# The same once the switch has come to rest, but the program that reads and writes is not elevated.
+function Try-Lowly($name, $place) {
+  $app = Open-Next $name
+  try {
+    $level = Tell $script:writer level
+    if ($level -ne '0x00002000') { throw "the program that writes runs at level $level" }
+    $kept = Leave-English $app
+    $came = Send-To $app pinyin
+    if ($place -eq 'behind') { Cover $app pinyin }
+    $said = Tell $script:writer "write`t$([long] $app.top)`t$($kept.open)`t$($kept.conversion)"
+    $was, $answers, $is = $said -split '\|'
+    $written = Rest $app written
+    if ($place -eq 'behind') { $null = Bring $app 'in front again' }
+    $typed = Type-Into $app
+    $end = Rest $app 'at the end'
+    Keep-Row ([ordered]@{
+      cell = $script:cell; step = 'result'; program = $name; place = $place; way = 'not elevated'; level = $level
+      kept = Show $kept; came = Show $came; before = $was; answers = $answers; after = $is; rested = Show $written; typed = $typed; end = Show $end
+      call_right = $answers -eq '0 and 0'
+      back_right = $is -eq (Show $kept)
+      undone = $(if ($is -eq (Show $kept)) { @((Show $written), (Show $end)) -ne (Show $kept) | Select-Object -First 1 })
+    })
+    "read $was, answers $answers, then $is, at rest $(Show $written), types $typed"
   } finally { Close-App $app }
 }
 
 function Measure-Back {
-  $script:caller, $script:program, $script:rows = $null, '', @()
+  $script:caller, $script:program, $script:rows, $script:in_vain = $null, '', @(), @{}
   Measure-It 'the program that opens the others' { $script:program = Build-Caller; 'built' }
   $script:other = Open cmdime-other
+  $script:writer = if ($script:program) { Start-Caller $script:program }
   try {
     foreach ($name in 'notepad', 'chromium', 'vscode', 'terminal') {
       $script:unopened = 0
-      for ($time = 1; $time -le $Backs; $time++) {
-        foreach ($place in 'in front', 'behind', 'not written') {
-          if ($place -eq 'not written' -and $time -gt $Untouched) { continue }
-          Measure-It "$name, $place, $time" { Try-Back $name $place }
+      # One of each in turn, so that a slow quarter of an hour does not meet one of them only.
+      for ($time = 1; $time -le ($Soon, $Untouched, $Lowly | Measure-Object -Maximum).Maximum; $time++) {
+        foreach ($place in 'in front', 'behind') {
+          foreach ($wait in $Waits) {
+            if ($time -le $Soon) { Measure-It "$name, $place, after $wait ms, $time" { Try-Soon $name $place $wait } }
+          }
+          if ($time -le $Untouched) { Measure-It "$name, $place, not written, $time" { Try-Soon $name $place $null } }
+          if ($time -le $Lowly) { Measure-It "$name, $place, not elevated, $time" { Try-Lowly $name $place } }
         }
       }
-      foreach ($place in 'in front', 'behind', 'not written') {
-        $of = @($script:rows | Where-Object { $_.program -eq $name -and $_.place -eq $place })
-        $count = { param($what) @($of | Where-Object $what).Count }
-        '{0,-52} {1}' -f "$name, $place, in all", ("measured $($of.Count) of $(if ($place -eq 'not written') { $Untouched } else { $Backs }): read right $(& $count read_right), lost $(& $count lost), " +
-          "call right $(& $count call_right), read back right $(& $count back_right), types English $(& $count { $_.typed -eq 'English' }), " +
-          "last reading fits the text $(& $count end_fits)")
+      foreach ($place in 'in front', 'behind') {
+        foreach ($way in @($Waits | ForEach-Object { "after $_ ms" }) + 'not written', 'not elevated') {
+          $of = @($script:rows | Where-Object { $_.program -eq $name -and $_.place -eq $place -and $_.way -eq $way })
+          $count = { param($what) @($of | Where-Object $what).Count }
+          $asked = switch ($way) { 'not written' { $Untouched } 'not elevated' { $Lowly } default { $Soon } }
+          $keys = @($of | Where-Object first_key_ms | ForEach-Object { $_.first_key_ms } | Sort-Object)
+          '{0,-52} {1}' -f "$name, $place, $way, in all", ("measured $($of.Count) of $($asked): call right $(& $count call_right), read back right $(& $count back_right), changed later $(& $count undone), " +
+            "types English $(& $count { $_.typed -eq 'English' }), Chinese $(& $count { $_.typed -eq 'Chinese' }), neither $(& $count { $_.typed -like 'neither*' })" +
+            $(if ($keys) { "; first key at $($keys[0]) to $($keys[-1])" }))
+        }
       }
     }
   } finally {
     Measure-It 'a keyboard layout at the end' { $null = Look $other end; $null = Switch-By message $other us; 'selected' }
     $other.StandardInput.WriteLine('{"ask":"quit"}')
+    if ($script:writer) { $script:writer.StandardInput.WriteLine('quit') }
   }
 }
 
