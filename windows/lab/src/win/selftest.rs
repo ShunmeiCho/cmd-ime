@@ -103,8 +103,11 @@ pub fn sentinel(
         Ok((ended["keys"].as_u64().unwrap_or_default() as u32, stopped, normalise(&after)))
     })();
 
-    let closed = decoy.map_or(Ok(()), |decoy| decoy.close(machine.guard().uia));
+    // In the terminal and the editor the decoy is a tab in the window of the interrupted run, and that window is
+    // gone only once both have been asked to close.
+    let asked = decoy.as_ref().map_or(Ok(()), |decoy| decoy.ask_to_close(machine.guard().uia));
     let exit = run.finish();
+    let closed = asked.and_then(|()| decoy.map_or(Ok(()), |decoy| decoy.wait_until_gone(machine.guard().uia)));
     machine.tabs.extend(place.tabs());
     let removed = place.remove();
     // Then it was not the other window that stopped the run, and the result says nothing.

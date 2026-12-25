@@ -93,7 +93,7 @@ Before every key the controller compares what has the focus with the one documen
    handle of its own, so step 2 already answers this there and step 4 is left out.
 
 Every key goes through all of them, the first one of the probe included, and so does every look while
-waiting, 10 ms apart. Step 4 and the title of Notepad ask another program and take milliseconds, so steps 1 and
+waiting, with 10 ms between two of them. Step 4 and the title of Notepad ask another program and take milliseconds, so steps 1 and
 2 come after them. Whether somebody is at the machine is asked before all this and once more after it. One
 difference ends the batch before another key is sent, and so does an application that does not come to the
 front between two attempts (`batch.rs` `Blocked`). While a program is being opened its
@@ -128,11 +128,12 @@ test window no look will say that anything happened.
 This is accepted on three conditions: nobody uses the machine during a run, no batch types for longer than an
 hour, and the first run with keys on a machine is watched by its owner.
 
-How long the moment is can only be measured in part. In each of the rehearsals of versions 4 to 6 half of the
-looks had ended 1 µs or less before the injection was called, and none more than 0.2 ms; for the 4230 keys of
-the probes that was 2.4 ms or less altogether. Neither the rest of a look after it has asked for the window in
-front nor the time inside the injection is in these numbers, and since version 7 the question about a person
-comes in between as well. The answer of step 4 is older, about 4 ms as a rule and some tenths of a second when
+How long the moment is can only be measured in part. In a rehearsal of version 8 half of the looks at the focus
+had ended 2 µs or less before the injection was called in the test window and 40 µs or less in the other
+programs, and one of them 1.2 ms; for 3690 keys of the probes that was 94 ms altogether. Most of it is the
+question about a person, which comes in between since version 7 and notices whoever came during a slow look.
+Neither the rest of a look after it has asked for the window in front nor the time inside the injection is in
+these numbers. The answer of step 4 is older, about 4 ms as a rule and some tenths of a second when
 the other program is busy, but in that time only the field inside the same window can go unnoticed.
 
 **Whose window it is** is settled before anything in it is read (`windows_on_screen.rs`). Every document has
@@ -240,8 +241,9 @@ over. If that window cannot come to the front, only the source is put back, and 
 Test documents and profiles lie in one new temporary folder. Only the process that made it deletes it; the
 one that is interrupted in the self test is a guest there (`care.rs` `RunFolder`). A window is asked to
 close only while it shows its test document (`apps.rs` `close`); otherwise it stays, and the tool says so.
-It counts as closed once it cannot be seen any more. The handle alone would not do: a window of Windows
-Terminal joins the process of one that is open already, and its handle outlives it there.
+It counts as closed once it cannot be seen any more. In the terminal and the editor the decoy of a focus test is
+a tab in the window of the run it interrupts, so both are asked to close before the tool looks (`selftest.rs`
+`sentinel`).
 When Notepad asks whether to save such a document, the tool presses "Don't save" through UI Automation. The
 Notepad of Windows 11 may close without asking and show the document again as a tab the next time. The tool
 closes no tab. At its end it says how many test documents Notepad was given and what they are called

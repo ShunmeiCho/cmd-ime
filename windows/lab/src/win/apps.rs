@@ -412,11 +412,17 @@ impl Document {
         exists(self.top)
     }
 
+    pub fn close(self, uia: &Uia) -> Result<(), String> {
+        self.ask_to_close(uia)?;
+        self.wait_until_gone(uia)
+    }
+
     /// Asks the window to close, as long as it shows this document. Never by a key: one that closes a tab would
     /// close somebody else's if it went astray.
-    pub fn close(self, uia: &Uia) -> Result<(), String> {
+    pub fn ask_to_close(&self, uia: &Uia) -> Result<(), String> {
         match &self.reader {
-            Reader::Own(_) | Reader::Edit(_) => return Ok(()),
+            // The own windows go with their processes.
+            Reader::Own(_) | Reader::Edit(_) => {}
             Reader::Sink(path) => fs::write(sink::stop_file(path), "").map_err(|error| error.to_string())?,
             Reader::Element(..) | Reader::File(_) => {
                 if self.is_open() && self.shows_it(uia) {
@@ -424,10 +430,13 @@ impl Document {
                 }
             }
         }
-        self.wait_until_gone(uia)
+        Ok(())
     }
 
-    fn wait_until_gone(&self, uia: &Uia) -> Result<(), String> {
+    pub fn wait_until_gone(&self, uia: &Uia) -> Result<(), String> {
+        if let Reader::Own(_) | Reader::Edit(_) = self.reader {
+            return Ok(());
+        }
         let gone = || {
             if self.host == "notepad" && self.is_open() && self.shows_it(uia) {
                 // What was typed is in the record; the file goes with the folder.
