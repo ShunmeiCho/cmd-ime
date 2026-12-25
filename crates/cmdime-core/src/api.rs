@@ -6,8 +6,10 @@ use crate::catalog::{self, LauncherPresence, LauncherRead};
 use crate::clock::Time;
 use crate::gesture::{self, Arbiter, EventKind, Fate, Fired, KeyEvent};
 use crate::herdr::{self, Machine};
-use crate::json::{self, Fields, Json, Object, ReadError, ReadResult, Unreadable};
+use crate::json::{self, Exact, Fields, Json, Object, ReadError, ReadResult, Unreadable, Writer};
+use crate::lab;
 use crate::language_names;
+use crate::layout::{self, Archetype, Badge, Drawn, Look, Mark, Metrics, Rect, Size, Symbol};
 use crate::matcher::{self, Explanation};
 use crate::memory::{Activation, Moment, Reading, Restore, Seen, Surface, SurfaceKind, Tracker};
 use crate::model::*;
@@ -15,6 +17,7 @@ use crate::recipe::{self, Recipe, RecipeProblem};
 use crate::rules::{self, ActivationSettings, ActivationTarget, AppRule, ProgramRule, WebsiteRule};
 use crate::shortcut::{self, ShortcutError};
 use crate::slots::{RemovedBinding, RemovedSlot, SlotError, SourceSelection, SourceUsage};
+use crate::source_command::{self, Request, Step};
 use crate::store::{self, BackUp, Imported, Opened, Reloaded};
 use crate::triggers::{self, Category, SystemChord, TriggerError};
 use crate::website::{self, Address};
@@ -103,6 +106,12 @@ impl Call<'_> {
     fn text(&self, key: &str) -> ReadResult<String> {
         self.need(key)
     }
+    fn number(&self, key: &str) -> ReadResult<f64> {
+        Ok(self.need::<Exact>(key)?.0)
+    }
+    fn archetype(&self) -> ReadResult<Archetype> {
+        self.need("archetype")
+    }
     fn trigger(&self) -> ReadResult<KeyTrigger> {
         self.need("trigger")
     }
@@ -135,6 +144,10 @@ fn activation(target: ActivationTarget) -> Value {
         ActivationTarget::Source(source) => json!({ "kind": "source", "source": source }),
         ActivationTarget::Slot(slot) => json!({ "kind": "slot", "slot": slot.0 }),
     }
+}
+
+fn number(value: f64) -> Answer {
+    Ok(Exact(value).write())
 }
 
 fn found(source: Option<&InputSource>) -> Value {
@@ -520,6 +533,181 @@ const FUNCTIONS: &[(&str, Function)] = &[
         let mut arbiter = Arbiter::new(c.list("bindings")?);
         c.list::<Value>("steps")?.iter().map(|s| gesture_step(&mut arbiter, Fields::of(s)?)).collect()
     }),
+    // The reliability lab
+    ("lab.tables", |_| {
+        let failures: Value = lab::Failure::ALL.iter().map(|f| (f.text().to_owned(), Value::from(f.message()))).collect::<Object>().into();
+        Ok(json!({
+            "space": lab::SPACE,
+            "return": lab::RETURN,
+            "pinyin": lab::Expectation::pinyin().write(),
+            "japanese": lab::Expectation::japanese().write(),
+            "korean": lab::Expectation::korean().write(),
+            "keyboardLayout": lab::Expectation::keyboard_layout().write(),
+            "latinModeOfJapanese": lab::LatinMode::JAPANESE.write(),
+            "latinModeOfPinyin": lab::LatinMode::PINYIN.write(),
+            "probeKeyCodes": lab::LatinMode::PROBE_KEYS,
+            "failures": failures,
+        }))
+    }),
+    ("lab.expectation", |c| Ok(lab::expectation_for(&c.text("source")?).write())),
+    ("lab.accepts", |c| Ok(Value::Bool(c.need::<lab::Expectation>("expectation")?.accepts(&c.text("text")?)))),
+    ("lab.latinMode", |c| Ok(lab::LatinMode::of(&c.text("source")?).write())),
+    ("lab.isLatinMode", |c| Ok(Value::Bool(lab::LatinMode::holds(&c.text("probe")?)))),
+    ("lab.judge", |c| {
+        let seen = lab::Observation { before: c.text("before")?, baseline: c.text("baseline")?, text: c.text("text")? };
+        Ok(lab::judge(&seen, c.maybe("expectation")?.as_ref()).write())
+    }),
+    ("lab.knownIssue", |c| Ok(lab::known_issue(&c.text("source")?, c.need("failure")?).map(|issue| issue.note.to_owned()).write())),
+    ("lab.runShape", |c| {
+        let outcomes: Vec<bool> = c.list::<lab::Outcome>("outcomes")?.into_iter().filter_map(lab::Outcome::passed).collect();
+        let shape = lab::RunShape::of(&outcomes);
+        Ok(json!({
+            "attempts": shape.attempts,
+            "failures": shape.failures,
+            "longestFailureStreak": shape.longest_failure_streak,
+            "longestPassStreak": shape.longest_pass_streak,
+            "clustering": shape.clustering.write(),
+            "failureRate": Exact(shape.failure_rate()).write(),
+            "summary": shape.summary(),
+        }))
+    }),
+    ("lab.clusteringSummary", |c| Ok(c.need::<lab::Clustering>("clustering")?.summary().write())),
+    // keyboardctl source
+    ("source.tables", |_| {
+        Ok(json!({
+            "verbs": source_command::VERBS,
+            "flags": source_command::FLAGS,
+            "selectOnly": source_command::SELECT_ONLY,
+        }))
+    }),
+    ("source.parse", |c| {
+        Ok(match source_command::parse(&c.list::<String>("arguments")?) {
+            Request::Read => json!({ "kind": "read" }),
+            Request::Select { source, wait_ms } => {
+                Writer::default().put("kind", &"select".to_owned()).put("source", &source).put_some("waitMs", &wait_ms).done()
+            }
+        })
+    }),
+    ("source.selectOnlyArguments", |c| Ok(json!(source_command::select_only_arguments(&c.text("source")?)))),
+    ("source.looksLikeID", |c| Ok(Value::Bool(source_command::looks_like_source(&c.text("word")?, &c.list::<String>("commands")?)))),
+    ("source.rejection", |c| {
+        let (selectable, keyboard): (Vec<String>, Vec<String>) = (c.list("selectable")?, c.list("keyboardSources")?);
+        Ok(source_command::rejection(&c.text("source")?, &selectable, &keyboard, c.need("isInstalled")?).write())
+    }),
+    ("source.rejectionMessage", |c| Ok(c.need::<source_command::Rejection>("rejection")?.message(&c.text("source")?).write())),
+    ("source.step", |c| {
+        let (target, current): (InputSource, Option<InputSource>) = (c.need("target")?, c.maybe("current")?);
+        let (recipes, arguments): (Vec<Recipe>, Vec<String>) = (c.list("recipes")?, c.list("arguments")?);
+        Ok(match source_command::step(&target, current.as_ref(), &recipes, c.need("canPostKeys")?, &arguments) {
+            Step::AlreadyCurrent => json!({ "kind": "alreadyCurrent" }),
+            Step::NeedsAccessibility => json!({ "kind": "needsAccessibility" }),
+            Step::Select { posts_kana } => json!({ "kind": "select", "postsKana": posts_kana }),
+        })
+    }),
+    ("source.shouldRetry", |c| {
+        let (current, previous): (Option<String>, Option<String>) = (c.maybe("current")?, c.maybe("previous")?);
+        Ok(Value::Bool(source_command::should_retry(current.as_deref(), &c.text("target")?, previous.as_deref())))
+    }),
+    // The bubble's lengths and places
+    ("layout.tables", |_| {
+        Ok(json!({
+            "badge": layout::BADGE.write(),
+            "badgeInk": layout::BADGE_INK.write(),
+            "mark": layout::MARK.write(),
+            "switcherMinimumFactor": layout::SWITCHER_MINIMUM_FACTOR,
+            "badgeMinimumFactor": layout::BADGE_MINIMUM_FACTOR,
+            "markMinimumFactor": layout::MARK_MINIMUM_FACTOR,
+            "sizeSliderStep": layout::SIZE_SLIDER_STEP,
+            "springResponse": layout::SPRING_RESPONSE,
+            "settleThreshold": layout::SETTLE_THRESHOLD,
+            "staggerDelay": layout::STAGGER_DELAY,
+            "revealDuration": layout::REVEAL_DURATION,
+            "revealStartScale": layout::REVEAL_START_SCALE,
+            "caretOffsetX": layout::CARET_OFFSET_X,
+            "caretOffsetY": layout::CARET_OFFSET_Y,
+            "screenMargin": layout::SCREEN_MARGIN,
+            "maximumFieldHeight": layout::MAXIMUM_FIELD_HEIGHT,
+            "maximumLineHeight": layout::MAXIMUM_LINE_HEIGHT,
+            "blankCheckMaximumLength": layout::BLANK_CHECK_MAXIMUM_LENGTH,
+        }))
+    }),
+    ("layout.isAdaptive", |c| Ok(Value::Bool(layout::is_adaptive(c.archetype()?, c.need("expandsWhileSwitching")?)))),
+    ("layout.archetype", |c| Ok(layout::archetype_for(c.archetype()?, c.need("expandsWhileSwitching")?, c.need("occasion")?).write())),
+    ("layout.displays", |c| Ok(c.archetype()?.supported_displays().to_vec().write())),
+    ("layout.display", |c| Ok(c.archetype()?.effective_display(c.need("stored")?).write())),
+    ("layout.minimumFactor", |c| number(c.archetype()?.minimum_factor())),
+    ("layout.effectiveFactor", |c| number(layout::effective_factor(c.number("factor")?, c.archetype()?))),
+    ("layout.sliderRange", |c| {
+        let (lower, upper) = layout::slider_range(c.archetype()?);
+        Ok(json!({ "lower": Exact(lower).write(), "upper": Exact(upper).write() }))
+    }),
+    ("layout.snappedFactor", |c| number(layout::snapped_factor(c.number("factor")?))),
+    ("layout.factorFromSlider", |c| {
+        Ok(layout::factor_from_slider(c.number("value")?, c.number("stored")?, c.archetype()?).map(Exact).write())
+    }),
+    ("layout.metrics", |c| Ok(Metrics::new(c.number("sizeFactor")?, c.number("textScale")?, &c.need::<Look>("look")?).write())),
+    ("layout.badge", |c| {
+        let symbols: Vec<Symbol> = c.list("symbols")?;
+        let of = Drawn {
+            size_factor: c.number("sizeFactor")?,
+            title_size: c.number("titleSize")?,
+            max_bubble_width: c.number("maxBubbleWidth")?,
+        };
+        Ok(Badge::new(of, &symbols, c.need("activeIndex")?, c.maybe("previousIndex")?).write())
+    }),
+    ("layout.badgeGlyphSize", |c| number(layout::badge_glyph_size(c.number("textFactor")?, c.need("isDouble")?))),
+    ("layout.badgeCellHeight", |c| number(layout::badge_cell_height(c.number("factor")?, c.number("textFactor")?))),
+    ("layout.badgeBubbleHeight", |c| number(layout::badge_bubble_height(c.number("factor")?, c.number("textFactor")?))),
+    ("layout.badgeGlyphUnits", |c| number(layout::badge_glyph_units(&c.list::<Symbol>("symbols")?))),
+    ("layout.mark", |c| Ok(Mark::new(c.number("sizeFactor")?, c.number("titleSize")?, &c.need("symbol")?).write())),
+    ("layout.markGlyphSize", |c| number(layout::mark_glyph_size(c.number("textFactor")?))),
+    ("layout.markBubbleHeight", |c| number(layout::mark_bubble_height(c.number("factor")?, c.number("textFactor")?))),
+    ("layout.markContentUnits", |c| number(layout::mark_content_units(&c.need("symbol")?))),
+    ("layout.arrangement", |c| {
+        let row: layout::Row = c.need("row")?;
+        Ok(layout::Arrangement::new(c.need("slotCount")?, c.need("activeIndex")?, c.maybe("previousIndex")?, &row).write())
+    }),
+    ("layout.growthProgress", |c| number(layout::growth_progress(c.number("time")?, c.number("response")?))),
+    ("layout.settleTime", |c| number(layout::settle_time(c.number("response")?))),
+    ("layout.reveal", |c| number(layout::reveal(c.number("time")?, c.need("distance")?))),
+    ("layout.revealScale", |c| number(layout::reveal_scale(c.number("reveal")?))),
+    ("layout.isGrowthFinished", |c| Ok(Value::Bool(layout::is_growth_finished(c.number("time")?, c.need("maxDistance")?)))),
+    // Flat, so that a caller on a frame's budget can read it without a JSON library.
+    ("layout.growthMoment", |c| {
+        let moment = layout::growth_moment(c.number("time")?, c.need("maxDistance")?);
+        let mut answer = Writer::default().put("isFinished", &moment.is_finished).put("progress", &Exact(moment.progress));
+        for (distance, (reveal, scale)) in moment.arrivals.iter().enumerate() {
+            answer = answer.put(&format!("reveal{distance}"), &Exact(*reveal)).put(&format!("scale{distance}"), &Exact(*scale));
+        }
+        Ok(answer.done())
+    }),
+    ("layout.reservedSize", |c| Ok(layout::reserved_size(c.need("compact")?, c.need("expanded")?).write())),
+    ("layout.pillSize", |c| Ok(layout::pill_size(c.need("compact")?, c.need("expanded")?, c.number("progress")?).write())),
+    ("layout.pillOrigin", |c| {
+        let (x, y) = layout::pill_origin(c.need("pill")?, c.need("reserved")?, c.need("anchor")?);
+        Ok(json!({ "x": Exact(x).write(), "y": Exact(y).write() }))
+    }),
+    ("layout.rowOffset", |c| number(layout::row_offset(c.number("progress")?, c.number("markGlyphCenter")?, c.number("cellCenter")?))),
+    ("layout.cellCenter", |c| {
+        let slots: Vec<i64> = c.list("slots")?;
+        Ok(layout::cell_centre(c.need("variant")?, &slots, c.need("cells")?, c.need("slot")?).map(Exact).write())
+    }),
+    ("layout.fromAccessibility", |c| Ok(layout::flipped(c.need("rect")?, c.number("primaryDisplayHeight")?).write())),
+    ("layout.place", |c| {
+        let pointer = (c.number("pointerX")?, c.number("pointerY")?);
+        let placement = layout::place(c.maybe("caret")?, pointer, c.need::<Size>("bubble")?, c.need("visible")?);
+        Ok(json!({ "x": Exact(placement.x).write(), "y": Exact(placement.y).write(), "anchor": placement.anchor.write() }))
+    }),
+    ("layout.resize", |c| Ok(layout::resized(c.need("old")?, c.need("anchor")?, c.need("size")?, c.need("visible")?).write())),
+    ("layout.caretCandidates", |c| {
+        let candidates = layout::caret_candidates(c.need("caret")?);
+        Ok(candidates.into_iter().map(|(location, side)| (side.text().to_owned(), Value::from(location))).collect::<Object>().into())
+    }),
+    ("layout.caretBeside", |c| Ok(layout::caret_beside(c.need("rect")?, c.need("side")?).write())),
+    ("layout.caretBetween", |c| Ok(layout::caret_between(&c.need("before")?, &c.need("after")?).write())),
+    ("layout.caretInField", |c| Ok(layout::caret_in_field(c.need::<Rect>("field")?).write())),
+    ("layout.caretFromMarker", |c| Ok(layout::caret_from_marker(c.need::<Rect>("bounds")?).write())),
+    ("layout.isBlank", |c| Ok(Value::Bool(c.maybe::<String>("text")?.is_some_and(|text| layout::is_blank(&text))))),
 ];
 
 /// App Memory between two calls, as one piece of text: the caller hands it back unread, and taking apart all

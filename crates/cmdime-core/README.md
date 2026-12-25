@@ -26,10 +26,14 @@ name, with JSON in and out, which is what the Mac app and the recorded cases go 
 | `website`, `herdr` | the domain a rule matches; the machine and program behind a terminal title |
 | `recipe` | input methods that need a detour to be selected, built in and from a file |
 | `catalog`, `language_names` | which apps are browsers, terminals and launchers; names of languages |
+| `source_command` | what `keyboardctl source` was asked, and whether and how it selects |
+| `lab` | what the reliability lab types in each source, how it judges what arrived, what a run adds up to |
+| `layout` | the bubble's lengths, cells, growth and place, and where the caret is when an app does not say |
 | `api` | `call(name, input, file)`: the above by name |
 
 `api::call` takes a JSON object and answers `{"ok": result}` or `{"error": name, "about": value}`. A key
-that holds nothing is left out of the answer, never null. The names are listed in `FUNCTIONS` in
+that holds nothing is left out of the answer, never null. A length that is not finite, which an app can report for
+its caret, crosses as `"nan"`, `"inf"` or `"-inf"` in both directions. The names are listed in `FUNCTIONS` in
 `src/api.rs`; state is a value there too: `memory.new` returns App Memory as text, which `memory.step` takes
 back unread and returns the next one. Both name `comparedSources`: the sources whose slot the next step may need in
 `slotOfSource`, besides the one selected then. `recipe.readFile` takes the text, or the file's bytes.
