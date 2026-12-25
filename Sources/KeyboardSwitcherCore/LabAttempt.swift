@@ -102,13 +102,18 @@ public struct LabSession {
         self.stage = stage
     }
 
-    /// Nil when no installed source stands for the slot.
-    public func run(_ slot: SwitchSlot) throws -> LabSlotResult? {
+    /// Nil when no installed source stands for the slot. `each` hears of every attempt once it is over, counting from 1.
+    public func run(_ slot: SwitchSlot, each: (Int, LabRecord) -> Void = { _, _ in }) throws -> LabSlotResult? {
         let plan = LabPlan.forSlot(
             slot.id, config: config, sources: sources, selectsItself: options.forcesDirect, selectsAgain: options.reselectMs > 0
         )
         guard let plan else { return nil }
-        return LabSlotResult(slot: slot, plan: plan, records: try (0..<options.attempts).map { _ in try attempt(plan) })
+        let records = try (0..<options.attempts).map { index in
+            let record = try attempt(plan)
+            each(index + 1, record)
+            return record
+        }
+        return LabSlotResult(slot: slot, plan: plan, records: records)
     }
 
     private static let maximumTries = 3
@@ -283,51 +288,78 @@ public struct LabSession {
     }
 }
 
-/// What `lab --json` prints: one JSON object a line. `kind` says what the line is, and every line of a kind has
-/// every key of that kind; what there is none of is null. Each slot gives its attempts and then itself, and the
-/// last line is the run.
+/// One run of the lab, and what `lab --json` prints of it: one JSON object a line, given out as soon as what it says
+/// is known, so that a run that stops has said what it measured. `kind` says what the line is, and every line of a
+/// kind has every key of that kind; what there is none of is null. Each slot gives its attempts and then itself, and
+/// the last line is the run, with why it stopped if it did.
 public struct LabReport {
-    public let results: [LabSlotResult]
+    public private(set) var results: [LabSlotResult] = []
     public let attemptsPerSlot: Int
     /// The client is part of the claim: a number without it is not one we could defend.
     public let client: String
     public let macOS: String
+    private let print: (String) -> Void
 
-    public init(_ results: [LabSlotResult], attemptsPerSlot: Int, client: String, macOS: String) {
-        self.results = results
+    /// The report of a run that came to its end. One that did not has printed its last line when the error comes out.
+    public init(
+        attemptsPerSlot: Int, client: String, macOS: String, print: @escaping (String) -> Void = { _ in },
+        of run: (inout LabReport) throws -> Void
+    ) throws {
         self.attemptsPerSlot = attemptsPerSlot
         self.client = client
         self.macOS = macOS
+        self.print = print
+        do {
+            try run(&self)
+        } catch {
+            line(LabRunLine(report: self, stopped: (error as? LabStop)?.message(client: client) ?? error.localizedDescription))
+            throw error
+        }
+        line(LabRunLine(report: self, stopped: nil))
     }
 
     public var judged: Int { results.filter(\.isJudged).count }
     public var passed: Int { results.filter { $0.isJudged && $0.passed }.count }
 
-    public var lines: [String] {
+    /// Goes through the slots in turn. One that no installed source stands for is left out.
+    public mutating func measure(_ slots: [SwitchSlot], in session: LabSession) throws {
+        for slot in slots {
+            let result = try session.run(slot) { attempt, record in
+                line(LabAttemptLine(slot: slot, record: record, attempt: attempt, client: client, macOS: macOS))
+            }
+            guard let result else { continue }
+            line(LabSlotLine(result))
+            results.append(result)
+        }
+    }
+
+    private func line(_ value: some Encodable) {
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.sortedKeys, .withoutEscapingSlashes]
-        func line(_ value: some Encodable) -> String {
-            // Only strings, numbers and booleans: there is nothing in it that cannot be written.
-            (try? encoder.encode(value)).map { String(decoding: $0, as: UTF8.self) } ?? ""
-        }
-        let slots = results.flatMap { result in
-            result.records.enumerated().map { index, record in
-                line(LabAttemptLine(slot: result.slot, record: record, attempt: index + 1, client: client, macOS: macOS))
-            } + [line(LabSlotLine(result))]
-        }
-        return slots + [line(LabRunLine(
-            client: client, macOS: macOS, attemptsPerSlot: attemptsPerSlot, passed: passed, judged: judged
-        ))]
+        // Only strings, numbers and booleans: there is nothing in it that cannot be written.
+        print((try? encoder.encode(value)).map { String(decoding: $0, as: UTF8.self) } ?? "")
     }
 }
 
 private struct LabRunLine: Encodable {
-    let kind = "run"
-    let client: String
-    let macOS: String
-    let attemptsPerSlot: Int
-    let passed: Int
-    let judged: Int
+    let report: LabReport
+    /// Why, if it did.
+    let stopped: String?
+
+    private enum CodingKeys: CodingKey {
+        case kind, client, macOS, attemptsPerSlot, passed, judged, stopped
+    }
+
+    func encode(to encoder: any Encoder) throws {
+        var line = encoder.container(keyedBy: CodingKeys.self)
+        try line.encode("run", forKey: .kind)
+        try line.encode(report.client, forKey: .client)
+        try line.encode(report.macOS, forKey: .macOS)
+        try line.encode(report.attemptsPerSlot, forKey: .attemptsPerSlot)
+        try line.encode(report.passed, forKey: .passed)
+        try line.encode(report.judged, forKey: .judged)
+        try line.encode(stopped, forKey: .stopped)
+    }
 }
 
 private struct LabSlotLine: Encodable {

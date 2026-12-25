@@ -266,15 +266,31 @@ final class LabAttemptTests: XCTestCase {
 
     // MARK: - The report as JSON
 
-    private func lines(_ results: [LabSlotResult], attemptsPerSlot: Int = 1) throws -> [[String: Any]] {
-        try LabReport(results, attemptsPerSlot: attemptsPerSlot, client: "TextEdit", macOS: "15").lines.map { text in
+    private var printed: [String] = []
+
+    /// Runs the lab and keeps what it prints in `printed`.
+    @discardableResult
+    private func report(attemptsPerSlot: Int = 1, _ run: (inout LabReport) throws -> Void) throws -> LabReport {
+        printed = []
+        return try LabReport(
+            attemptsPerSlot: attemptsPerSlot, client: "TextEdit", macOS: "15", print: { self.printed.append($0) }, of: run
+        )
+    }
+
+    private func printedLines() throws -> [[String: Any]] {
+        try printed.map { text in
             XCTAssertFalse(text.contains("\n"))
             return try XCTUnwrap(try JSONSerialization.jsonObject(with: Data(text.utf8)) as? [String: Any])
         }
     }
 
+    private func slot(_ role: InputRole) throws -> SwitchSlot {
+        try XCTUnwrap(SwitcherConfig.default.slot(role))
+    }
+
     func testAnAttemptIsOneLineOfJSONWithEveryKey() throws {
-        let passed = try XCTUnwrap(try lines([try attempt(.chinese, on: mac(.default))]).first)
+        try report { try $0.measure([slot(.chinese)], in: session(on: mac(.default))) }
+        let passed = try XCTUnwrap(try printedLines().first)
         XCTAssertEqual(Set(passed.keys), [
             "kind", "slot", "name", "source", "attempt", "tries", "route", "trigger", "gesture", "start", "start_is_target",
             "verdict", "reason", "matched", "expected_text", "typed_text", "reported", "client", "macos",
@@ -290,7 +306,8 @@ final class LabAttemptTests: XCTestCase {
 
         let broken = mac(.default)
         broken.appSwitches = false
-        let failed = try XCTUnwrap(try lines([try attempt(.chinese, on: broken)]).first)
+        try report { try $0.measure([slot(.chinese)], in: session(on: broken)) }
+        let failed = try XCTUnwrap(try printedLines().first)
         XCTAssertEqual(failed["verdict"] as? String, "fail")
         XCTAssertEqual(failed["matched"] as? Bool, false)
         XCTAssertEqual(failed["typed_text"] as? String, "nihao ")
@@ -303,12 +320,14 @@ final class LabAttemptTests: XCTestCase {
         broken.appSwitches = false
         var withoutTriggers = SwitcherConfig.default
         withoutTriggers.bindings = []
-        let results = [
-            try attempt(.chinese, on: mac(.default)) { $0.attempts = 2 },
-            try attempt(.japanese, on: broken) { $0.attempts = 2 },
-            try attempt(.chinese, on: mac(withoutTriggers), config: withoutTriggers) { $0.attempts = 2 },
-        ]
-        let lines = try lines(results, attemptsPerSlot: 2)
+        let results = try report(attemptsPerSlot: 2) { report in
+            try report.measure([slot(.chinese)], in: session(on: mac(.default)) { $0.attempts = 2 })
+            try report.measure([slot(.japanese)], in: session(on: broken) { $0.attempts = 2 })
+            try report.measure(
+                [slot(.chinese)], in: session(on: mac(withoutTriggers), config: withoutTriggers) { $0.attempts = 2 }
+            )
+        }.results
+        let lines = try printedLines()
 
         XCTAssertEqual(lines.map { $0["kind"] as? String }, [
             "attempt", "attempt", "slot", "attempt", "attempt", "slot", "attempt", "attempt", "slot", "run",
@@ -340,11 +359,54 @@ final class LabAttemptTests: XCTestCase {
         ])
 
         let run = try XCTUnwrap(lines.last)
-        XCTAssertEqual(Set(run.keys), ["kind", "client", "macOS", "attemptsPerSlot", "passed", "judged"])
+        XCTAssertEqual(Set(run.keys), ["kind", "client", "macOS", "attemptsPerSlot", "passed", "judged", "stopped"])
+        XCTAssertTrue(run["stopped"] is NSNull)
         XCTAssertEqual(run["client"] as? String, "TextEdit")
         XCTAssertEqual(run["macOS"] as? String, "15")
         XCTAssertEqual(run["attemptsPerSlot"] as? Int, 2)
         XCTAssertEqual(run["passed"] as? Int, 1)
         XCTAssertEqual(run["judged"] as? Int, 2)
+    }
+
+    func testAnAttemptIsPrintedBeforeTheNextOneBegins() throws {
+        let mac = mac(.default)
+        var typedByThen: [Int] = []
+        _ = try LabReport(
+            attemptsPerSlot: 2, client: "TextEdit", macOS: "15", print: { _ in typedByThen.append(mac.events.count) }
+        ) { try $0.measure([slot(.chinese)], in: session(on: mac) { $0.attempts = 2 }) }
+
+        XCTAssertEqual(typedByThen.count, 4, "two attempts, their slot and the run")
+        XCTAssertGreaterThan(typedByThen[0], 0)
+        XCTAssertGreaterThan(typedByThen[1], typedByThen[0])
+        XCTAssertEqual(typedByThen[2], typedByThen[1])
+    }
+
+    func testARunThatStopsHasPrintedWhatItMeasuredAndSaysWhy() throws {
+        let mac = mac(.default)
+        // One selection an attempt: the first slot goes well, and so does the first attempt at the second.
+        mac.selectionsBeforeFailure = 3
+        let stop = LabStop.notSelected(source: Source.abc, reason: "it ended with code 3.")
+        XCTAssertThrowsError(try report(attemptsPerSlot: 2) {
+            try $0.measure([slot(.chinese), slot(.japanese), slot(.english)], in: session(on: mac) { $0.attempts = 2 })
+        }) { XCTAssertEqual($0 as? LabStop, stop) }
+
+        let lines = try printedLines()
+        XCTAssertEqual(lines.map { $0["kind"] as? String }, ["attempt", "attempt", "slot", "attempt", "run"])
+        XCTAssertEqual(lines[3]["slot"] as? String, "japanese")
+        XCTAssertEqual(lines[3]["verdict"] as? String, "pass")
+        let run = lines[4]
+        XCTAssertEqual(run["stopped"] as? String, stop.message(client: "TextEdit"))
+        XCTAssertEqual(run["judged"] as? Int, 1, "a slot counts once all its attempts are done")
+        XCTAssertEqual(run["passed"] as? Int, 1)
+    }
+
+    func testARunThatNeverBeganSaysWhyToo() throws {
+        XCTAssertThrowsError(try report { _ in throw LabStop.draftNotConfirmed })
+        XCTAssertEqual(try printedLines().map { $0["stopped"] as? String }, [LabStop.draftNotConfirmed.message(client: "TextEdit")])
+
+        let other = CocoaError(.fileWriteOutOfSpace)
+        XCTAssertThrowsError(try report { _ in throw other })
+        XCTAssertEqual(try printedLines().map { $0["stopped"] as? String }, [other.localizedDescription])
+        XCTAssertEqual(try printedLines().first?["kind"] as? String, "run")
     }
 }

@@ -55,8 +55,12 @@ struct LabRunner {
                 exit(9)
             }
         }
+        let macOS = ProcessInfo.processInfo.operatingSystemVersionString
+        // Out at once: a run takes minutes, and one that is broken off has said what it measured until then.
+        let line: (String) -> Void = json ? { print($0); fflush(stdout) } : { _ in }
         do {
-            report(try measure(), json: json)
+            let report = try LabReport(attemptsPerSlot: options.attempts, client: clientName, macOS: macOS, print: line, of: measure)
+            if !json { show(report) }
         } catch let stop as LabStop {
             Self.end(on: stop, client: clientName)
         }
@@ -67,7 +71,7 @@ struct LabRunner {
         exit(stop.exitCode)
     }
 
-    private func measure() throws -> [LabSlotResult] {
+    private func measure(_ report: inout LabReport) throws {
         let sources = try service.listInputSources()
         let originalSource = try? service.currentInputSource()
         defer { if let originalSource { _ = try? service.selectInputSource(id: originalSource.id) } }
@@ -82,9 +86,7 @@ struct LabRunner {
             confirming: document, on: MacLabDesktop(draftIsPage: clientBundleID != Self.textEditID)
         )
         let session = LabSession(config: config, sources: sources, options: options, typist: typist, stage: stage)
-        return try config.slots
-            .filter { onlySlots.isEmpty || onlySlots.contains($0.id.rawValue) }
-            .compactMap { try session.run($0) }
+        try report.measure(config.slots.filter { onlySlots.isEmpty || onlySlots.contains($0.id.rawValue) }, in: session)
     }
 
     // MARK: - Driving the client
@@ -138,16 +140,10 @@ struct LabRunner {
 
     // MARK: - Report
 
-    private func report(_ results: [LabSlotResult], json: Bool) {
-        let macOS = ProcessInfo.processInfo.operatingSystemVersionString
-        let report = LabReport(results, attemptsPerSlot: options.attempts, client: clientName, macOS: macOS)
-        if json {
-            for line in report.lines { print(line) }
-            return
-        }
-        print("\(report.passed) of \(report.judged) slots produce the right language in \(clientName)")
-        print("macOS \(macOS), \(options.attempts) attempts per slot\n")
-        for result in results {
+    private func show(_ report: LabReport) {
+        print("\(report.passed) of \(report.judged) slots produce the right language in \(report.client)")
+        print("macOS \(report.macOS), \(report.attemptsPerSlot) attempts per slot\n")
+        for result in report.results {
             let shape = LabRunShape(verdicts: result.verdicts)
             print("  \(result.slot.name)  [\(result.plan.target.localizedName)]  via \(result.plan.trigger)")
             print("    \(result.marks)")
