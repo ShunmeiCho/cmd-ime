@@ -394,7 +394,7 @@ final class LabAttemptTests: XCTestCase {
         XCTAssertEqual(lines.map { $0["kind"] as? String }, ["attempt", "attempt", "slot", "attempt", "run"])
         XCTAssertEqual(lines[3]["slot"] as? String, "japanese")
         XCTAssertEqual(lines[3]["verdict"] as? String, "pass")
-        let run = lines[4]
+        let run = try XCTUnwrap(lines.last)
         XCTAssertEqual(run["stopped"] as? String, stop.message(client: "TextEdit"))
         XCTAssertEqual(run["judged"] as? Int, 1, "a slot counts once all its attempts are done")
         XCTAssertEqual(run["passed"] as? Int, 1)
