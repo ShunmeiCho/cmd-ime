@@ -21,6 +21,10 @@ other line is a case:
 - `input` names a function of `cmdime_core::api` and its input, and with `file` the text of a file to read.
 - `expected` is the whole answer: `ok` with the result, or `error` and `about`. A key that holds nothing is
   left out, never null.
+- What fired in a gesture case names its epoch, except a look at the indicator: the Swift code does not say
+  which epoch asked for it.
+- A random gesture that would run into two of the intended changes is cut before the second, so that every
+  case that differs belongs to one.
 
 `EXCEPTIONS.tsv` lists the cases that differ on purpose: the case, the number of the intended change, both
 results and the test that covers the change. `constants.tsv` says where in the Swift code each recorded

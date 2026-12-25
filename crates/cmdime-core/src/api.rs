@@ -555,7 +555,9 @@ fn gesture_step(arbiter: &mut Arbiter, f: Fields<'_>) -> Answer {
             _ => return Err(Fail { kind: "unknownStep", about: Value::String(step) }),
         }
     }
-    let fired: Value = fired.iter().map(|f| json!({ "binding": f.binding, "epoch": f.epoch })).collect();
+    // A look at the indicator proves nothing about its trigger, so no epoch goes with it.
+    let epoch = |f: &Fired| f.epoch.filter(|_| arbiter.bindings()[f.binding].action.kind != ActionType::ShowIndicator);
+    let fired: Value = fired.iter().map(|f| json!({ "binding": f.binding, "epoch": epoch(f) })).collect();
     let mut answer = json!({ "fired": fired });
     if kind.is_some() {
         answer["fate"] = Value::from(match fate {
