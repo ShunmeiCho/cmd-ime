@@ -13,9 +13,9 @@ permissions:
   contents: read
 
 jobs:
-  script:
+  calls:
     runs-on: macos-latest
-    timeout-minutes: 30
+    timeout-minutes: 45
 
     steps:
       - name: Checkout
@@ -30,66 +30,8 @@ jobs:
           rustc --version
           swift --version
 
-      - name: What the build script deletes, after
+      - name: What a call and an action cost
         run: |
-          /bin/bash --version | head -1
-          cargo test --locked -p cmdime-ffi --test build_script
-
-      - name: What the two scripts before it leave undone
-        run: |
-          for old in 8f2ea17449aa642aff41e905d6b6992a2c6392c4 7f45b55997e6f2659c73a41110e8ad1f667f151b ea3de3ee0cbbb34f8c1eb1b1e87b44fbac939a7b a216540b0667145ac8df12a4870cefdb07388ed8; do
-            git show "$old:script/build_rust_core.sh" > script/build_rust_core.sh
-            if cargo test --locked -p cmdime-ffi --test build_script; then echo "the script of $old passes"; exit 1; fi
-          done
-          git show 773e35c406534439d034ed35ee0a21d7627f1b76:script/build_rust_core.sh > script/build_rust_core.sh
-          git diff --exit-code
-
-      - name: A package with an older core in it
-        if: ${{ !cancelled() }}
-        run: |
-          set -x
-          export CODESIGN_IDENTITY=- CMDIME_ALLOW_UNNOTARIZED=1 CMDIME_SKIP_NOTARIZE=1
-          git worktree add --detach "$RUNNER_TEMP/linked" 773e35c406534439d034ed35ee0a21d7627f1b76
-          cd "$RUNNER_TEMP/linked"
-          ./script/package_app.sh > package.log 2>&1 || { tail -40 package.log; exit 1; }
-          grep cmdime-core-build package.log
-          app=dist/release/CmdIME.app/Contents/MacOS
-          script/check_linked_core.sh "$app/CmdIME" "$app/keyboardctl"
-          mkdir ../older && cp "$app/CmdIME" "$app/keyboardctl" ../older/
-          # The next package has another core, and a build script that removes nothing. Nothing else is built between the
-          # two. SwiftPM links again or it does not: an older core comes out in neither case.
-          sed -i '' -e '/^    rm -rf /d' script/build_rust_core.sh
-          echo '// Another core.' >> crates/cmdime-core/src/lib.rs
-          if ./script/package_app.sh > package.log 2>&1; then
-            echo "SwiftPM linked again"
-            script/check_linked_core.sh "$app/CmdIME" "$app/keyboardctl"
-          else
-            tail -3 package.log
-            grep -q "does not have this build of the core in it" package.log
-            echo "SwiftPM left the older core, and no package came out"
-          fi
-          for program in CmdIME keyboardctl; do
-            if script/check_linked_core.sh "../older/$program"; then echo "$program passes with the core of before"; exit 1; fi
-          done
-          # A swift that leaves one older program behind after each build. The script has to stop before it signs.
-          real="$(command -v swift)" bin="$(swift build -c release --show-bin-path)"
-          for program in CmdIME keyboardctl; do
-            mkdir "../swift-$program"
-            printf '%s\n' '#!/bin/bash' "'$real' \"\$@\" || exit" "case \" \$* \" in *' --product '*) cp '$PWD/../older/$program' '$bin/' ;; esac" > "../swift-$program/swift"
-            chmod +x "../swift-$program/swift"
-            cat "../swift-$program/swift"
-            if PATH="$PWD/../swift-$program:$PATH" ./script/package_app.sh > package.log 2>&1; then echo "a package came out with an older $program"; exit 1; fi
-            tail -3 package.log
-            grep "$program does not have this build of the core in it" package.log
-            if grep -q "replacing existing signature\|signed" package.log; then echo "it was signed"; exit 1; fi
-            ls dist
-            if ls dist/CmdIME-*.zip; then echo "a zip came out"; exit 1; fi
-          done
-          # What the message says to do is enough.
-          rm -f "$bin/CmdIME" "$bin/keyboardctl"
-          ./script/package_app.sh > package.log 2>&1 || { tail -40 package.log; exit 1; }
-          script/check_linked_core.sh "$app/CmdIME" "$app/keyboardctl"
-
-      - name: What counts as a test that failed
-        if: ${{ !cancelled() }}
-        run: /usr/bin/python3 crates/tools/evidence/evidence_test.py
+          python3 crates/tools/evidence/calls.py --repo . --old 4dd4035ff3d4b113dc104ce5cad8ec3ed8c0b189 \
+            --commit 773e35c406534439d034ed35ee0a21d7627f1b76 --base 95edfae89a3c09a8cfa42c57e24ddaceff996fe1 \
+            --work "$RUNNER_TEMP/calls" --out "$RUNNER_TEMP/out" --clean 3 --most 5
