@@ -602,8 +602,18 @@ pub struct Kept {
     pub app_rules: Unreadable,
     pub website_rules: Unreadable,
     pub program_rules: Unreadable,
-    /// The launcher's setting as written, when this build cannot read it or it has fields of its own.
-    pub launcher: Option<Extra>,
+    pub launcher: KeptLauncher,
+}
+
+/// What the file says of the launcher's setting beyond this build's understanding.
+#[derive(Debug, Clone, Default)]
+pub enum KeptLauncher {
+    #[default]
+    Nothing,
+    /// It reads, and has fields of its own.
+    Fields(Extra),
+    /// It does not read, and this is all of it.
+    Unread(Value),
 }
 
 /// None of it makes other settings, but for how many bindings do not read: the app tells the user of those.
@@ -745,17 +755,13 @@ impl Config {
         let (bindings, unread_bindings) = Unreadable::split::<Binding>(Some(stored_bindings)).map_err(|e| e.within("bindings"))?;
         let slots = f.maybe("slots")?.unwrap_or_else(Slot::legacy_defaults);
         let (launcher_default, launcher) = match f.raw("launcherDefault") {
-            None => (LauncherDefault::English, None),
+            None => (LauncherDefault::English, KeptLauncher::Nothing),
             Some(stored) => match LauncherDefault::read(stored) {
                 Ok(setting) => {
                     let extra = Fields::of(stored).map(|f| f.rest(&["kind", "slot"])).unwrap_or_default();
-                    (setting, (!extra.is_empty()).then_some(extra))
+                    (setting, if extra.is_empty() { KeptLauncher::Nothing } else { KeptLauncher::Fields(extra) })
                 }
-                Err(_) => {
-                    let mut raw = Object::new();
-                    raw.insert("launcherDefault".into(), stored.clone());
-                    (LauncherDefault::English, Some(Extra(raw)))
-                }
+                Err(_) => (LauncherDefault::English, KeptLauncher::Unread(stored.clone())),
             },
         };
         Ok(Config {
@@ -839,8 +845,8 @@ impl Json for Config {
     fn write(&self) -> Value {
         let launcher = match (&self.launcher_default, &self.kept.launcher) {
             // Unreadable and never set to anything else here: as it was written.
-            (LauncherDefault::English, Some(kept)) if kept.0.contains_key("launcherDefault") => kept.0.get("launcherDefault").cloned(),
-            (setting, Some(kept)) if !kept.0.contains_key("launcherDefault") => {
+            (LauncherDefault::English, KeptLauncher::Unread(kept)) => Some(kept.clone()),
+            (setting, KeptLauncher::Fields(kept)) => {
                 let mut object = setting.write().as_object().cloned().unwrap_or_default();
                 kept.add_to(&mut object);
                 Some(Value::Object(object))
