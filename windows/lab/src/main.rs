@@ -16,6 +16,8 @@ lab run      --machine NAME --protocol FILE --selftests FOLDER --attempts FOLDER
              [--host NAMES] [--cell NAMES] [--expand] [--minutes N] [--resume]
 lab restore  --protocol FILE        puts back the input source that a run left behind when it broke off
 
+selftest and run begin only while a keyboard layout is active, not an input method.
+
 NAMES are separated by commas. A pair is written source>target. The groups are main (the default),
 delay, state, direction and extra. Attempts count only with a self test of the same machine.
 

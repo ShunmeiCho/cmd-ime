@@ -107,9 +107,10 @@ jobs:
           ./lab.exe selftest --machine runner --protocol windows/lab/PROTOCOL.md --folder trial
           exit $LASTEXITCODE
 
-      # Every window has an internal mode of its own. A run that switches the input source must not change
-      # it in a window of somebody else: here a second test window that was put into the English mode.
-      - name: Another window keeps its internal mode
+      # Every window has an internal mode of its own and forgets it when the input method is left. Here a
+      # second test window is put into the English mode. While the input method is active a run has to
+      # refuse. When a layout is active, a run must leave the window as it is without one.
+      - name: A run takes no internal mode away
         if: ${{ !cancelled() }}
         run: |
           Add-Type -Namespace Lab -Name Native -MemberDefinition @'
@@ -128,6 +129,16 @@ jobs:
             $window.StandardInput.WriteLine("{`"ask`":`"$what`"}")
             $window.StandardOutput.ReadLine() | ConvertFrom-Json
           }
+          function Shift { 0, 2 | ForEach-Object { [Lab.Native]::keybd_event(0xa0, 0x2a, $_, 0) } }
+          function Use($source) {
+            @{ source = $source; modes = @{} } | ConvertTo-Json | Set-Content $env:TEMP/cmdime-before-run.json
+            ./lab.exe restore --protocol windows/lab/PROTOCOL.md | Out-Host
+          }
+          function Run {
+            $words = -split 'run --machine runner --minutes 1 --cell A-lab --protocol windows/lab/PROTOCOL.md --selftests trial --attempts trial/other-window'
+            ./lab.exe @words | Out-Host
+            $LASTEXITCODE
+          }
           function Look($window) {
             $top = [IntPtr](Ask $window where).top
             [Lab.Native]::mouse_event(1, 0, 0, 0, 0)
@@ -137,23 +148,34 @@ jobs:
             "in front $([Lab.Native]::GetForegroundWindow() -eq $top) source $($state.tsf) mode $($state.mode)"
           }
           $pinyin = '0804:{81d4e9c9-1d3b-41bc-9e6c-4b40bf79e35e}{fa550b04-5ad7-411f-a5ac-ca038ec515d7}'
-          @{ source = $pinyin; modes = @{} } | ConvertTo-Json | Set-Content $env:TEMP/cmdime-before-run.json
-          ./lab.exe restore --protocol windows/lab/PROTOCOL.md
-          "exit code $LASTEXITCODE"
+          $us = '0409:00000409'
+          Use $pinyin
           $theirs = Open theirs
           $other = Open other
           $new = Look $theirs
-          0, 2 | ForEach-Object { [Lab.Native]::keybd_event(0xa0, 0x2a, $_, 0) }
+          Shift
           $english = Look $theirs
           $elsewhere = Look $other
-          $before = Look $theirs
-          $words = -split 'run --machine runner --minutes 1 --cell A-lab --protocol windows/lab/PROTOCOL.md --selftests trial --attempts trial/other-window'
-          ./lab.exe @words
-          "exit code $LASTEXITCODE"
-          $after = Look $theirs
-          "new:             $new", "after Shift:     $english", "another window:  $elsewhere", "before the run:  $before", "after the run:   $after"
-          $theirs, $other | ForEach-Object { $null = Ask $_ quit }
-          exit [int]($english -eq $new -or $before -ne $english -or $after -ne $before)
+          $back = Look $theirs
+          $refused = Run
+          $kept = Look $theirs
+          Use $us
+          Use $pinyin
+          $without = Look $theirs
+          if ($without -ne $english) { Shift }
+          $again = Look $theirs
+          Use $us
+          $ran = Run
+          Use $pinyin
+          $with = Look $theirs
+          Use $us
+          $theirs, $other | ForEach-Object { $_.StandardInput.WriteLine('{"ask":"quit"}') }
+          "new               $new", "after Shift       $english", "another window    $elsewhere", "back              $back"
+          "refused, exit $refused   $kept"
+          "left, no run      $without", "after Shift       $again", "left, a run, exit $ran   $with"
+          $right = $english -ne $new -and $back -eq $english -and $refused -eq 1 -and $kept -eq $english
+          $right = $right -and $again -eq $english -and $ran -eq 0 -and $with -eq $without
+          exit [int](-not $right)
 
       - name: A few attempts of every cell
         if: ${{ !cancelled() }}

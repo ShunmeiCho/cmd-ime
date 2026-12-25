@@ -178,29 +178,31 @@ Windows 11 may be either.
 Before anything is switched, the active input source is read in the test window, which knows its identity,
 and looked up among the installed ones. When it has none or cannot be found again, nothing begins (`care.rs`
 `before`): a layout and the text services on it share one HKL, so the HKL would only allow a guess. Putting
-it back is checked by the same identity (`bench.rs` `is_active`). When it is an input method, its internal
-mode is read right then, because it is forgotten as soon as another source is selected (`bench.rs`
-`record_source`). Then every other input method of the protocol is selected for a moment and its mode read
-too (`record_modes`). An input method reports its mode late after it is selected, so a mode is read, and put
-back, only once it has not moved for a second. One that cannot be read, or still moves after five seconds,
-ends the run before the first key (`settled_mode`).
+it back is checked by the same identity (`bench.rs` `is_active`).
+
+Which source is active holds for the whole session, but an internal mode belongs to one window, and every
+window forgets it when another source becomes active, in front or not. The rehearsal of version 6 showed it: a
+window that was left in the English mode of Microsoft Pinyin was still in it after another window had been in
+front, and no longer after a run. Nobody could put that back in the windows of other programs. So nothing
+begins while an input method is active (`record_source`); while a layout is, no window has a mode left to
+lose. The job `trial` asks such a window again, with a run and without one.
+
+In the tool's own window every input method of the protocol is selected for a moment and its mode read
+(`record_modes`), and put back at the end, for the sake of one that remembers its mode. An input method
+reports its mode late after it is selected, so a mode is read, and put back, only once it has not moved for a
+second. One that cannot be read, or still moves after five seconds, ends the run before the first key
+(`settled_mode`).
 
 All this is written to one file, `cmdime-before-run.json` in the folder for temporary files, before the
 first switch, and the file is deleted once everything is back (`care.rs` `Kept`). While it is there, no run
 begins: what a run that was killed left behind must not be taken for the state of the user. `lab restore`
 puts that back and deletes the file. The log of the batch keeps a copy.
 
-Which source is active holds for the whole session, but an internal mode belongs to one window. In the rehearsal
-of version 6 a mode that was put back in the window of one process, and read there again, was not the one
-that the window of the next process began with. So the mode that the tool records and puts back is that of
-its own window. It neither reads nor sets the mode of any other, and the job `trial` asks a window that was
-left in the English mode of Microsoft Pinyin whether it is still in it after a run.
-
 Windows can keep [an input source for every window][perwindow]. Nobody could then put back what the other
 windows had, so with that setting nothing begins either (`bench.rs` `open`).
 
 When a run ends, for whatever reason, a fault of the tool included, it puts the modes back and then the
-source with its own mode, reads them again and says so when that failed (exit code 5; `run.rs` `session`).
+source, reads them again and says so when that failed (exit code 5; `run.rs` `session`).
 That types nothing, but it keeps a window of its own in front for some seconds, also after a person took
 over. If that window cannot come to the front, only the source is put back, and the exit code is 5.
 
@@ -261,7 +263,8 @@ Still open:
 
 - how long the look before a key takes there, and how long the moment after it is; the records of the first
   run will say;
-- whether the windows of other programs, and other input methods, keep their internal mode as that one did;
+- whether every input method forgets its internal mode as Microsoft Pinyin does. One that remembers it for a
+  window would lose it to a run that begins with a layout, too;
 - the Notepad of Windows 11, which has tabs and another text control. Without the two shortcuts, after a
   run that was disturbed, it may keep the test document as a tab for the next time; and its button to
   give up a text is only known from its name for programs;
