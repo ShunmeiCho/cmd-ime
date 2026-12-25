@@ -110,7 +110,20 @@ fn the_document_plans_every_main_cell_and_every_step_of_the_series() {
     assert_eq!(states, BTreeSet::from([Start::Typed, Start::Fresh, Start::LatinMode]));
     let directions = varied("direction").iter().map(|cell| cell.direction.as_str()).collect::<BTreeSet<_>>();
     assert_eq!(directions, BTreeSet::from(["拉丁到中文", "中文到拉丁", "拉丁到日文", "拉丁到俄文"]));
-    assert!(protocol.cells.iter().all(|cell| cell.n >= MIN_N && (cell.main || !cell.factors.is_empty())));
+    assert!(protocol.cells.iter().all(|cell| cell.n >= MIN_N));
+
+    let single = protocol.cells.iter().filter(|cell| !cell.main && cell.factors.is_empty()).collect::<Vec<_>>();
+    assert_eq!(single.iter().map(|cell| cell.dims.id.as_str()).collect::<Vec<_>>(), ["B-lab-zh-latin"]);
+    let step = protocol.cell("C-lab-zh-latin").unwrap();
+    assert_eq!((single[0].dims.path, &single[0].dims.host), (Path::Profile, &step.dims.host));
+    assert_eq!((same(single[0]), &single[0].direction), (same(step), &step.direction), "only the path differs");
+}
+
+#[test]
+fn the_document_leaves_out_what_needs_a_second_boot() {
+    let protocol = Protocol::parse(DOCUMENT).unwrap();
+    assert!(protocol.expand.hosts.is_empty());
+    assert!(protocol.cells.iter().all(|cell| !protocol.expands(cell, false)));
 }
 
 #[test]

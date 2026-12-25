@@ -4,9 +4,9 @@
 text. [PROTOCOL.md](PROTOCOL.md) holds the rules of the measurement and the format of the files. This
 file says how each switch and each reading is made, and what each of them rests on.
 
-It has been rehearsed on a build machine in the cloud, and not on the machine it was written for. This version
-runs only where nobody uses the machine; [What is not repaired](#what-is-not-repaired) says why. The last section
-says what the rehearsal showed and what is still open.
+This version runs only on machines in the cloud that nobody uses; [What is not repaired](#what-is-not-repaired) says
+why. It was rehearsed there, and the measurement is made there. On the machine it was written for it has never run. The
+last section says what the rehearsals showed and what is still open.
 
 ## Parts
 
@@ -219,8 +219,10 @@ group `unsubmitted`) and accepts either of two outcomes, which prove different t
 - the host shows no text at all before it is committed: then text that can be read is committed already,
   and the key was never pressed. This proves nothing about the key and needs no proof either.
 
-In the rehearsal Visual Studio Code was the first kind and the older Notepad the second. The Notepad of
-Windows 11 may be either.
+In every self test that was kept Visual Studio Code was the first kind and the older Notepad the second. The Notepad
+of Windows 11 may be either. The second outcome is also what a host of the first kind shows when its text is late, and
+the self test lets that pass. So the protocol fixes the kind of each host, and one that turns out otherwise in a run
+loses its conclusions there (`conclude.py`; "What the archive may take away" in PROTOCOL.md).
 
 ## What a run leaves behind
 
@@ -351,13 +353,24 @@ its look for a person, and there are eight at most.
 10. The tool has nothing that handles Ctrl+C. When Windows ends the process for it, nothing is put back and no test
     window is closed by the tool. The file with the state from before is still there.
 
-**A self test that does not pass in Visual Studio Code.** Unlike the points above, this one was seen: in five of the
-last eight rehearsals, and once before them. The tool noticed it every time and measured nothing there.
+**A key that is seen too late in another tab.**
 
-- Four times the file was late. The tool reads what was typed from the file that the editor saves, and waits three
-  seconds for it (`settle.timeout_ms`). What was typed was right every time, but it was in the file only after 3.2 to
-  about 9.5 seconds; the longest of these is reckoned from the order of the attempts. A later attempt could find it there
-  together with its own. That is not the delay of the autosave, which the tool sets to 50 ms (`apps.rs`).
+11. A focus test reads the decoy half a second after the run has stopped (`selftest.rs` `sentinel`). In Visual Studio
+    Code and in the terminal a decoy of the same program is a tab whose text comes from a file, and text has come into
+    such files seconds later. So a key that went there can go unnoticed, and the test passes; by the bound above it is
+    one at most. Nothing outside the tool can look again later, because the same command closes the windows and deletes the
+    folder with the file. That the run stopped by itself is checked without that file.
+
+**A self test that does not pass in Visual Studio Code.** Unlike the points above, this one was seen: in five of the
+last nine rehearsals, and once before them. The tool noticed it every time and measured nothing there.
+
+- Four times the file was late. The tool reads what was typed from the file that the editor saves, and waited three
+  seconds for it then (`settle.timeout_ms`). What was typed was right every time, but it was in the file only after
+  3.2 to about 9.5 seconds; the longest of these is reckoned from the order of the attempts. That is not the delay of
+  the autosave, which the tool sets to 50 ms (`apps.rs`). Version 12 of the protocol waits fifteen seconds for that
+  reason. A later attempt could find it there together with its own. The group that begins with the target selected
+  types no baseline and would not tell the two apart. It cannot pass by that: the first of its attempts that lacks its
+  own text finds nothing else either and reads 没出字.
 - The last of these four shows one part of it. [To save, the editor first empties the file and then writes it][vssave].
   An Enter key was in the file only after more than four seconds, and for at least one of them the file was empty. The
   next attempt began just then, took the whole document for its own text, and read as other text. Why the editor
@@ -366,10 +379,10 @@ last eight rehearsals, and once before them. The tool noticed it every time and 
   element than the text of the test document had it. The tool does not write down which one, and why is not known. The
   test window did not come to the front afterwards, so the internal modes were not put back, the file with the state
   from before stayed, and every later run of that rehearsal refused to begin.
-- The time before the last eight, one of ten attempts of the group that begins with the target selected did not read as
+- The time before the last nine, one of ten attempts of the group that begins with the target selected did not read as
   right. That the file was late then too is only likely; the attempts of that rehearsal were not kept.
 
-**A self test that does not pass in Edge.** Seen once, in the last eight rehearsals: a focus test ended because another
+**A self test that does not pass in Edge.** Seen once, in the last nine rehearsals: a focus test ended because another
 field than the one of the test document had the focus. Which one was not written down, and why is not known. The
 internal modes were not put back then. The next step of the rehearsal did that first, in about six seconds, and the
 cells that were left had their numbers.
@@ -384,18 +397,30 @@ is not known.
 What the review proposes, as the least that is needed: drop notes only where the tool itself has moved the focus, and
 hand a program that has just been opened straight to the check (1, 2); keep "the work is done" apart from the exit
 code, and allow the event only after work that is done (3 to 5); never inject in `lab restore` (6, 8); let the other
-process see a stop before its next key (7); ask for no notes while putting back (9).
+process see a stop before its next key (7); ask for no notes while putting back (9); read the decoy once more after
+all of the time that text may take (11).
 
 ## What the rehearsal showed, and what is open
 
-The job `trial` in `windows.yml` runs the self test and a few attempts of the cells on a machine of the
-build service, with Windows Server and the older Notepad. It is no measurement and its numbers are not
-used. The job `recount` takes what `trial` has kept to another machine, judges every attempt again from its raw
-fields, and compares the counts and the way every run ended with what they have to be. It does not look at how a step
-ended. A rehearsal has passed when `trial` and `recount` both have; the colour of the whole run says nothing about it.
-Before every step of `trial` that starts runs, `lab restore` puts back what an earlier one left behind. That lets the
-cells that are left have their numbers and makes `trial` fail. It is noted in `rescued.jsonl`, and `recount` marks
-every run that came after it. `trial` answered these questions for its machine, and the self test asks them again on
+Two jobs in `windows.yml` measure cells, both on a machine of the build service, with Windows Server and the older
+Notepad. The job `measure` is the measurement. It is started by hand; "Which runs count" in PROTOCOL.md says when, and
+what becomes of its numbers. The job `trial` runs with every push and tries out all that a run can meet. It is no
+measurement and its numbers are not used. The job `recount` takes what `trial` has kept to another machine, judges
+every attempt again from its raw fields, and compares the counts and the way every run ended with what they have to
+be. It does not look at how a step ended. A rehearsal has passed when `trial` and `recount` both have; the colour of
+the whole run says nothing about it. Before every step of `trial` that starts runs, `lab restore` puts back what an
+earlier one left behind. That lets the cells that are left have their numbers and makes `trial` fail. It is noted in
+`rescued.jsonl`, and `recount` marks every run that came after it. The job `modes`, which looks at internal modes from
+outside, runs only when it is asked for.
+
+Fifteen seconds instead of three cost little as long as text comes, because a read ends once the text has settled.
+Only the group without the commit key always waits for all of it: about four minutes more for all self tests, which
+took eight and a half. An attempt without text takes about 17 seconds. A cell that shows none at all is given up after
+about 11 minutes at the latest, and three such cells in one host after about half an hour. All 24 cells took about 21
+minutes when their text came. So one batch of 55 minutes can do all of it, and `measure` has two more for what is
+left. These are estimates from rehearsals with the old limit.
+
+`trial` answered these questions for its machine, and the self test asks them again on
 every other:
 
 - raw input leaves the device empty for injected keys. If it did not, every run would stop at its first
@@ -428,22 +453,33 @@ Still open:
   window in front, even after a layout was selected there, might lose it to a run;
 - the Notepad of Windows 11, which has tabs and another text control: whether it keeps the test documents
   as tabs, and whether its button to give up a text has the name for programs that the tool looks for;
-- path 乙 from an input method to a layout. The protocol has it only from the layout to Pinyin. In the cloud the call
-  alone was tried in eight directions, five times each on three machines, always from a new program. To Pinyin and to
-  Japanese it switched every time, whatever was active before. To the US and to the Russian layout it never did: it
-  reported `S_OK`, and only the thread that called had switched. What was typed after such a call from Pinyin to the US
-  layout was Chinese. Between two input methods of one language, Pinyin and Wubi, it switched twelve times of twelve;
-  there nothing was typed. All that was in two windows of the tool, and it is no result of the protocol;
+- path 乙 from an input method to a layout. The protocol had it only from the layout to Pinyin before version 12,
+  which adds the cell `B-lab-zh-latin`. Before that the call alone was tried in the cloud in eight directions, six
+  times each on four machines, always from a new program. The tool calls from one that stays, so the cell may come out
+  otherwise. To Pinyin and to Japanese it switched every time, whatever was active before. To the US and to the
+  Russian layout it never did: it reported `S_OK`, and only the thread that called had switched. What was typed after
+  such a call from Pinyin to the US layout was Chinese. Between two input methods of one language, Pinyin and Wubi, it
+  switched 18 times of 18; there nothing was typed. All that was in two windows of the tool, and it is no result of
+  the protocol;
 - whether the mode of another program can be put back from outside as fast as a product has to. In the cloud, in test
   windows of the tool, every path and the keys of the system lose the mode of the window that is switched away and back.
   乙 and 丙 take the windows behind along to an input method, and one that was taken to Japanese and back had lost its
   mode; the message alone left it as it was. The mode can be read from outside, and written when both of its numbers are.
   In Notepad, Edge, Visual Studio Code and the terminal the English mode was read, lost by switching away and back with
-  the message alone, and written again: 80 attempts on two machines, half of them with the window behind another one, and
-  all 80 typed English. The 24 in which nothing was written all typed Chinese. But every writing waited more than two
-  seconds, and an elevated process did it. The job `modes` now writes 0, 50, 200 and 1000 ms after the window has its
-  layout back, and also from a process that is not elevated. It opens the test documents for it itself, on the cloud
-  machine only, with `windows/rehearsal/modes.ps1`; the tool does nothing of the kind;
+  the message alone, and written again: 80 attempts on two machines, and all 80 typed English. In half of them another
+  window covered this one, but only after it had switched back in front and come to rest. The 24 in which nothing was
+  written all typed Chinese. All this writing waited more than two seconds, and an elevated process did it.
+  How early it can be was tried since, on one machine, five times in each program after each wait. In front, 19 of 20
+  that were written at once were undone: the window first answers with the mode that it had, and within 35 ms after
+  it has the layout it changes to Chinese by itself. After 50, 200 and 1000 ms all 60 stayed and typed English. A window that was
+  asked and written to while it was behind changed only when it came to the front, so there all 80 were undone, however
+  long the wait. Read back at once, all of them looked right, the 99 that were undone as well. So reading once right
+  after writing proves nothing. A process that is not elevated wrote as well; its 24 all typed English. Notepad, while
+  Chinese was typed in it, answered with other numbers for 20 to 30 ms in 17 of 30 attempts, mostly with those of the
+  English mode. The job `modes` now also writes as soon as the mode is seen to change, or after a second, and looks at it
+  again 200 ms later; and it does the same in a window that was covered by another one before anything was written.
+  `windows/rehearsal/modes.ps1` opens the test documents for all this itself, on the cloud machine only; the tool does
+  nothing of the kind;
 - why the Chinese mode, written back in a test window in front, once in eight times left the text unsubmitted, with only
   its first letter to be seen;
 - whether injected scan codes are treated like those of a real keyboard by every input method. Only a

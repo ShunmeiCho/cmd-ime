@@ -1,5 +1,10 @@
 name: Windows
 
+# Empty for a push or a pull request, which then have their usual title.
+run-name: >-
+  ${{ inputs.what == 'measurement' && format('MEASUREMENT {0} of at most 3 on the registered commit {1}', inputs.number, inputs.commit)
+  || inputs.what && format('{0}, started by hand, no measurement', inputs.what) || '' }}
+
 on:
   push:
     branches:
@@ -14,6 +19,22 @@ on:
       - "windows/**"
       - ".github/workflows/windows.yml"
   workflow_dispatch:
+    inputs:
+      what:
+        description: What to run. Only a measurement counts, by "Which runs count" in PROTOCOL.md
+        type: choice
+        options:
+          - rehearsal
+          - modes
+          - rehearsal of the measurement
+          - measurement
+      number:
+        description: For a measurement, which one of at most three
+        type: choice
+        options: ["-", "1", "2", "3"]
+      commit:
+        description: For a measurement, the whole number of the registered commit
+        type: string
 
 permissions:
   contents: read
@@ -41,6 +62,9 @@ jobs:
       - name: Test
         run: cargo test --locked --manifest-path windows/lab/Cargo.toml
 
+      - name: Test what draws the conclusions
+        run: python windows/lab/tests/conclude_test.py
+
       - name: Keep the exe
         uses: actions/upload-artifact@v7
         with:
@@ -54,31 +78,39 @@ jobs:
   trial:
     name: Trial on a cloud desktop
     needs: lab
+    if: ${{ github.event_name != 'workflow_dispatch' || inputs.what == 'rehearsal' }}
     runs-on: windows-latest
     continue-on-error: true
-    timeout-minutes: 90
+    timeout-minutes: 120
+    env:
+      FOLDER: trial
 
     steps:
-      - name: Checkout
+      - &checkout
+        name: Checkout
         uses: actions/checkout@v7
         with:
           persist-credentials: false
 
-      - name: Fetch the exe
+      - &exe
+        name: Fetch the exe
         uses: actions/download-artifact@v8
         with:
           name: lab
 
       # The account of the runner is elevated. The programs to type into are not started that way.
-      - name: Take the rights away
+      - &rights
+        name: Take the rights away
         run: icacls lab.exe /setintegritylevel Medium
 
-      - name: Install the missing editor
+      - &editor
+        name: Install the missing editor
         run: choco install vscode --yes --no-progress --limit-output
 
       # The terminal of the system runs there already, elevated, and an elevated window takes in every
       # new one. A copy of its own does not ask it.
-      - name: Unpack a terminal
+      - &terminal
+        name: Unpack a terminal
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
@@ -87,7 +119,8 @@ jobs:
           mkdir programs/Microsoft
           Move-Item unpacked/terminal-* programs/Microsoft/WindowsApps
 
-      - name: Add the input sources
+      - &sources
+        name: Add the input sources
         shell: powershell
         run: |
           $list = New-WinUserLanguageList 'en-US'
@@ -103,8 +136,6 @@ jobs:
 
       - name: Which editor and which terminal were installed
         if: ${{ !cancelled() }}
-        env:
-          FOLDER: trial
         run: &versions |
           # Neither is pinned, so two rehearsals may have got different ones.
           $files = [ordered]@{
@@ -144,13 +175,13 @@ jobs:
           # The tool refuses to begin while the state from before a run that broke off is still to be put back. Nobody
           # uses this desktop, so it is put back here and the cells that are left still get their numbers. Such a trial
           # has not passed: the step fails, and the note goes with the attempts. Its time is written like the names of
-          # the runs.
+          # the runs. A measurement counts all the same; the note says what happened in it.
           $left = "$env:TEMP/cmdime-before-run.json"
           if (-not (Test-Path $left)) { 'nothing is left to put back'; exit 0 }
           $time = [DateTime]::UtcNow.ToString('yyyy-MM-ddTHH-mm-ss-ffffffZ')
           ./lab.exe restore --protocol windows/lab/PROTOCOL.md
           $note = [ordered]@{ time = $time; before = $env:NEXT; exit = $LASTEXITCODE; still_left = Test-Path $left }
-          $note | ConvertTo-Json -Compress | Add-Content trial/rescued.jsonl -Encoding utf8
+          $note | ConvertTo-Json -Compress | Add-Content "$env:FOLDER/rescued.jsonl" -Encoding utf8
           "RESCUED before $($note.before): lab restore ended with $($note.exit), still to be put back: $($note.still_left)"
           exit 1
 
@@ -308,9 +339,9 @@ jobs:
         run: |
           $env:LOCALAPPDATA = "$PWD/programs"
           $files = '--machine', 'runner', '--protocol', 'windows/lab/PROTOCOL.md', '--selftests', 'trial', '--attempts', 'trial/attempts'
-          ./lab.exe run --minutes 25 @files
+          ./lab.exe run --minutes 35 @files
           $first = $LASTEXITCODE
-          ./lab.exe run --minutes 15 --resume --group delay,state,direction @files
+          ./lab.exe run --minutes 20 --resume --group delay,state,direction,extra @files
           $second = $LASTEXITCODE
           # A run ends with exit code 0 when its time is up as well. So the report counts what every cell has: attempts
           # with both of their lines and a text in one of the two languages.
@@ -384,7 +415,7 @@ jobs:
   recount:
     name: Count again from what was kept
     needs: trial
-    if: ${{ !cancelled() }}
+    if: ${{ !cancelled() && needs.trial.result != 'skipped' }}
     runs-on: windows-latest
     continue-on-error: true
     timeout-minutes: 15
@@ -464,49 +495,249 @@ jobs:
           if-no-files-found: ignore
           retention-days: 14
 
+  # The measurement. PROTOCOL.md says in "Which runs count" when one may be started and what becomes of its numbers. Its
+  # steps are part of what is registered: whoever changes one of them has to register again. The same job can be rehearsed.
+  measure:
+    name: Measurement on a cloud desktop
+    needs: lab
+    if: ${{ inputs.what == 'measurement' || inputs.what == 'rehearsal of the measurement' }}
+    runs-on: windows-latest
+    # So that the run that built the exe is a success also when cells are left without a conclusion.
+    continue-on-error: true
+    timeout-minutes: 340
+    permissions:
+      contents: read
+      actions: read
+    env:
+      FOLDER: measure
+      MACHINE: cloud-${{ github.run_id }}
+      PROTOCOL: windows/lab/PROTOCOL.md
+
+    steps:
+      - *checkout
+
+      - name: Which run this is
+        env:
+          WHAT: ${{ inputs.what }}
+          NUMBER: ${{ inputs.number }}
+          COMMIT: ${{ inputs.commit }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $null = New-Item -ItemType Directory -Force "$env:FOLDER/attempts"
+          $counts = $env:WHAT -ceq 'measurement'
+          $version = (((Get-Content $env:PROTOCOL -Raw) -split '(?m)^```(?:json)?\r?$')[1] | ConvertFrom-Json).version
+          # Whoever draws the conclusions needs the archive of every one of these; conclude.py asks for it.
+          $list = gh run list --repo $env:GITHUB_REPOSITORY --workflow windows.yml --event workflow_dispatch --limit 200 --json databaseId,displayTitle,status,conclusion
+          if ($LASTEXITCODE -ne 0) { 'REFUSED: the runs before this one cannot be listed'; exit 1 }
+          $earlier = @($list | ConvertFrom-Json | Where-Object { $_.displayTitle -clike 'MEASUREMENT *' -and "$($_.databaseId)" -ne $env:GITHUB_RUN_ID } |
+            ForEach-Object { [ordered]@{ run = "$($_.databaseId)"; title = $_.displayTitle; status = $_.status; conclusion = $_.conclusion } })
+          $wrong = @(
+            if ($counts -and ($earlier | Where-Object { $_.status -ne 'completed' })) { 'the measurement before it has not ended' }
+            if ($env:GITHUB_RUN_ATTEMPT -ne '1') { "this is attempt $env:GITHUB_RUN_ATTEMPT of an earlier run" }
+            if ($counts -and $env:NUMBER -cnotin '1', '2', '3') { "its number is '$env:NUMBER'" }
+            if ($counts -and $env:COMMIT -cne $env:GITHUB_SHA) { "the registered commit is '$env:COMMIT', and this is $env:GITHUB_SHA" }
+          )
+          [ordered]@{
+            what = $env:WHAT; number = $env:NUMBER; registered = $env:COMMIT; commit = $env:GITHUB_SHA; protocol = $version
+            run = $env:GITHUB_RUN_ID; attempt = $env:GITHUB_RUN_ATTEMPT; machine = $env:MACHINE; refused = $wrong; earlier = $earlier
+          } | ConvertTo-Json -Depth 4 | Tee-Object "$env:FOLDER/run.json"
+          if ($wrong) { "REFUSED: $($wrong -join '; ')"; exit 1 }
+          if ($counts) { "MEASUREMENT $env:NUMBER of at most 3, commit $env:GITHUB_SHA, protocol $version" } else { 'REHEARSAL. Nothing in it counts.' }
+
+      - *exe
+      - *rights
+      - *editor
+      - *terminal
+      - *sources
+
+      # An input method can be reported as not enabled for some seconds after its language was added.
+      - name: Look at the machine once its input methods are ready
+        run: |
+          $sources = (((Get-Content $env:PROTOCOL -Raw) -split '(?m)^```(?:json)?\r?$')[1] | ConvertFrom-Json).sources
+          $wanted = $sources.PSObject.Properties.Value.id
+          for ($n = 1; $true; $n++) {
+            ./lab.exe env --out "$env:FOLDER/env.json"
+            if ($LASTEXITCODE -ne 0) { exit 1 }
+            $enabled = ((Get-Content "$env:FOLDER/env.json" -Raw | ConvertFrom-Json).sources | Where-Object enabled).id
+            $lacking = @($wanted | Where-Object { $_ -notin $enabled })
+            "look $($n): not enabled: $(if ($lacking) { $lacking -join ', ' } else { 'none' })"
+            if (-not $lacking -or $n -eq 24) { break }
+            Start-Sleep 5
+          }
+          exit 0
+
+      - name: Which editor and which terminal were installed
+        run: *versions
+
+      - name: Begin
+        id: begin
+        run: |
+          $time = [DateTime]::UtcNow.ToString('o')
+          [ordered]@{ begun = $time; exe = (Get-FileHash lab.exe).Hash.ToLower() } | ConvertTo-Json | Tee-Object "$env:FOLDER/begun.json"
+          "MEASURING BEGINS at $time"
+
+      - name: Self test in lab
+        if: ${{ !cancelled() && steps.begin.outcome == 'success' }}
+        timeout-minutes: 15
+        env:
+          TESTED: lab
+        run: &selftest |
+          $env:LOCALAPPDATA = "$PWD/programs"
+          ./lab.exe selftest --machine $env:MACHINE --protocol $env:PROTOCOL --folder $env:FOLDER --host $env:TESTED
+          $code = $LASTEXITCODE
+          [ordered]@{ time = [DateTime]::UtcNow.ToString('o'); did = "selftest $env:TESTED"; exit = $code } |
+            ConvertTo-Json -Compress | Add-Content "$env:FOLDER/commands.jsonl" -Encoding utf8
+          exit $code
+
+      - name: Put back what broke off before "Self test in notepad"
+        if: ${{ !cancelled() && steps.begin.outcome == 'success' }}
+        timeout-minutes: 5
+        env:
+          NEXT: Self test in notepad
+        run: *rescue
+
+      - name: Self test in notepad
+        if: ${{ !cancelled() && steps.begin.outcome == 'success' }}
+        timeout-minutes: 15
+        env:
+          TESTED: notepad
+        run: *selftest
+
+      - name: Put back what broke off before "Self test in chromium"
+        if: ${{ !cancelled() && steps.begin.outcome == 'success' }}
+        timeout-minutes: 5
+        env:
+          NEXT: Self test in chromium
+        run: *rescue
+
+      - name: Self test in chromium
+        if: ${{ !cancelled() && steps.begin.outcome == 'success' }}
+        timeout-minutes: 15
+        env:
+          TESTED: chromium
+        run: *selftest
+
+      - name: Put back what broke off before "Self test in vscode"
+        if: ${{ !cancelled() && steps.begin.outcome == 'success' }}
+        timeout-minutes: 5
+        env:
+          NEXT: Self test in vscode
+        run: *rescue
+
+      - name: Self test in vscode
+        if: ${{ !cancelled() && steps.begin.outcome == 'success' }}
+        timeout-minutes: 15
+        env:
+          TESTED: vscode
+        run: *selftest
+
+      - name: Put back what broke off before "Self test in terminal"
+        if: ${{ !cancelled() && steps.begin.outcome == 'success' }}
+        timeout-minutes: 5
+        env:
+          NEXT: Self test in terminal
+        run: *rescue
+
+      - name: Self test in terminal
+        if: ${{ !cancelled() && steps.begin.outcome == 'success' }}
+        timeout-minutes: 15
+        env:
+          TESTED: terminal
+        run: *selftest
+
+      - name: Put back what broke off before "First batch"
+        if: ${{ !cancelled() && steps.begin.outcome == 'success' }}
+        timeout-minutes: 5
+        env:
+          NEXT: First batch
+        run: *rescue
+
+      # Every batch is asked for all cells. It makes the attempts that are still wanted, and none when nothing is missing.
+      - name: First batch
+        if: ${{ !cancelled() && steps.begin.outcome == 'success' }}
+        timeout-minutes: 65
+        run: &batch |
+          $env:LOCALAPPDATA = "$PWD/programs"
+          ./lab.exe run --minutes 55 --resume --group main,delay,state,direction,extra --machine $env:MACHINE --protocol $env:PROTOCOL --selftests $env:FOLDER --attempts "$env:FOLDER/attempts"
+          $code = $LASTEXITCODE
+          [ordered]@{ time = [DateTime]::UtcNow.ToString('o'); did = 'batch'; exit = $code } |
+            ConvertTo-Json -Compress | Add-Content "$env:FOLDER/commands.jsonl" -Encoding utf8
+          exit $code
+
+      - name: Put back what broke off before "Second batch"
+        if: ${{ !cancelled() && steps.begin.outcome == 'success' }}
+        timeout-minutes: 5
+        env:
+          NEXT: Second batch
+        run: *rescue
+
+      - name: Second batch
+        if: ${{ !cancelled() && steps.begin.outcome == 'success' }}
+        timeout-minutes: 65
+        run: *batch
+
+      - name: Put back what broke off before "Third batch"
+        if: ${{ !cancelled() && steps.begin.outcome == 'success' }}
+        timeout-minutes: 5
+        env:
+          NEXT: Third batch
+        run: *rescue
+
+      - name: Third batch
+        if: ${{ !cancelled() && steps.begin.outcome == 'success' }}
+        timeout-minutes: 65
+        run: *batch
+
+      - name: Put back what broke off before "Report"
+        if: ${{ !cancelled() && steps.begin.outcome == 'success' }}
+        timeout-minutes: 5
+        env:
+          NEXT: Report
+        run: *rescue
+
+      - name: Report
+        if: ${{ !cancelled() && steps.begin.outcome == 'success' }}
+        timeout-minutes: 5
+        run: |
+          ./lab.exe env --out "$env:FOLDER/env-after.json"
+          Get-Content "$env:FOLDER/rescued.jsonl" -ErrorAction Ignore | ForEach-Object { "put back in between: $_" }
+          ./lab.exe report "$env:FOLDER/attempts" $env:PROTOCOL $env:FOLDER
+          ./lab.exe report --json --out "$env:FOLDER/summary.json" "$env:FOLDER/attempts" $env:PROTOCOL $env:FOLDER
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+          # This run by itself. The conclusions over all runs that count are drawn by the same script from their archives.
+          python windows/lab/conclude.py --one --out "$env:FOLDER/conclusions.json" $env:FOLDER
+          exit $LASTEXITCODE
+
+      - name: Keep the measurement
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: measure
+          path: measure
+          if-no-files-found: ignore
+          retention-days: 90
+
   # Looks from outside at the internal mode of windows and test documents of the tool, and at what every way to switch
   # does to it. It tries out what the tool itself does not do, and is no measurement for the protocol. A desktop of its
   # own, so that nothing the trial has left there takes part.
   modes:
     name: Internal modes seen from outside
     needs: lab
+    # It takes more than two hours, so only when it is asked for.
+    if: ${{ inputs.what == 'modes' }}
     runs-on: windows-latest
     continue-on-error: true
-    timeout-minutes: 180
+    timeout-minutes: 210
+    env:
+      FOLDER: modes
 
     steps:
-      - name: Checkout
-        uses: actions/checkout@v7
-        with:
-          persist-credentials: false
-
-      - name: Fetch the exe
-        uses: actions/download-artifact@v8
-        with:
-          name: lab
-
-      - name: Take the rights away
-        run: icacls lab.exe /setintegritylevel Medium
-
-      - name: Install the missing editor
-        run: choco install vscode --yes --no-progress --limit-output
-
-      - name: Unpack a terminal
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          gh release download --repo microsoft/terminal --pattern '*_x64.zip' --output terminal.zip
-          Expand-Archive terminal.zip unpacked
-          mkdir programs/Microsoft
-          Move-Item unpacked/terminal-* programs/Microsoft/WindowsApps
-
-      - name: Add the input sources
-        shell: powershell
-        run: |
-          $list = New-WinUserLanguageList 'en-US'
-          foreach ($tag in 'zh-Hans-CN', 'ja', 'ru') { $list.Add($tag) }
-          Set-WinUserLanguageList $list -Force
-          Get-WinUserLanguageList | Format-Table LanguageTag, InputMethodTips
+      - *checkout
+      - *exe
+      - *rights
+      - *editor
+      - *terminal
+      - *sources
 
       - name: Look at the machine
         run: |
@@ -516,8 +747,6 @@ jobs:
 
       - name: Which editor and which terminal were installed
         if: ${{ !cancelled() }}
-        env:
-          FOLDER: modes
         run: *versions
 
       - name: Read, write and switch in two windows of the tool
@@ -527,7 +756,7 @@ jobs:
 
       - name: Read in the test documents of every program
         if: ${{ !cancelled() }}
-        timeout-minutes: 150
+        timeout-minutes: 175
         run: |
           $env:LOCALAPPDATA = "$PWD/programs"
           windows/rehearsal/modes.ps1 -Part hosts -Out modes
