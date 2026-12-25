@@ -138,7 +138,7 @@ impl KeyTrigger {
         self
     }
 
-    fn valid_sides(sides: Sides, kind: TriggerKind, modifiers: &[Modifier]) -> Sides {
+    pub fn valid_sides(sides: Sides, kind: TriggerKind, modifiers: &[Modifier]) -> Sides {
         sides.into_iter().filter(|(m, _)| kind == TriggerKind::KeyPress && modifiers.contains(m) && !m.is_latching()).collect()
     }
 
