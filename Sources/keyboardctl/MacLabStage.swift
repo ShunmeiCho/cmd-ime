@@ -25,21 +25,33 @@ enum LabChild {
         return String(decoding: path.prefix { $0 != 0 }.map { UInt8(bitPattern: $0) }, as: UTF8.self)
     }
 
+    /// What the lab needs of what `source select --json` says.
+    private struct Answer: Decodable {
+        let confirmed: Bool
+    }
+
     static func select(_ sourceID: String, with executable: String?) throws {
         func stop(_ reason: String) -> LabStop { .notSelected(source: sourceID, reason: reason) }
         guard let executable else { throw stop("keyboardctl did not find its own file.") }
         let child = Process()
         child.executableURL = URL(fileURLWithPath: executable)
         // It says itself why it did not select, and the run ends on that.
-        child.arguments = SourceCommandPolicy.selectOnlyArguments(id: sourceID).filter { $0 != "--quiet" } + [String(confirmMs)]
+        child.arguments = SourceCommandPolicy.selectOnlyArguments(id: sourceID).filter { $0 != "--quiet" } + [String(confirmMs), "--json"]
+        let said = Pipe()
+        child.standardOutput = said
         do {
             try child.run()
         } catch {
             throw stop("\(executable) did not start: \(error.localizedDescription)")
         }
+        let answer = said.fileHandleForReading.readDataToEndOfFile()
         child.waitUntilExit()
         guard child.terminationReason == .exit, child.terminationStatus == 0 else {
             throw stop("\(executable) ended with \(child.terminationReason == .exit ? "code" : "signal") \(child.terminationStatus).")
+        }
+        // It ends well too when something else selected another source while it waited.
+        guard (try? JSONDecoder().decode(Answer.self, from: answer))?.confirmed == true else {
+            throw stop("\(executable) did not say that it selected the source.")
         }
     }
 }
