@@ -61,10 +61,14 @@ final class TapLoop: @unchecked Sendable {
 
     /// One alarm on the loop's thread, off until it is set.
     final class Alarm: @unchecked Sendable {
+        /// Kept because the timer is not: it only points at its run loop, and taking it off one that is just
+        /// going away with its thread is a crash.
+        private let loop: TapLoop
         private let timer: CFRunLoopTimer
         private static let never = Date.distantFuture.timeIntervalSinceReferenceDate
 
         init(on loop: TapLoop, ring: @escaping () -> Void) {
+            self.loop = loop
             // It has to repeat: a timer that does not is gone after the first time.
             timer = CFRunLoopTimerCreateWithHandler(kCFAllocatorDefault, Self.never, Self.never, 0, 0) { _ in ring() }
             CFRunLoopAddTimer(loop.runLoop, timer, .commonModes)
