@@ -1,0 +1,21 @@
+#![doc = include_str!("../README.md")]
+
+pub mod api;
+pub mod auto_space;
+pub mod catalog;
+pub mod gesture;
+pub mod herdr;
+pub mod json;
+pub mod language_names;
+pub mod loose_json;
+pub mod matcher;
+pub mod memory;
+pub mod model;
+pub mod recipe;
+pub mod rules;
+pub mod shortcut;
+pub mod slots;
+pub mod store;
+pub mod text;
+pub mod triggers;
+pub mod website;

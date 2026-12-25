@@ -1,0 +1,3 @@
+{"version": 3, "bindings": [], "inputSources": {}, "websiteRules": [{"domain": "example.com", "subdomains": false, "kind": "keepAsIs"},
+ {"domain": "other.example", "kind": "keepAsIs"},
+ {"domain": "example.com", "subdomains": true, "kind": "slot", "slot": "japanese"}]}

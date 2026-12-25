@@ -1,0 +1,18 @@
+[workspace]
+resolver = "3"
+members = ["crates/cmdime-core", "crates/cmdime-ffi"]
+exclude = ["windows"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.90"
+license = "MIT"
+publish = false
+
+[profile.release]
+opt-level = 3
+lto = true
+codegen-units = 1
+panic = "unwind"
+strip = "debuginfo"

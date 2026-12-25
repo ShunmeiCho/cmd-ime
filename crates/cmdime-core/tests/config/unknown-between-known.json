@@ -1,0 +1,11 @@
+{"version": 3,
+ "slots": [{"id": "english", "name": "English", "tintHex": "#4D8CFF"}],
+ "appRules": [{"app": "a", "kind": "keepAsIs"}, {"app": "b", "kind": "future"}, {"app": "c", "kind": "keepAsIs"}, "text"],
+ "bindings": [7,
+   {"trigger": {"kind": "oneShotModifier", "keyCode": 55, "keyName": "left-command", "modifiers": [], "gesture": "tap"},
+    "action": {"type": "switchInputSource", "role": "english"}, "enabled": true},
+   {"trigger": {"kind": "futureKind", "keyCode": 1, "keyName": "s", "modifiers": []},
+    "action": {"type": "disable"}, "enabled": true},
+   {"trigger": {"kind": "keyPress", "keyCode": 38, "keyName": "j", "modifiers": ["option"], "gesture": "tap"},
+    "action": {"type": "disable"}, "enabled": true}],
+ "inputSources": {}}

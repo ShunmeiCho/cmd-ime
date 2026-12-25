@@ -1,0 +1,138 @@
+类	基线文件:行号	值	向量
+别名	Sources/KeyboardSwitcherCore/ShortcutParser.swift:105	"left-command": KeyTrigger(kind: .oneShotModifier, keyCode: 55, keyName: "left-command"),	shortcut-c-0001
+别名	Sources/KeyboardSwitcherCore/ShortcutParser.swift:106	"left-cmd": KeyTrigger(kind: .oneShotModifier, keyCode: 55, keyName: "left-command"),	shortcut-c-0002
+别名	Sources/KeyboardSwitcherCore/ShortcutParser.swift:107	"lcommand": KeyTrigger(kind: .oneShotModifier, keyCode: 55, keyName: "left-command"),	shortcut-c-0003
+别名	Sources/KeyboardSwitcherCore/ShortcutParser.swift:108	"lcmd": KeyTrigger(kind: .oneShotModifier, keyCode: 55, keyName: "left-command"),	shortcut-c-0004
+别名	Sources/KeyboardSwitcherCore/ShortcutParser.swift:109	"right-command": KeyTrigger(kind: .oneShotModifier, keyCode: 54, keyName: "right-command"),	shortcut-c-0005
+别名	Sources/KeyboardSwitcherCore/ShortcutParser.swift:110	"right-cmd": KeyTrigger(kind: .oneShotModifier, keyCode: 54, keyName: "right-command"),	shortcut-c-0006
+别名	Sources/KeyboardSwitcherCore/ShortcutParser.swift:111	"rcommand": KeyTrigger(kind: .oneShotModifier, keyCode: 54, keyName: "right-command"),	shortcut-c-0007
+别名	Sources/KeyboardSwitcherCore/ShortcutParser.swift:112	"rcmd": KeyTrigger(kind: .oneShotModifier, keyCode: 54, keyName: "right-command"),	shortcut-c-0008
+别名	Sources/KeyboardSwitcherCore/ShortcutParser.swift:113	"left-option": KeyTrigger(kind: .oneShotModifier, keyCode: 58, keyName: "left-option"),	shortcut-c-0009
+别名	Sources/KeyboardSwitcherCore/ShortcutParser.swift:114	"left-alt": KeyTrigger(kind: .oneShotModifier, keyCode: 58, keyName: "left-option"),	shortcut-c-0010
+别名	Sources/KeyboardSwitcherCore/ShortcutParser.swift:115	"loption": KeyTrigger(kind: .oneShotModifier, keyCode: 58, keyName: "left-option"),	shortcut-c-0011
+别名	Sources/KeyboardSwitcherCore/ShortcutParser.swift:116	"lalt": KeyTrigger(kind: .oneShotModifier, keyCode: 58, keyName: "left-option"),	shortcut-c-0012
+别名	Sources/KeyboardSwitcherCore/ShortcutParser.swift:117	"right-option": KeyTrigger(kind: .oneShotModifier, keyCode: 61, keyName: "right-option"),	shortcut-c-0013
+别名	Sources/KeyboardSwitcherCore/ShortcutParser.swift:118	"right-alt": KeyTrigger(kind: .oneShotModifier, keyCode: 61, keyName: "right-option"),	shortcut-c-0014
+别名	Sources/KeyboardSwitcherCore/ShortcutParser.swift:119	"roption": KeyTrigger(kind: .oneShotModifier, keyCode: 61, keyName: "right-option"),	shortcut-c-0015
+别名	Sources/KeyboardSwitcherCore/ShortcutParser.swift:120	"ralt": KeyTrigger(kind: .oneShotModifier, keyCode: 61, keyName: "right-option"),	shortcut-c-0016
+别名	Sources/KeyboardSwitcherCore/ShortcutParser.swift:121	"left-control": KeyTrigger(kind: .oneShotModifier, keyCode: 59, keyName: "left-control"),	shortcut-c-0017
+别名	Sources/KeyboardSwitcherCore/ShortcutParser.swift:122	"left-ctrl": KeyTrigger(kind: .oneShotModifier, keyCode: 59, keyName: "left-control"),	shortcut-c-0018
+别名	Sources/KeyboardSwitcherCore/ShortcutParser.swift:123	"right-control": KeyTrigger(kind: .oneShotModifier, keyCode: 62, keyName: "right-control"),	shortcut-c-0019
+别名	Sources/KeyboardSwitcherCore/ShortcutParser.swift:124	"right-ctrl": KeyTrigger(kind: .oneShotModifier, keyCode: 62, keyName: "right-control"),	shortcut-c-0020
+别名	Sources/KeyboardSwitcherCore/ShortcutParser.swift:125	"left-shift": KeyTrigger(kind: .oneShotModifier, keyCode: 56, keyName: "left-shift"),	shortcut-c-0021
+别名	Sources/KeyboardSwitcherCore/ShortcutParser.swift:126	"lshift": KeyTrigger(kind: .oneShotModifier, keyCode: 56, keyName: "left-shift"),	shortcut-c-0022
+别名	Sources/KeyboardSwitcherCore/ShortcutParser.swift:127	"right-shift": KeyTrigger(kind: .oneShotModifier, keyCode: 60, keyName: "right-shift"),	shortcut-c-0023
+别名	Sources/KeyboardSwitcherCore/ShortcutParser.swift:128	"rshift": KeyTrigger(kind: .oneShotModifier, keyCode: 60, keyName: "right-shift"),	shortcut-c-0024
+别名	Sources/KeyboardSwitcherCore/ShortcutParser.swift:134	"command": .command,	shortcut-c-0025
+别名	Sources/KeyboardSwitcherCore/ShortcutParser.swift:135	"cmd": .command,	shortcut-c-0026
+别名	Sources/KeyboardSwitcherCore/ShortcutParser.swift:136	"meta": .command,	shortcut-c-0027
+别名	Sources/KeyboardSwitcherCore/ShortcutParser.swift:137	"option": .option,	shortcut-c-0028
+别名	Sources/KeyboardSwitcherCore/ShortcutParser.swift:138	"opt": .option,	shortcut-c-0029
+别名	Sources/KeyboardSwitcherCore/ShortcutParser.swift:139	"alt": .option,	shortcut-c-0030
+别名	Sources/KeyboardSwitcherCore/ShortcutParser.swift:140	"control": .control,	shortcut-c-0031
+别名	Sources/KeyboardSwitcherCore/ShortcutParser.swift:141	"ctrl": .control,	shortcut-c-0032
+别名	Sources/KeyboardSwitcherCore/ShortcutParser.swift:142	"ctl": .control,	shortcut-c-0033
+别名	Sources/KeyboardSwitcherCore/ShortcutParser.swift:143	"shift": .shift,	shortcut-c-0034
+别名	Sources/KeyboardSwitcherCore/ShortcutParser.swift:144	"fn": .fn,	shortcut-c-0035
+别名	Sources/KeyboardSwitcherCore/ShortcutParser.swift:145	"caps-lock": .capsLock,	shortcut-c-0036
+别名	Sources/KeyboardSwitcherCore/ShortcutParser.swift:146	"capslock": .capsLock,	shortcut-c-0037
+键名	Sources/KeyboardSwitcherCore/ShortcutParser.swift:155	"a": KeyCodeAlias(code: 0, name: "a"),	shortcut-c-0038
+键名	Sources/KeyboardSwitcherCore/ShortcutParser.swift:156	"s": KeyCodeAlias(code: 1, name: "s"),	shortcut-c-0039
+键名	Sources/KeyboardSwitcherCore/ShortcutParser.swift:157	"d": KeyCodeAlias(code: 2, name: "d"),	shortcut-c-0040
+键名	Sources/KeyboardSwitcherCore/ShortcutParser.swift:158	"f": KeyCodeAlias(code: 3, name: "f"),	shortcut-c-0041
+键名	Sources/KeyboardSwitcherCore/ShortcutParser.swift:159	"h": KeyCodeAlias(code: 4, name: "h"),	shortcut-c-0042
+键名	Sources/KeyboardSwitcherCore/ShortcutParser.swift:160	"g": KeyCodeAlias(code: 5, name: "g"),	shortcut-c-0043
+键名	Sources/KeyboardSwitcherCore/ShortcutParser.swift:161	"z": KeyCodeAlias(code: 6, name: "z"),	shortcut-c-0044
+键名	Sources/KeyboardSwitcherCore/ShortcutParser.swift:162	"x": KeyCodeAlias(code: 7, name: "x"),	shortcut-c-0045
+键名	Sources/KeyboardSwitcherCore/ShortcutParser.swift:163	"c": KeyCodeAlias(code: 8, name: "c"),	shortcut-c-0046
+键名	Sources/KeyboardSwitcherCore/ShortcutParser.swift:164	"v": KeyCodeAlias(code: 9, name: "v"),	shortcut-c-0047
+键名	Sources/KeyboardSwitcherCore/ShortcutParser.swift:165	"b": KeyCodeAlias(code: 11, name: "b"),	shortcut-c-0048
+键名	Sources/KeyboardSwitcherCore/ShortcutParser.swift:166	"q": KeyCodeAlias(code: 12, name: "q"),	shortcut-c-0049
+键名	Sources/KeyboardSwitcherCore/ShortcutParser.swift:167	"w": KeyCodeAlias(code: 13, name: "w"),	shortcut-c-0050
+键名	Sources/KeyboardSwitcherCore/ShortcutParser.swift:168	"e": KeyCodeAlias(code: 14, name: "e"),	shortcut-c-0051
+键名	Sources/KeyboardSwitcherCore/ShortcutParser.swift:169	"r": KeyCodeAlias(code: 15, name: "r"),	shortcut-c-0052
+键名	Sources/KeyboardSwitcherCore/ShortcutParser.swift:170	"y": KeyCodeAlias(code: 16, name: "y"),	shortcut-c-0053
+键名	Sources/KeyboardSwitcherCore/ShortcutParser.swift:171	"t": KeyCodeAlias(code: 17, name: "t"),	shortcut-c-0054
+键名	Sources/KeyboardSwitcherCore/ShortcutParser.swift:172	"1": KeyCodeAlias(code: 18, name: "1"),	shortcut-c-0055
+键名	Sources/KeyboardSwitcherCore/ShortcutParser.swift:173	"2": KeyCodeAlias(code: 19, name: "2"),	shortcut-c-0056
+键名	Sources/KeyboardSwitcherCore/ShortcutParser.swift:174	"3": KeyCodeAlias(code: 20, name: "3"),	shortcut-c-0057
+键名	Sources/KeyboardSwitcherCore/ShortcutParser.swift:175	"4": KeyCodeAlias(code: 21, name: "4"),	shortcut-c-0058
+键名	Sources/KeyboardSwitcherCore/ShortcutParser.swift:176	"6": KeyCodeAlias(code: 22, name: "6"),	shortcut-c-0059
+键名	Sources/KeyboardSwitcherCore/ShortcutParser.swift:177	"5": KeyCodeAlias(code: 23, name: "5"),	shortcut-c-0060
+键名	Sources/KeyboardSwitcherCore/ShortcutParser.swift:178	"=": KeyCodeAlias(code: 24, name: "="),	shortcut-c-0061
+键名	Sources/KeyboardSwitcherCore/ShortcutParser.swift:179	"9": KeyCodeAlias(code: 25, name: "9"),	shortcut-c-0062
+键名	Sources/KeyboardSwitcherCore/ShortcutParser.swift:180	"7": KeyCodeAlias(code: 26, name: "7"),	shortcut-c-0063
+键名	Sources/KeyboardSwitcherCore/ShortcutParser.swift:181	"-": KeyCodeAlias(code: 27, name: "-"),	shortcut-c-0064
+键名	Sources/KeyboardSwitcherCore/ShortcutParser.swift:182	"8": KeyCodeAlias(code: 28, name: "8"),	shortcut-c-0065
+键名	Sources/KeyboardSwitcherCore/ShortcutParser.swift:183	"0": KeyCodeAlias(code: 29, name: "0"),	shortcut-c-0066
+键名	Sources/KeyboardSwitcherCore/ShortcutParser.swift:184	"]": KeyCodeAlias(code: 30, name: "]"),	shortcut-c-0067
+键名	Sources/KeyboardSwitcherCore/ShortcutParser.swift:185	"o": KeyCodeAlias(code: 31, name: "o"),	shortcut-c-0068
+键名	Sources/KeyboardSwitcherCore/ShortcutParser.swift:186	"u": KeyCodeAlias(code: 32, name: "u"),	shortcut-c-0069
+键名	Sources/KeyboardSwitcherCore/ShortcutParser.swift:187	"[": KeyCodeAlias(code: 33, name: "["),	shortcut-c-0070
+键名	Sources/KeyboardSwitcherCore/ShortcutParser.swift:188	"i": KeyCodeAlias(code: 34, name: "i"),	shortcut-c-0071
+键名	Sources/KeyboardSwitcherCore/ShortcutParser.swift:189	"p": KeyCodeAlias(code: 35, name: "p"),	shortcut-c-0072
+键名	Sources/KeyboardSwitcherCore/ShortcutParser.swift:190	"return": KeyCodeAlias(code: 36, name: "return"),	shortcut-c-0073
+键名	Sources/KeyboardSwitcherCore/ShortcutParser.swift:191	"enter": KeyCodeAlias(code: 36, name: "return"),	shortcut-c-0074
+键名	Sources/KeyboardSwitcherCore/ShortcutParser.swift:192	"l": KeyCodeAlias(code: 37, name: "l"),	shortcut-c-0075
+键名	Sources/KeyboardSwitcherCore/ShortcutParser.swift:193	"j": KeyCodeAlias(code: 38, name: "j"),	shortcut-c-0076
+键名	Sources/KeyboardSwitcherCore/ShortcutParser.swift:194	"'": KeyCodeAlias(code: 39, name: "'"),	shortcut-c-0077
+键名	Sources/KeyboardSwitcherCore/ShortcutParser.swift:195	"k": KeyCodeAlias(code: 40, name: "k"),	shortcut-c-0078
+键名	Sources/KeyboardSwitcherCore/ShortcutParser.swift:196	";": KeyCodeAlias(code: 41, name: ";"),	shortcut-c-0079
+键名	Sources/KeyboardSwitcherCore/ShortcutParser.swift:197	"\\": KeyCodeAlias(code: 42, name: "\\"),	shortcut-c-0080
+键名	Sources/KeyboardSwitcherCore/ShortcutParser.swift:198	",": KeyCodeAlias(code: 43, name: ","),	shortcut-c-0081
+键名	Sources/KeyboardSwitcherCore/ShortcutParser.swift:199	"/": KeyCodeAlias(code: 44, name: "/"),	shortcut-c-0082
+键名	Sources/KeyboardSwitcherCore/ShortcutParser.swift:200	"n": KeyCodeAlias(code: 45, name: "n"),	shortcut-c-0083
+键名	Sources/KeyboardSwitcherCore/ShortcutParser.swift:201	"m": KeyCodeAlias(code: 46, name: "m"),	shortcut-c-0084
+键名	Sources/KeyboardSwitcherCore/ShortcutParser.swift:202	".": KeyCodeAlias(code: 47, name: "."),	shortcut-c-0085
+键名	Sources/KeyboardSwitcherCore/ShortcutParser.swift:203	"tab": KeyCodeAlias(code: 48, name: "tab"),	shortcut-c-0086
+键名	Sources/KeyboardSwitcherCore/ShortcutParser.swift:204	"space": KeyCodeAlias(code: 49, name: "space"),	shortcut-c-0087
+键名	Sources/KeyboardSwitcherCore/ShortcutParser.swift:205	"`": KeyCodeAlias(code: 50, name: "`"),	shortcut-c-0088
+键名	Sources/KeyboardSwitcherCore/ShortcutParser.swift:206	"delete": KeyCodeAlias(code: 51, name: "delete"),	shortcut-c-0089
+键名	Sources/KeyboardSwitcherCore/ShortcutParser.swift:207	"backspace": KeyCodeAlias(code: 51, name: "delete"),	shortcut-c-0090
+键名	Sources/KeyboardSwitcherCore/ShortcutParser.swift:208	"escape": KeyCodeAlias(code: 53, name: "escape"),	shortcut-c-0091
+键名	Sources/KeyboardSwitcherCore/ShortcutParser.swift:209	"esc": KeyCodeAlias(code: 53, name: "escape"),	shortcut-c-0092
+键名	Sources/KeyboardSwitcherCore/ShortcutParser.swift:210	"left": KeyCodeAlias(code: 123, name: "left"),	shortcut-c-0093
+键名	Sources/KeyboardSwitcherCore/ShortcutParser.swift:211	"arrow-left": KeyCodeAlias(code: 123, name: "left"),	shortcut-c-0094
+键名	Sources/KeyboardSwitcherCore/ShortcutParser.swift:212	"right": KeyCodeAlias(code: 124, name: "right"),	shortcut-c-0095
+键名	Sources/KeyboardSwitcherCore/ShortcutParser.swift:213	"arrow-right": KeyCodeAlias(code: 124, name: "right"),	shortcut-c-0096
+键名	Sources/KeyboardSwitcherCore/ShortcutParser.swift:214	"down": KeyCodeAlias(code: 125, name: "down"),	shortcut-c-0097
+键名	Sources/KeyboardSwitcherCore/ShortcutParser.swift:215	"arrow-down": KeyCodeAlias(code: 125, name: "down"),	shortcut-c-0098
+键名	Sources/KeyboardSwitcherCore/ShortcutParser.swift:216	"up": KeyCodeAlias(code: 126, name: "up"),	shortcut-c-0099
+键名	Sources/KeyboardSwitcherCore/ShortcutParser.swift:217	"arrow-up": KeyCodeAlias(code: 126, name: "up"),	shortcut-c-0100
+键名	Sources/KeyboardSwitcherCore/ShortcutParser.swift:218	"f1": KeyCodeAlias(code: 122, name: "f1"),	shortcut-c-0101
+键名	Sources/KeyboardSwitcherCore/ShortcutParser.swift:219	"f2": KeyCodeAlias(code: 120, name: "f2"),	shortcut-c-0102
+键名	Sources/KeyboardSwitcherCore/ShortcutParser.swift:220	"f3": KeyCodeAlias(code: 99, name: "f3"),	shortcut-c-0103
+键名	Sources/KeyboardSwitcherCore/ShortcutParser.swift:221	"f4": KeyCodeAlias(code: 118, name: "f4"),	shortcut-c-0104
+键名	Sources/KeyboardSwitcherCore/ShortcutParser.swift:222	"f5": KeyCodeAlias(code: 96, name: "f5"),	shortcut-c-0105
+键名	Sources/KeyboardSwitcherCore/ShortcutParser.swift:223	"f6": KeyCodeAlias(code: 97, name: "f6"),	shortcut-c-0106
+键名	Sources/KeyboardSwitcherCore/ShortcutParser.swift:224	"f7": KeyCodeAlias(code: 98, name: "f7"),	shortcut-c-0107
+键名	Sources/KeyboardSwitcherCore/ShortcutParser.swift:225	"f8": KeyCodeAlias(code: 100, name: "f8"),	shortcut-c-0108
+键名	Sources/KeyboardSwitcherCore/ShortcutParser.swift:226	"f9": KeyCodeAlias(code: 101, name: "f9"),	shortcut-c-0109
+键名	Sources/KeyboardSwitcherCore/ShortcutParser.swift:227	"f10": KeyCodeAlias(code: 109, name: "f10"),	shortcut-c-0110
+键名	Sources/KeyboardSwitcherCore/ShortcutParser.swift:228	"f11": KeyCodeAlias(code: 103, name: "f11"),	shortcut-c-0111
+键名	Sources/KeyboardSwitcherCore/ShortcutParser.swift:229	"f12": KeyCodeAlias(code: 111, name: "f12"),	shortcut-c-0112
+浏览器	Sources/KeyboardSwitcherCore/BrowserCatalog.swift:13	"com.apple.Safari": .webkit,	rules-c-0001
+浏览器	Sources/KeyboardSwitcherCore/BrowserCatalog.swift:14	"com.apple.SafariTechnologyPreview": .webkit,	rules-c-0002
+浏览器	Sources/KeyboardSwitcherCore/BrowserCatalog.swift:15	"com.google.Chrome": .chromium,	rules-c-0003
+浏览器	Sources/KeyboardSwitcherCore/BrowserCatalog.swift:16	"org.chromium.Chromium": .chromium,	rules-c-0004
+浏览器	Sources/KeyboardSwitcherCore/BrowserCatalog.swift:17	"company.thebrowser.Browser": .chromium,	rules-c-0005
+浏览器	Sources/KeyboardSwitcherCore/BrowserCatalog.swift:18	"com.microsoft.edgemac": .chromium,	rules-c-0006
+浏览器	Sources/KeyboardSwitcherCore/BrowserCatalog.swift:19	"com.brave.Browser": .chromium,	rules-c-0007
+浏览器	Sources/KeyboardSwitcherCore/BrowserCatalog.swift:20	"com.brave.Browser.beta": .chromium,	rules-c-0008
+浏览器	Sources/KeyboardSwitcherCore/BrowserCatalog.swift:21	"com.brave.Browser.nightly": .chromium,	rules-c-0009
+浏览器	Sources/KeyboardSwitcherCore/BrowserCatalog.swift:22	"com.vivaldi.Vivaldi": .chromium,	rules-c-0010
+浏览器	Sources/KeyboardSwitcherCore/BrowserCatalog.swift:23	"com.operasoftware.Opera": .chromium,	rules-c-0011
+浏览器	Sources/KeyboardSwitcherCore/BrowserCatalog.swift:24	"org.chromium.Thorium": .chromium,	rules-c-0012
+浏览器	Sources/KeyboardSwitcherCore/BrowserCatalog.swift:25	"org.mozilla.firefox": .gecko,	rules-c-0013
+浏览器	Sources/KeyboardSwitcherCore/BrowserCatalog.swift:26	"org.mozilla.firefoxdeveloperedition": .gecko,	rules-c-0014
+浏览器	Sources/KeyboardSwitcherCore/BrowserCatalog.swift:27	"org.mozilla.nightly": .gecko,	rules-c-0015
+浏览器	Sources/KeyboardSwitcherCore/BrowserCatalog.swift:28	"app.zen-browser.zen": .gecko,	rules-c-0016
+浏览器	Sources/KeyboardSwitcherCore/BrowserCatalog.swift:29	"company.thebrowser.dia": .chromium,	rules-c-0017
+浏览器	Sources/KeyboardSwitcherCore/BrowserCatalog.swift:30	"net.imput.helium": .chromium,	rules-c-0018
+浏览器	Sources/KeyboardSwitcherCore/BrowserCatalog.swift:32	"at.studio.AsideBrowser": .chromium,	rules-c-0019
+启动器	Sources/KeyboardSwitcherCore/LauncherCatalog.swift:10	"com.raycast.macos",	rules-c-0020
+启动器	Sources/KeyboardSwitcherCore/LauncherCatalog.swift:11	"com.apple.campo",	rules-c-0021
+启动器	Sources/KeyboardSwitcherCore/LauncherCatalog.swift:12	"com.apple.Spotlight",	rules-c-0022
+启动器	Sources/KeyboardSwitcherCore/LauncherCatalog.swift:13	"com.runningwithcrayons.Alfred",	rules-c-0023
+内置配方	Sources/KeyboardSwitcherCore/SwitchActivationPolicy.swift:36	ActivationRecipe(sourceIDPrefix: "com.google.inputmethod.Japanese", strategy: .kanaThenSelect),	recipe-c-0001
+内置配方	Sources/KeyboardSwitcherCore/SwitchActivationPolicy.swift:39	ActivationRecipe(sourceIDPrefix: "dev.ensan.inputmethod.azooKeyMac", strategy: .kanaThenSelect),	recipe-c-0002

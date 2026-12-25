@@ -1,0 +1,2 @@
+{"version":3,"bindings":[],"inputSources":{},"programRules":[{"name":"claude","kind":"keep"}, {"name":"Claude","kind":"keep"},
+ {"name":"claude","kind":"slot","slot":"chinese"}],"programRulesPaused":false}

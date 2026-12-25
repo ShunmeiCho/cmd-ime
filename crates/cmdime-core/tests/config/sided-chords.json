@@ -1,0 +1,14 @@
+{"version":2,"bindings":[
+  {"trigger":{"kind":"keyPress","keyCode":38,"keyName":"j","modifiers":["shift"],"modifierSides":{"shift":"left"}},
+   "action":{"type":"disable"},"enabled":true},
+  {"trigger":{"kind":"keyPress","keyCode":38,"keyName":"j","modifiers":["shift"],"modifierSides":{"shift":"right"}},
+   "action":{"type":"disable"},"enabled":true},
+  {"trigger":{"kind":"keyPress","keyCode":38,"keyName":"j","modifiers":["command"],"modifierSides":{"command":"left"}},
+   "action":{"type":"disable"},"enabled":true},
+  {"trigger":{"kind":"keyPress","keyCode":38,"keyName":"j","modifiers":["command"],"modifierSides":{"command":"right"}},
+   "action":{"type":"disable"},"enabled":true},
+  {"trigger":{"kind":"keyPress","keyCode":38,"keyName":"j","modifiers":["option"],"modifierSides":{"option":"left"}},
+   "action":{"type":"disable"},"enabled":true},
+  {"trigger":{"kind":"keyPress","keyCode":38,"keyName":"j","modifiers":["option"],"modifierSides":{"option":"right"}},
+   "action":{"type":"disable"},"enabled":true}
+],"inputSources":{}}

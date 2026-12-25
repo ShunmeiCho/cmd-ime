@@ -1,0 +1,4 @@
+{"version": 3.0, "switchIndicatorSizeFactor": 1.0, "switchIndicatorBehavior": {"holdSeconds": 2.0},
+ "bindings": [{"trigger": {"kind": "keyPress", "keyCode": 38.0, "keyName": "j", "modifiers": ["option"], "gesture": "tap"},
+               "action": {"type": "switchInputSource", "role": "japanese"}, "enabled": true}],
+ "inputSources": {}}

@@ -9,6 +9,10 @@ skills-lock.json
 *.xcodeproj
 .DS_Store
 
+# The Rust core: cargo's output and the library built from it for SwiftPM.
+/target/
+/crates/CmdimeCore/CmdimeFFI.xcframework/
+
 # Local agent and deep-review notes.
 /AGENTS.md
 /CLAUDE.md

@@ -1,0 +1,3 @@
+{"version": 3, "bindings": [], "inputSources": {}, "websiteRules": [{"match": "regex", "domain": "^https://a", "kind": "keepAsIs"},
+ {"match": "domain", "domain": "b.example", "kind": "remember"},
+ {"match": "domain", "domain": "c.example", "kind": "keepAsIs"}]}

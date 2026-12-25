@@ -1,0 +1,4 @@
+{"version":2,"bindings":[
+  {"trigger":{"kind":"oneShotModifier","keyCode":55,"keyName":"left-command","modifiers":["command"],"modifierSides":{"command":"left"}},
+   "action":{"type":"switchInputSource","role":"japanese"},"enabled":true}
+],"inputSources":{}}
