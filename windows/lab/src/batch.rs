@@ -9,7 +9,7 @@ use crate::engine::{Desk, Halt, Trial, attempt};
 use crate::judge::{Calibrated, Expect, judge};
 use crate::model::{END, EndRow, Judged, Path, Raw, START, StartRow, known};
 use crate::protocol::{Cell, Protocol, readback};
-use crate::report::{CellSummary, Summary};
+use crate::report::{CellSummary, Summary, given_up};
 
 /// Why a test application is not in front.
 #[derive(Clone, Debug, PartialEq)]
@@ -123,6 +123,8 @@ pub struct Plan {
     pub jobs: Vec<Job>,
     /// Cells that lack attempts and get no more: too many in a row were invalid or undecided.
     pub given_up: Vec<Job>,
+    /// Cells that lack what no batch can give them now, and what that is.
+    pub waiting: Vec<(String, String)>,
 }
 
 pub fn plan(protocol: &Protocol, summary: &Summary, choice: &Choice) -> Plan {
@@ -133,7 +135,22 @@ pub fn plan(protocol: &Protocol, summary: &Summary, choice: &Choice) -> Plan {
         (missing > 0 && room > 0).then_some(Job { cell: id, missing, room, bad_in_a_row: row.bad_in_a_row })
     });
     let (given_up, jobs) = jobs.partition(|job| job.bad_in_a_row >= protocol.stop_after_bad);
-    Plan { jobs, given_up }
+    let waiting = protocol.cells.iter().filter(|cell| choice.expand && choice.takes(cell)).filter_map(|cell| {
+        let row = summary.cells.iter().find(|row| row.cell == cell.dims)?;
+        Some((cell.dims.id.clone(), waits_for(protocol, row, cell, choice)?))
+    });
+    Plan { jobs, given_up, waiting: waiting.collect() }
+}
+
+/// What the second round has to leave open in this boot.
+fn waits_for(protocol: &Protocol, row: &CellSummary, cell: &Cell, choice: &Choice) -> Option<String> {
+    if protocol.expands(cell, row.wide_fail > 0) {
+        let later = boots_after_this(protocol, row, choice.boot).filter(|later| *later > 0)?;
+        return Some(format!("starts of the machine needed after this one: {later}"));
+    }
+    let first = Choice { expand: false, ..choice.clone() };
+    let (missing, room) = left(protocol, row, cell, &first);
+    (missing > 0 && room > 0).then(|| format!("the first round is {missing} short; run it without --expand"))
 }
 
 /// The attempts still wanted, and how many decidable ones may be made for them.
@@ -153,16 +170,22 @@ fn missing_in_this_boot(protocol: &Protocol, row: &CellSummary, cell: &Cell, cho
         return 0;
     }
     let expand = &protocol.expand;
-    let (this, others): (Vec<_>, Vec<_>) = row.boots.iter().partition(|boot| boot.boot.same_boot(choice.boot));
-    let in_this_boot = this.iter().map(|boot| boot.decidable).sum::<u32>();
-    let full = others.iter().filter(|boot| boot.decidable >= expand.per_boot).count() as u32;
-    if full >= expand.min_boots || row.no_reboot.is_some() {
+    let Some(later) = boots_after_this(protocol, row, choice.boot) else {
         return expand.n.saturating_sub(row.decidable);
-    }
+    };
+    let this = row.boots.iter().filter(|boot| boot.boot.same_boot(choice.boot));
+    let in_this_boot = this.map(|boot| boot.decidable).sum::<u32>();
     // The boots still to come after this one keep their share.
-    let later = expand.min_boots - full - 1;
     let total = expand.n.saturating_sub(later * expand.per_boot).saturating_sub(row.decidable);
     total.max(expand.per_boot.saturating_sub(in_this_boot))
+}
+
+/// How many boots are needed after this one has given its share. None when not even this one is.
+fn boots_after_this(protocol: &Protocol, row: &CellSummary, this: Stamp) -> Option<u32> {
+    let expand = &protocol.expand;
+    let others = row.boots.iter().filter(|boot| !boot.boot.same_boot(this) && boot.decidable >= expand.per_boot);
+    let needed = expand.min_boots.saturating_sub(others.count() as u32);
+    needed.checked_sub(1).filter(|_| row.no_reboot.is_none())
 }
 
 #[derive(Clone, Debug)]
@@ -307,10 +330,7 @@ impl Batch<'_> {
             } else {
                 progress.bad_in_a_row += 1;
                 if progress.bad_in_a_row >= self.protocol.stop_after_bad {
-                    let why = format!(
-                        "stopped after {} invalid or undecided attempts in a row, {} short",
-                        progress.bad_in_a_row, progress.missing
-                    );
+                    let why = format!("{}, {} short", given_up(progress.bad_in_a_row), progress.missing);
                     return self.give_up(cell, progress, "stop_cell", &why);
                 }
             }

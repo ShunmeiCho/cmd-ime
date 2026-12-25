@@ -3,7 +3,7 @@ mod common;
 use std::fs;
 
 use common::Folder;
-use lab::care::{Held, RunFolder, Snapshot, Vigil};
+use lab::care::{Held, Kept, RunFolder, Snapshot, Vigil};
 
 #[test]
 fn a_person_who_was_noticed_stays_noticed() {
@@ -69,6 +69,28 @@ fn only_the_folder_of_a_run_is_borrowed() {
     }
     let elsewhere = RunFolder::borrow(&folder.0.join("documents"), folder.0.join("cmdime-run-1"));
     assert!(elsewhere.is_err(), "not where the runs of this tool are");
+}
+
+#[test]
+fn what_a_run_did_not_put_back_is_kept_until_it_is() {
+    let folder = Folder::new("kept");
+    let kept = || Kept::new(&folder.0);
+    assert_eq!((kept().check(), kept().left()), (Ok(()), Ok(None)));
+    let modes = [("0804:{one}{a}".to_string(), serde_json::json!({"open": false, "conversion": 0}))];
+    let before = Snapshot { source: Some("0409:00000409".into()), modes: modes.into() };
+    kept().keep(&Snapshot::default()).unwrap();
+    kept().keep(&before).unwrap();
+    // Another run must not take the state in between for the one of the user.
+    assert!(kept().check().unwrap_err().contains("lab restore"));
+    assert_eq!(kept().left(), Ok(Some(before)));
+    kept().done().unwrap();
+    assert_eq!((kept().check(), kept().left()), (Ok(()), Ok(None)));
+    kept().done().expect("it is gone already");
+
+    folder.write("cmdime-before-run.json", "{\"source\":");
+    assert!(kept().check().is_err(), "nobody knows what to put back");
+    let gone = Kept::new(&folder.0.join("no such folder"));
+    assert!(gone.keep(&Snapshot::default()).is_err());
 }
 
 #[test]

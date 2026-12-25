@@ -229,6 +229,31 @@ fn j01_text_undecided_when_other_keys_than_the_probe_were_sent() {
 }
 
 #[test]
+fn j01_text_undecided_when_more_events_were_injected_than_the_keys_make() {
+    assert_eq!(text_of(with(raw_json("nihao "), "injected_events", json!(24))), TextResult::Undecided);
+}
+
+#[test]
+fn j01_text_undecided_unless_there_is_one_return_value_for_every_call_of_the_path() {
+    let protocol = protocol();
+    for (path, right) in [
+        (Path::Message, 1..=1),
+        (Path::Profile, 1..=1),
+        (Path::Both, 2..=2),
+        (Path::Pretended, 1..=1),
+        (Path::Product, 0..=1),
+        (Path::Control, 0..=0),
+        (Path::Preset, 0..=0),
+    ] {
+        for count in 0..=3 {
+            let raw = raw(with(raw_json("nihao "), "returns", json!(vec!["0x1"; count])));
+            let wanted = if right.contains(&count) { TextResult::Old } else { TextResult::Undecided };
+            assert_eq!(judge(&raw, &expect(&protocol, path)).text, wanted, "{path:?} with {count}");
+        }
+    }
+}
+
+#[test]
 fn j01_text_undecided_unless_the_record_says_it_was_stable() {
     assert_eq!(text_of(with(raw_json("nihao "), "stable", json!(false))), TextResult::Undecided);
 }
@@ -236,6 +261,12 @@ fn j01_text_undecided_unless_the_record_says_it_was_stable() {
 #[test]
 fn j01_text_old() {
     assert_eq!(text_of(raw_json("nihao ")), TextResult::Old);
+}
+
+#[test]
+fn j01_text_does_not_depend_on_how_an_editor_keeps_spaces_and_lines() {
+    assert_eq!(text_of(raw_json("nihao\u{a0}")), TextResult::Old);
+    assert_eq!(text_of(with(raw_json("nihao "), "baseline_text", json!("\r\nabc"))), TextResult::Old);
 }
 
 #[test]

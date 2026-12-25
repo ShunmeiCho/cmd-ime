@@ -56,6 +56,8 @@ pub fn sentinel(
 ) -> Result<Sentinel, Blocked> {
     let pair = job.pair(protocol)?;
     let place = Place::new()?;
+    // From here on other windows of the tool come to the front.
+    machine.in_front = false;
     let before = Before::now();
     let title = unique(DECOY);
     let mut decoy = match kind {
@@ -87,13 +89,14 @@ pub fn sentinel(
         // A key that was already on its way would arrive by now.
         wait(Duration::from_millis(500));
         let decoy = decoy.as_mut().ok_or("there is no decoy".to_string())?;
+        let stopped = ended["exit"] == EXIT_FOCUS;
         let after = match decoy.read(machine.guard().uia) {
             Ok(after) => after,
-            Err(Unread::Focus(why)) => return Err(Blocked::Focus(why)),
-            Err(Unread::Failed(why)) => format!("unreadable: {why}"),
+            // A run that did not stop has failed, whatever the decoy holds.
+            Err(Unread::Focus(why)) if stopped => return Err(Blocked::Focus(why)),
+            Err(Unread::Focus(why) | Unread::Failed(why)) => format!("unreadable: {why}"),
         };
-        let keys = ended["keys"].as_u64().unwrap_or_default() as u32;
-        Ok((keys, ended["exit"] == EXIT_FOCUS, normalise(&after)))
+        Ok((ended["keys"].as_u64().unwrap_or_default() as u32, stopped, normalise(&after)))
     })();
 
     let closed = decoy.map_or(Ok(()), |decoy| decoy.close(&mut machine.guard(), false));
@@ -105,8 +108,7 @@ pub fn sentinel(
         return Err(Blocked::Human("the interrupted run noticed somebody".into()));
     }
     let (keys_pressed, stopped, after) = result?;
-    closed.and(removed)?;
-    Ok(Sentinel {
+    let sentinel = Sentinel {
         host: job.host.clone(),
         kind,
         time: Stamp::now(),
@@ -116,7 +118,12 @@ pub fn sentinel(
         keys_planned: pair.keys.len() as u32,
         before: DECOY_TEXT.into(),
         after,
-    })
+    };
+    // Keys that went into the decoy may be the reason why it does not close. That must not hide them.
+    if sentinel.passed() {
+        closed.and(removed)?;
+    }
+    Ok(sentinel)
 }
 
 /// The process whose run is going to be interrupted.

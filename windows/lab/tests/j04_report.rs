@@ -84,6 +84,15 @@ fn selftest_json() -> Value {
     })
 }
 
+/// The same group, typed without the first key of the probe.
+fn first_key_left_out(mut group: Value) -> Value {
+    for row in group["trials"].as_array_mut().unwrap() {
+        (row["expected_events"], row["injected_events"]) = (json!(10), json!(10));
+        row["scancodes"].as_array_mut().unwrap().remove(0);
+    }
+    group
+}
+
 fn intake(lines: &[String]) -> Intake {
     let mut intake = Intake::default();
     intake.add_file("b1.jsonl", (lines.join("\n") + "\n").as_bytes());
@@ -188,9 +197,15 @@ fn j04_report_refuses_attempts_that_do_not_match_the_protocol() {
 fn j04_report_refuses_attempts_measured_before_the_self_test_passed() {
     assert!(change(&|_| {}).is_ok());
     let late = json!("2027-01-01T03:00:00Z");
-    for group in ["unswitched", "preset"] {
+    for group in ["unswitched", "preset", "unsubmitted", "latin_mode"] {
         assert!(change(&|test| test["calibrations"][0][group]["completed"] = late.clone()).is_err(), "{group}");
     }
+    let tail = |time: Value| {
+        let tail = with(group(("nihao ", "旧语言", false), json!([]), 3, on_pinyin()), "completed", time);
+        change(&|test| test["calibrations"][0]["without_first_key"] = first_key_left_out(tail.clone()))
+    };
+    assert!(tail(json!(PASSED_AT)).is_ok());
+    assert!(tail(late.clone()).is_err(), "without_first_key");
     assert!(change(&|test| test["sentinels"][1]["time"] = late.clone()).is_err());
     assert!(change(&|test| test["lab"] = json!("bb22aa11")).is_err(), "another exe");
     assert!(change(&|test| test["machine"] = json!("a cloud machine")).is_err(), "another machine");
@@ -206,6 +221,17 @@ fn j04_report_refuses_attempts_measured_before_the_self_test_passed() {
     ] {
         assert!(change(&|test| test["calibrations"][0][key] = json!(value)).is_err(), "{key}");
     }
+}
+
+#[test]
+fn j04_nothing_an_exe_measured_counts_once_it_typed_without_the_focus() {
+    let failed_later = |test: &mut Value| {
+        let sentinel = &mut test["sentinels"][2];
+        assert_eq!(sentinel["host"], "notepad");
+        (sentinel["time"], sentinel["after"]) = (json!("2027-01-01T03:00:00Z"), json!("do not touchni"));
+    };
+    let errors = change(&failed_later).unwrap_err();
+    assert!(errors[0].contains("focus test failed in notepad"), "{errors:?}");
 }
 
 #[test]
@@ -364,6 +390,7 @@ fn j04_letters_that_waited_count_only_with_every_raw_field() {
         ] {
             assert!(evaluate(&|row| row[key] = json!(null)).is_err(), "{host}: no {key}");
         }
+        assert!(evaluate(&|row| row["committed"] = json!(true)).is_err(), "{host}: it says that it was committed");
         assert!(evaluate(&|row| row["scancodes"][0] = json!(0x32)).is_err(), "{host}: another key");
         assert!(evaluate(&|row| row["scancodes"][4] = json!(0x39)).is_err(), "{host}: the commit key");
         assert!(evaluate(&|row| row["pre"] = json!({"hkl": "0x08040804"})).is_err(), "{host}: a state half recorded");
@@ -377,6 +404,18 @@ fn j04_what_the_self_test_stored_has_to_follow_from_its_raw_fields() {
     assert!(change(&|test| test["unswitched"]["trials"][0]["wide"] = json!(false)).is_err());
     assert!(change(&|test| test["unswitched"]["trials"][0]["reads"] = reads("你好")).is_err());
     assert!(change(&|test| test["target_values"]["hkl"] = json!("0x04110411")).is_err());
+    assert!(change(&|test| test["unsubmitted"]["trials"][0]["wide"] = json!(true)).is_err());
+    assert!(change(&|test| test["latin_mode"]["trials"][0]["wide"] = json!(true)).is_err());
+    let tail = first_key_left_out(group(("i好", "别的文字", false), json!([]), 3, on_pinyin()));
+    let with_tail = |key: &str, value: Value| {
+        change(&|test| {
+            test["without_first_key"] = tail.clone();
+            test["without_first_key"]["trials"][1][key] = value.clone();
+        })
+    };
+    assert!(with_tail("typing", json!("别的文字")).is_ok());
+    assert!(with_tail("typing", json!("正确")).is_err());
+    assert!(with_tail("wide", json!(true)).is_err());
 }
 
 #[test]
@@ -397,16 +436,27 @@ fn j04_an_unproven_mode_reading_counts_as_unread() {
 }
 
 #[test]
+fn j04_a_mode_reading_is_proven_by_three_attempts_and_no_fewer() {
+    for left in [1, 2] {
+        let short = |test: &mut Value| {
+            test["calibrations"][0]["latin_mode"]["trials"].as_array_mut().unwrap().truncate(left);
+        };
+        assert!(change(&short).is_err(), "{left} attempts, and the stored target values still claim to know the mode");
+    }
+    let one_differs = |test: &mut Value| {
+        let trial = &mut test["calibrations"][0]["preset"]["trials"][4];
+        trial["pre"]["mode"] = json!("open,something");
+    };
+    assert!(change(&one_differs).is_err(), "readings that disagree are no reading");
+}
+
+#[test]
 fn j04_the_leak_tail_can_come_from_the_self_test() {
     let mut protocol = protocol_json();
     protocol["pairs"][0]["leak"]["tail"] = Value::Null;
     let mut selftest = selftest_json();
-    let mut tail = group(("i好", "别的文字", false), json!([]), 3, on_pinyin());
-    for row in tail["trials"].as_array_mut().unwrap() {
-        (row["expected_events"], row["injected_events"]) = (json!(10), json!(10));
-        row["scancodes"].as_array_mut().unwrap().remove(0);
-    }
-    selftest["calibrations"][0]["without_first_key"] = tail;
+    let tail = group(("i好", "别的文字", false), json!([]), 3, on_pinyin());
+    selftest["calibrations"][0]["without_first_key"] = first_key_left_out(tail);
     let build_with = |selftest: Value, judged| {
         let protocol = Protocol::parse(&protocol.to_string()).unwrap();
         let selftest = serde_json::from_value(selftest).unwrap();
@@ -559,6 +609,15 @@ fn remarks_beside_the_attempts_say_why_a_cell_was_not_run() {
 
     intake.add_log(json!({"kind": "skip", "version": "7", "id": "nowhere", "reason": "x"}).to_string().as_bytes());
     assert!(build(&protocol(), &intake, &[]).is_err(), "a remark about a cell that does not exist");
+}
+
+#[test]
+fn a_remark_about_a_version_nothing_was_measured_with_stands_in_nobodys_way() {
+    let mut intake = intake(&[]);
+    let skipped = json!({"kind": "skip", "version": "6", "id": "A-old", "reason": "already running"});
+    intake.add_log(skipped.to_string().as_bytes());
+    let summary = build(&protocol(), &intake, &[]).unwrap();
+    assert!(summary.cells.iter().all(|cell| cell.cell.version == "7"));
 }
 
 fn event(name: &str, mut value: Value) -> String {

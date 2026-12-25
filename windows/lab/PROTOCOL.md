@@ -20,12 +20,13 @@ The input sources below are the ones we expect. After the survey of the machine 
 replaces them by the ones that are there, and adds the direction 同一语言的两个输入法 (two input
 methods of one language), which always takes path 乙.
 
-The tool was rehearsed on a build machine in the cloud before this version. That showed how long text
-can take to arrive and what an editor shows during a composition, and the rules for reading the
-text were changed for it. A later rehearsal made one of 691 attempts that produced no text, which left
-its cell with 29 attempts of the wide N and no way to a conclusion; since version 4 such attempts are
-made up for, by a rule that does not ask which language came out. No rule for a conclusion was chosen
-after looking at a result, and nothing typed in a rehearsal counts as data.
+The tool was rehearsed on a build machine in the cloud before this version. That showed how long text can
+take to arrive and what an editor shows during a composition, and the rules for reading the text were
+changed for it. A later rehearsal made one of 691 attempts that produced no text, which left its cell with
+29 attempts of the wide N and no way to a conclusion; since version 4 such attempts are made up for, by a
+rule that does not ask which language came out. An upper bound asked for all 100 attempts in the wide N, so
+one such attempt would have ruled it out for good; since version 6 it asks for 90. No rule for a conclusion
+was chosen after looking at a result, and nothing typed in a rehearsal counts as data.
 
 ## Cells
 
@@ -92,11 +93,12 @@ all three agree. Before texts are compared, CR and CRLF become LF and a no-break
 5. The text is read until it has settled and is committed, or until `settle.timeout_ms` is over.
 6. The state is read once more, the focus is checked, and anything left in composition is cancelled.
 
-**Settled.** The document is read every `settle.poll_ms` after the commit key. The text has settled when
-the last reads all agree, there are at least `settle.same_reads` of them, and the first and last of
-these lie at least `settle.span_ms` apart. A failed read breaks the row. No text at all may still be on
-its way, so it only counts as settled when the last read lies at least `settle.timeout_ms` after the
-commit key. Reading also goes on while the host says that the text is still being composed.
+**Settled.** The document is read every `settle.poll_ms` after the commit key. The text has settled when the
+last reads all agree, there are at least `settle.same_reads` of them, and the first and last of these lie at
+least `settle.span_ms` apart. A failed read breaks the row. No text at all may still be on its way, so it
+only counts as settled when the last read lies at least `settle.timeout_ms` after the commit key. Reading
+also goes on while the host says that the text is still being composed. The first read that lies
+`settle.timeout_ms` or more after the commit key is the last one, and it counts like the others.
 
 **Committed.** What counts as proof depends on the host:
 
@@ -128,7 +130,7 @@ beside it.
 | Text (`typing`) | When |
 |---|---|
 | 无效 invalid | a focus check failed; the baseline failed; the desktop was not interactive; the target ran with more rights than the tool; or fewer events were injected than asked for |
-| 判不了 undecided | a raw field is missing; the text could not be read or did not settle; or there is text whose commitment is not confirmed |
+| 判不了 undecided | a raw field is missing or does not fit the attempt: other scan codes than those of the probe, more events than asked for, or not one return value for every call of the path; the text could not be read or did not settle; or there is text whose commitment is not confirmed |
 | 旧语言 old | exactly the source's text |
 | 正确 correct | exactly the target's text |
 | 首键漏出 first key leaked | the source's first letter, then what the other keys give on the target |
@@ -151,11 +153,11 @@ field.
 | 读不全 incomplete | at least one reading is missing |
 | 是目标 the target | everything else |
 
-A layout has one reading, `hkl`, the HKL of the target thread. An input method has three: `hkl`, `tsf`
-(its profile) and `mode` (its internal mode). The target's values are those the self test read while the
-target was typing its own language. One that differed between those attempts counts as missing, and so
-does `mode` when it does not move as the input method is put into its internal English mode. Outside
-the own window only `hkl` can be read, so an input method's state there is 不是目标 or 读不全, never 是目标.
+A layout has one reading, `hkl`, the HKL of the target thread. An input method has three: `hkl`, `tsf` (its
+profile) and `mode` (its internal mode). The target's values are those the self test read while the target
+was typing its own language. One that differed between those attempts counts as missing, and so does `mode`
+unless it moved in all three attempts for which the input method was put into its internal English mode.
+Outside the own window only `hkl` can be read, so an input method's state there is 不是目标 or 读不全, never 是目标.
 
 A state that is not the target is one of three (`off_target`). 内部英文模式 (internal English mode): of the
 readings only `mode` differs. 旧的 (still the old one): every one of `hkl` and `tsf` that differs is the
@@ -211,7 +213,8 @@ blocks break that assumption, so the bound is the best case and not a promise.
    restart, the answer is written down and one boot has to do. Two boot times less than two minutes
    apart are the same boot. A boot gets its `expand.per_boot` even when the boots before it already hold
    most of `expand.n`: after 70 and 20 attempts a third boot adds 30, which makes 120. The tool says how
-   many it will add before it begins.
+   many it will add before it begins, and names the cells that this boot cannot finish: they need another
+   boot, or the rest of their first round. While there are any it ends with exit code 1.
 
 Cells take turns, `block` attempts each, and every second round runs backwards, so that a slow change of
 the machine does not land on one cell. No cell ends early because of what it shows.
@@ -223,22 +226,24 @@ the machine does not land on one cell. No cell ends early because of what it sho
 - A key or the mouse is used by a person: the same, and the attempt stays without an end line.
 - `stop_after_bad` attempts of one cell in a row are 无效 or 判不了: that cell is given up under this
   version. An interrupted attempt or a bad line starts the count again.
-- One batch starts at most twice the missing attempts plus `stop_after_bad` per cell.
+- One batch starts at most twice the missing attempts plus `stop_after_bad` per cell. It starts none after 55
+  minutes, so that it is over, with everything put back, within the hour.
 - A cell whose host is missing, or whose host and pair passed no self test, is not run. Its conclusion is
   测不了, and the reason is stored. A batch that skips or gives up a cell ends with exit code 1, also when
   its time was up.
 
 ## Self test
 
-It belongs to one exe, known by its SHA-256, on one machine, known by the name its owner gave it. It has to
-pass before the first attempt of the same machine, exe, host and pair. Attempts of two machines never go
-into one report.
+It belongs to one exe, known by its SHA-256, on one machine, known by the name its owner gave it. All its
+groups have to be over, and those that have to pass have passed, before the first attempt of the same
+machine, exe, host and pair. Attempts of two machines never go into one report. The verdicts stored with a
+self test have to be those its raw fields give, in every group.
 
 - **Focus.** In the middle of a slow probe another window with text in it takes the focus: once a window
   of another program (`other-window`), once another window or tab of the same one (`same-app`). The run
   must stop by itself with exit code 3 after at least one key and before the last, and the text of the
-  other window must be unchanged. A host needs both kinds, and one failure anywhere means nothing is
-  measured with this exe.
+  other window must be unchanged. A host needs both kinds. One failure in any host, at any time, and nothing
+  is measured with this exe any more; what it measured before does not count either.
 - **Not switched** (`unswitched`): ten attempts on 假切. All must read 旧语言 and count towards the wide N.
 - **Preset** (`preset`): the target is selected once, and then ten attempts are made on 预切 without
   selecting it again. All must read 正确. They give the target's values.
@@ -262,23 +267,24 @@ baseline is typed.
 | `settle.poll_ms` | 100 | between two reads of the document |
 | `settle.same_reads` | 3 | reads at the end that must agree |
 | `settle.span_ms` | 400 | least time between the first and the last of them |
-| `settle.timeout_ms` | 3000 | reading ends here |
+| `settle.timeout_ms` | 3000 | the first read after this is the last |
 | `key_gap_ms` | 30 | between two keys |
 | `expand.n` | 100 | decidable attempts of an expanded cell |
 | `expand.min_boots` | 2 | boots they come from |
 | `expand.per_boot` | 30 | least attempts in each of these boots |
-| `bound.min_n` | 100 | least N for an upper bound |
+| `bound.min_n` | 90 | least N for an upper bound |
 | `bound.min_boots` | 2 | boots it needs |
-| `bound.per_boot` | 30 | least attempts of that N in each of these boots |
+| `bound.per_boot` | 27 | least attempts of that N in each of these boots |
 | `stop_after_bad` | 20 | bad attempts in a row that end a cell |
 | `block` | 10 | attempts before the next cell's turn |
 
 ## Files
 
-One JSON object per line, UTF-8. Times are ISO 8601 with a zone, up to microseconds. Integers are
-integers, return values are hexadecimal strings such as `0x1`. A field that is absent or has the wrong
-type is missing; the attempt is then 判不了, unless 无效 applies. In `focus` and in the states this goes for
-every single value: a missing one takes nothing away from the others.
+One JSON object per line, UTF-8. Times are ISO 8601 with a zone, up to microseconds. Integers are integers,
+return values are hexadecimal strings such as `0x1`. A raw field that is absent or has the wrong type is
+missing; the attempt is then 判不了, unless 无效 applies. In `focus` and in the states this goes for every single
+value: a missing one takes nothing away from the others. When anything else that a line has to have is
+absent or has the wrong type, the line cannot be read.
 
 **`attempts/*.jsonl`.** The `event` of a line is 开始 (start), 结束 (end) or 坏行 (bad line). An attempt
 writes its start line before anything is done and its end line afterwards.
@@ -311,12 +317,14 @@ writes its start line before anything is done and its end line afterwards.
   are kept in the folder `bad`.
 
 A line that cannot be read counts as a bad line of the attempt it belongs to. That is the attempt whose
-start line comes directly before it, or whose end line comes directly after it. An attempt that has ended
-owns no further line; a second end line is refused, whatever stands before it. A bad line that belongs to no
-attempt is charged to every cell of its file, and the report fails when that file names no cell.
+start line comes directly before it, or whose end line comes directly after it, as long as that attempt
+lacks the one of its two lines that the bad one can stand for. An attempt that has ended owns no further
+line; a second end line is refused, whatever stands before it. A bad line that belongs to no attempt is
+charged to every cell of its file, and the report fails when that file names no cell.
 
-**`attempts/*.log`.** Remarks: why a cell was skipped or given up, how a batch ended, and the owner's
-answer about a restart: `{"kind": "no_reboot", "reference": "...", "answer": "..."}`.
+**`attempts/*.log`.** Remarks: the input source and the internal modes a batch found and put back
+(`before`), why a cell was skipped or given up, how the batch ended, and the owner's answer about a restart:
+`{"kind": "no_reboot", "reference": "...", "answer": "..."}`.
 
 **`selftest-<first 8 digits of the SHA-256>.json`.** `machine`, `lab`, `interactive`; `sentinels` with `host`,
 `kind`, `time`, `exit`, `stopped`, `keys_pressed`, `keys_planned`, `before`, `after`; and `calibrations` with
@@ -340,8 +348,8 @@ verdict. Everywhere else a verdict has to be there and to be the one the raw fie
 
 ```json
 {
-  "version": "5",
-  "changes": "Since version 4: the extra Enter key proves something only when the whole key was injected, and how many events that were is stored. The group without the commit key needs every raw field. A baseline state that lacks a reading is a missing field and no failed baseline. A read that finds something else in focus ends the batch. Since version 3: attempts of the first round that do not belong to the wide N are made up for, up to a quarter more than n. Since version 2: the focused field inside the window is checked before the first key as well. The extra Enter key has a time of its own, and the line end has to be read within the time for reading after it. The preset target is selected once for a whole group. A self test only holds on the machine it was made on, and every attempt names its machine. In the group without the commit key a failed read after the Enter key no longer counts as noticed.",
+  "version": "6",
+  "changes": "Since version 5: the upper bound needs 90 attempts, 27 in each of two boots, instead of 100 and 30, because one attempt without text ruled it out for good. An attempt needs one return value for every call of its path, and no more events than its keys make. Every group of the self test has to be over before the first attempt, its stored verdicts are all checked, and the reading of the mode needs three attempts. A focus test that fails takes away what the exe measured before, too. Since version 4: the extra Enter key proves something only when the whole key was injected, and how many events that were is stored. The group without the commit key needs every raw field. A baseline state that lacks a reading is a missing field and no failed baseline. A read that finds something else in focus ends the batch. Since version 3: attempts of the first round that do not belong to the wide N are made up for, up to a quarter more than n. Since version 2: the focused field inside the window is checked before the first key as well. The extra Enter key has a time of its own, and the line end has to be read within the time for reading after it. The preset target is selected once for a whole group. A self test only holds on the machine it was made on, and every attempt names its machine. In the group without the commit key a failed read after the Enter key no longer counts as noticed.",
   "sources": {
     "latin": {"kind":"layout","name":"US keyboard","id":"0409:00000409","baseline_keys":["enter","a","b","c"],"baseline_text":"\nabc"},
     "zh": {"kind":"ime","name":"Microsoft Pinyin","id":"0804:{81D4E9C9-1D3B-41BC-9E6C-4B40BF79E35E}{FA550B04-5AD7-411F-A5AC-CA038EC515D7}","baseline_keys":["enter","n","i","h","a","o","space"],"baseline_text":"\n你好","mode_key":"lshift"},
@@ -357,33 +365,33 @@ verdict. Everywhere else a verdict has to be there and to be the one the raw fie
   "settle": {"poll_ms":100,"same_reads":3,"span_ms":400,"timeout_ms":3000},
   "key_gap_ms": 30,
   "expand": {"n":100,"min_boots":2,"per_boot":30,"hosts":["notepad"]},
-  "bound": {"min_n":100,"min_boots":2,"per_boot":30},
+  "bound": {"min_n":90,"min_boots":2,"per_boot":27},
   "stop_after_bad": 20,
   "block": 10,
   "cells": [
-    {"id":"A-lab","version":"5","path":"甲","source":"latin","target":"zh","host":"lab","state":"刚打过拉丁字母","delay":200,"direction":"拉丁到中文","main":true,"n":30},
-    {"id":"B-lab","version":"5","path":"乙","source":"latin","target":"zh","host":"lab","state":"刚打过拉丁字母","delay":200,"direction":"拉丁到中文","main":true,"n":30},
-    {"id":"C-lab","version":"5","path":"丙","source":"latin","target":"zh","host":"lab","state":"刚打过拉丁字母","delay":200,"direction":"拉丁到中文","main":true,"factors":["delay","state","direction"],"n":30},
-    {"id":"A-notepad","version":"5","path":"甲","source":"latin","target":"zh","host":"notepad","state":"刚打过拉丁字母","delay":200,"direction":"拉丁到中文","main":true,"n":30},
-    {"id":"B-notepad","version":"5","path":"乙","source":"latin","target":"zh","host":"notepad","state":"刚打过拉丁字母","delay":200,"direction":"拉丁到中文","main":true,"n":30},
-    {"id":"C-notepad","version":"5","path":"丙","source":"latin","target":"zh","host":"notepad","state":"刚打过拉丁字母","delay":200,"direction":"拉丁到中文","main":true,"n":30},
-    {"id":"A-chromium","version":"5","path":"甲","source":"latin","target":"zh","host":"chromium","state":"刚打过拉丁字母","delay":200,"direction":"拉丁到中文","main":true,"n":30},
-    {"id":"B-chromium","version":"5","path":"乙","source":"latin","target":"zh","host":"chromium","state":"刚打过拉丁字母","delay":200,"direction":"拉丁到中文","main":true,"n":30},
-    {"id":"C-chromium","version":"5","path":"丙","source":"latin","target":"zh","host":"chromium","state":"刚打过拉丁字母","delay":200,"direction":"拉丁到中文","main":true,"n":30},
-    {"id":"A-vscode","version":"5","path":"甲","source":"latin","target":"zh","host":"vscode","state":"刚打过拉丁字母","delay":200,"direction":"拉丁到中文","main":true,"n":30},
-    {"id":"B-vscode","version":"5","path":"乙","source":"latin","target":"zh","host":"vscode","state":"刚打过拉丁字母","delay":200,"direction":"拉丁到中文","main":true,"n":30},
-    {"id":"C-vscode","version":"5","path":"丙","source":"latin","target":"zh","host":"vscode","state":"刚打过拉丁字母","delay":200,"direction":"拉丁到中文","main":true,"n":30},
-    {"id":"A-terminal","version":"5","path":"甲","source":"latin","target":"zh","host":"terminal","state":"刚打过拉丁字母","delay":200,"direction":"拉丁到中文","main":true,"n":30},
-    {"id":"B-terminal","version":"5","path":"乙","source":"latin","target":"zh","host":"terminal","state":"刚打过拉丁字母","delay":200,"direction":"拉丁到中文","main":true,"n":30},
-    {"id":"C-terminal","version":"5","path":"丙","source":"latin","target":"zh","host":"terminal","state":"刚打过拉丁字母","delay":200,"direction":"拉丁到中文","main":true,"n":30},
-    {"id":"C-lab-0ms","version":"5","path":"丙","source":"latin","target":"zh","host":"lab","state":"刚打过拉丁字母","delay":0,"direction":"拉丁到中文","factors":["delay"],"n":30},
-    {"id":"C-lab-50ms","version":"5","path":"丙","source":"latin","target":"zh","host":"lab","state":"刚打过拉丁字母","delay":50,"direction":"拉丁到中文","factors":["delay"],"n":30},
-    {"id":"C-lab-500ms","version":"5","path":"丙","source":"latin","target":"zh","host":"lab","state":"刚打过拉丁字母","delay":500,"direction":"拉丁到中文","factors":["delay"],"n":30},
-    {"id":"C-lab-fresh","version":"5","path":"丙","source":"latin","target":"zh","host":"lab","state":"没打过","delay":200,"direction":"拉丁到中文","factors":["state"],"n":30},
-    {"id":"C-lab-english-mode","version":"5","path":"丙","source":"latin","target":"zh","host":"lab","state":"输入法停在内部英文模式","delay":200,"direction":"拉丁到中文","factors":["state"],"n":30},
-    {"id":"C-lab-zh-latin","version":"5","path":"丙","source":"zh","target":"latin","host":"lab","state":"刚打过拉丁字母","delay":200,"direction":"中文到拉丁","factors":["direction"],"n":30},
-    {"id":"C-lab-latin-ja","version":"5","path":"丙","source":"latin","target":"ja","host":"lab","state":"刚打过拉丁字母","delay":200,"direction":"拉丁到日文","factors":["direction"],"n":30},
-    {"id":"C-lab-latin-ru","version":"5","path":"丙","source":"latin","target":"ru","host":"lab","state":"刚打过拉丁字母","delay":200,"direction":"拉丁到俄文","factors":["direction"],"n":30}
+    {"id":"A-lab","version":"6","path":"甲","source":"latin","target":"zh","host":"lab","state":"刚打过拉丁字母","delay":200,"direction":"拉丁到中文","main":true,"n":30},
+    {"id":"B-lab","version":"6","path":"乙","source":"latin","target":"zh","host":"lab","state":"刚打过拉丁字母","delay":200,"direction":"拉丁到中文","main":true,"n":30},
+    {"id":"C-lab","version":"6","path":"丙","source":"latin","target":"zh","host":"lab","state":"刚打过拉丁字母","delay":200,"direction":"拉丁到中文","main":true,"factors":["delay","state","direction"],"n":30},
+    {"id":"A-notepad","version":"6","path":"甲","source":"latin","target":"zh","host":"notepad","state":"刚打过拉丁字母","delay":200,"direction":"拉丁到中文","main":true,"n":30},
+    {"id":"B-notepad","version":"6","path":"乙","source":"latin","target":"zh","host":"notepad","state":"刚打过拉丁字母","delay":200,"direction":"拉丁到中文","main":true,"n":30},
+    {"id":"C-notepad","version":"6","path":"丙","source":"latin","target":"zh","host":"notepad","state":"刚打过拉丁字母","delay":200,"direction":"拉丁到中文","main":true,"n":30},
+    {"id":"A-chromium","version":"6","path":"甲","source":"latin","target":"zh","host":"chromium","state":"刚打过拉丁字母","delay":200,"direction":"拉丁到中文","main":true,"n":30},
+    {"id":"B-chromium","version":"6","path":"乙","source":"latin","target":"zh","host":"chromium","state":"刚打过拉丁字母","delay":200,"direction":"拉丁到中文","main":true,"n":30},
+    {"id":"C-chromium","version":"6","path":"丙","source":"latin","target":"zh","host":"chromium","state":"刚打过拉丁字母","delay":200,"direction":"拉丁到中文","main":true,"n":30},
+    {"id":"A-vscode","version":"6","path":"甲","source":"latin","target":"zh","host":"vscode","state":"刚打过拉丁字母","delay":200,"direction":"拉丁到中文","main":true,"n":30},
+    {"id":"B-vscode","version":"6","path":"乙","source":"latin","target":"zh","host":"vscode","state":"刚打过拉丁字母","delay":200,"direction":"拉丁到中文","main":true,"n":30},
+    {"id":"C-vscode","version":"6","path":"丙","source":"latin","target":"zh","host":"vscode","state":"刚打过拉丁字母","delay":200,"direction":"拉丁到中文","main":true,"n":30},
+    {"id":"A-terminal","version":"6","path":"甲","source":"latin","target":"zh","host":"terminal","state":"刚打过拉丁字母","delay":200,"direction":"拉丁到中文","main":true,"n":30},
+    {"id":"B-terminal","version":"6","path":"乙","source":"latin","target":"zh","host":"terminal","state":"刚打过拉丁字母","delay":200,"direction":"拉丁到中文","main":true,"n":30},
+    {"id":"C-terminal","version":"6","path":"丙","source":"latin","target":"zh","host":"terminal","state":"刚打过拉丁字母","delay":200,"direction":"拉丁到中文","main":true,"n":30},
+    {"id":"C-lab-0ms","version":"6","path":"丙","source":"latin","target":"zh","host":"lab","state":"刚打过拉丁字母","delay":0,"direction":"拉丁到中文","factors":["delay"],"n":30},
+    {"id":"C-lab-50ms","version":"6","path":"丙","source":"latin","target":"zh","host":"lab","state":"刚打过拉丁字母","delay":50,"direction":"拉丁到中文","factors":["delay"],"n":30},
+    {"id":"C-lab-500ms","version":"6","path":"丙","source":"latin","target":"zh","host":"lab","state":"刚打过拉丁字母","delay":500,"direction":"拉丁到中文","factors":["delay"],"n":30},
+    {"id":"C-lab-fresh","version":"6","path":"丙","source":"latin","target":"zh","host":"lab","state":"没打过","delay":200,"direction":"拉丁到中文","factors":["state"],"n":30},
+    {"id":"C-lab-english-mode","version":"6","path":"丙","source":"latin","target":"zh","host":"lab","state":"输入法停在内部英文模式","delay":200,"direction":"拉丁到中文","factors":["state"],"n":30},
+    {"id":"C-lab-zh-latin","version":"6","path":"丙","source":"zh","target":"latin","host":"lab","state":"刚打过拉丁字母","delay":200,"direction":"中文到拉丁","factors":["direction"],"n":30},
+    {"id":"C-lab-latin-ja","version":"6","path":"丙","source":"latin","target":"ja","host":"lab","state":"刚打过拉丁字母","delay":200,"direction":"拉丁到日文","factors":["direction"],"n":30},
+    {"id":"C-lab-latin-ru","version":"6","path":"丙","source":"latin","target":"ru","host":"lab","state":"刚打过拉丁字母","delay":200,"direction":"拉丁到俄文","factors":["direction"],"n":30}
   ]
 }
 ```

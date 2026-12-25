@@ -111,6 +111,12 @@ mod tests {
         // Three in a row among thirty happen by accident in 0.7% of all orders, two in 6.7%.
         assert_eq!(clustering(&order("PPPPPPPPPPFFFPPPPPPPPPPPPPPPPP")).result, ClusterResult::Clustered);
         assert_eq!(clustering(&order("PPPPPPPPPPFFPPPPPPPPPPPPPPPPPP")).result, ClusterResult::NoPattern);
+        // 4.85% and 5.04%.
+        let two_blocks = "P".repeat(8) + "FF" + &"P".repeat(8) + "FF" + &"P".repeat(8);
+        let three_blocks = "P".repeat(6) + "FF" + &"P".repeat(6) + "FF" + &"P".repeat(6) + "FF" + &"P".repeat(5);
+        let chance = |text: &str| (clustering(&order(text)).result, clustering(&order(text)).chance);
+        assert_eq!(chance(&two_blocks), (ClusterResult::Clustered, Some("0.0485".into())));
+        assert_eq!(chance(&three_blocks), (ClusterResult::NoPattern, Some("0.0504".into())));
     }
 
     #[test]

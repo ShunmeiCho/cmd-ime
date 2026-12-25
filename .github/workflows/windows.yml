@@ -118,6 +118,26 @@ jobs:
           "exit codes $first and $LASTEXITCODE"
           exit $first + $LASTEXITCODE
 
+      # An input method forgets its internal mode when it is left. A run that begins in the English mode of
+      # one has to end there, and the next run is the witness.
+      - name: Begin in the English mode of an input method
+        if: ${{ !cancelled() }}
+        run: |
+          $pinyin = '0804:{81d4e9c9-1d3b-41bc-9e6c-4b40bf79e35e}{fa550b04-5ad7-411f-a5ac-ca038ec515d7}'
+          $english = @{ open = $false; conversion = 0; sentence = 8 }
+          @{ source = $pinyin; modes = @{ $pinyin = $english } } | ConvertTo-Json | Set-Content $env:TEMP/cmdime-before-run.json
+          ./lab.exe restore --protocol windows/lab/PROTOCOL.md
+          "exit code $LASTEXITCODE"
+          $found = foreach ($attempts in 'trial/english-1', 'trial/english-2') {
+            $words = -split "run --machine runner --minutes 1 --cell A-lab --protocol windows/lab/PROTOCOL.md --selftests trial --attempts $attempts"
+            ./lab.exe @words | Out-Host
+            $before = Get-Content $attempts/*.log | ConvertFrom-Json | Where-Object kind -eq before
+            "$($before.source) open: $($before.modes.$pinyin.open) conversion: $($before.modes.$pinyin.conversion)"
+          }
+          $found
+          $wrong = $found | Where-Object { $_ -notlike "$pinyin open: False *" }
+          exit [int]($found.Count -ne 2 -or $wrong.Count -gt 0)
+
       # Exit code 4: it noticed, stopped and put the input source back.
       - name: Somebody moves the mouse
         if: ${{ !cancelled() }}
@@ -138,7 +158,9 @@ jobs:
           $left = Get-Process lab, notepad, msedge, Code, WindowsTerminal -ErrorAction Ignore |
             Where-Object { $_.Path -notlike "$env:ProgramFiles\WindowsApps\*" }
           $left | Group-Object Name -NoElement
-          exit $left.Count
+          $not_put_back = Test-Path $env:TEMP/cmdime-before-run.json
+          "input state still to be put back: $not_put_back"
+          exit $left.Count + [int]$not_put_back
 
       - name: Report
         if: ${{ !cancelled() }}

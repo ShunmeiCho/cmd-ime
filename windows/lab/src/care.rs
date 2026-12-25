@@ -3,10 +3,13 @@
 
 use std::collections::BTreeMap;
 use std::fs;
+use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
+
+use crate::files;
 
 type Point = (i32, i32);
 
@@ -91,6 +94,47 @@ impl RunFolder {
 
     pub fn remove(&self) -> std::io::Result<()> {
         if self.made_here { fs::remove_dir_all(&self.path) } else { Ok(()) }
+    }
+}
+
+/// The file with the input state from before a run, there from the first switch until the state has been
+/// put back. There is one for all runs, wherever their data goes, so that none can take what an earlier
+/// one left behind for the state of the user.
+pub struct Kept(PathBuf);
+
+impl Kept {
+    pub fn new(folder: &Path) -> Kept {
+        Kept(folder.join("cmdime-before-run.json"))
+    }
+
+    /// What a run did not put back, if there is anything.
+    pub fn left(&self) -> Result<Option<Snapshot>, String> {
+        let text = match fs::read(&self.0) {
+            Err(error) if error.kind() == ErrorKind::NotFound => return Ok(None),
+            read => read.map_err(|error| error.to_string()),
+        };
+        let snapshot = text.and_then(|text| serde_json::from_slice(&text).map_err(|error| error.to_string()));
+        snapshot.map(Some).map_err(|error| format!("{}: {error}", self.0.display()))
+    }
+
+    /// Nothing may begin before that has been put back.
+    pub fn check(&self) -> Result<(), String> {
+        match self.left()? {
+            None => Ok(()),
+            Some(_) => Err("an earlier run did not put the input source back; lab restore does it".into()),
+        }
+    }
+
+    pub fn keep(&self, snapshot: &Snapshot) -> Result<(), String> {
+        files::replace(&self.0, &serde_json::to_vec_pretty(snapshot).map_err(|error| error.to_string())?)
+    }
+
+    /// The state was put back.
+    pub fn done(&self) -> Result<(), String> {
+        match fs::remove_file(&self.0) {
+            Err(error) if error.kind() != ErrorKind::NotFound => Err(format!("{}: {error}", self.0.display())),
+            _ => Ok(()),
+        }
     }
 }
 

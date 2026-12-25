@@ -2,6 +2,7 @@
 
 use std::fs::{self, OpenOptions};
 use std::io::Write;
+use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
@@ -11,18 +12,21 @@ use super::bench::Machine;
 use super::selftest::{SentinelJob, calibrate, sentinel};
 use super::session::{interactive, tool_elevated};
 use super::windows_on_screen::wait;
-use super::{EXIT_HUMAN, EXIT_NOT_RESTORED};
+use super::{EXIT_HUMAN, EXIT_NOT_RESTORED, say};
 use crate::batch::{self, Blocked, Calibrations, Choice, Ended, Identity, Journal, Plan, plan};
 use crate::calibration::{EXIT_FOCUS, Ends, SelfTest, SentinelKind, Wanted, calibrated, wanted};
-use crate::care::Snapshot;
+use crate::care::{Kept, Snapshot};
 use crate::clock::Stamp;
 use crate::engine::Desk;
+use crate::judge::Calibrated;
+use crate::model::known;
 use crate::protocol::Protocol;
 use crate::{files, report};
 
 const COUNTDOWN_S: u32 = 5;
-/// No batch runs longer than this.
-pub const MAX_MINUTES: u32 = 60;
+/// No batch types longer than this. Starting and putting everything back takes a few minutes more, and
+/// nobody should have to leave the machine alone for more than an hour.
+pub const MAX_MINUTES: u32 = 55;
 
 fn exe_sha256() -> Result<String, String> {
     files::sha256(&std::env::current_exe().map_err(|error| error.to_string())?)
@@ -42,7 +46,7 @@ fn may_type() -> Result<(), String> {
 fn count_down(machine: &mut Machine) -> Result<(), Blocked> {
     machine.watch.arm()?;
     for left in (1..=COUNTDOWN_S).rev() {
-        eprintln!("typing starts in {left} s; press a key or move the mouse to stop it");
+        say(format!("typing starts in {left} s; press a key or move the mouse to stop it"));
         wait(Duration::from_secs(1));
         machine.guard().alone()?;
     }
@@ -53,60 +57,76 @@ fn count_down(machine: &mut Machine) -> Result<(), Blocked> {
 pub fn stopped(blocked: &Blocked) -> i32 {
     match blocked {
         Blocked::Unavailable(why) => {
-            eprintln!("{why}");
+            say(why);
             1
         }
         Blocked::Focus(why) => {
-            eprintln!("stopped, the focus was lost: {why}");
+            say(format!("stopped, the focus was lost: {why}"));
             EXIT_FOCUS
         }
         Blocked::Human(why) => {
-            eprintln!("stopped, somebody is at the machine: {why}");
+            say(format!("stopped, somebody is at the machine: {why}"));
             EXIT_HUMAN
         }
     }
 }
 
-/// Everything up to the first key: opens the machine, gives a person time to stop it, and records
-/// the input state. The error is the exit code.
-fn begin(protocol: &Protocol, folder: &Path) -> Result<(Machine, Snapshot), i32> {
-    let mut machine = Machine::open(protocol.clone(), None).map_err(|why| stopped(&why.into()))?;
-    let mut snapshot = match count_down(&mut machine).and_then(|()| machine.record_source()) {
+fn kept() -> Kept {
+    Kept::new(&std::env::temp_dir())
+}
+
+/// Gives a person time to stop it, records the input state, works, and puts the state back, however the
+/// work ends. The work says whether nothing disturbed it, and its exit code. Returns the exit code to
+/// end with, and whether the state is the one from before.
+fn session(
+    protocol: &Protocol,
+    work: impl FnOnce(&mut Machine, &Snapshot) -> (bool, i32),
+) -> (i32, Result<(), String>) {
+    let kept = kept();
+    let mut machine = match kept.check().and_then(|()| Machine::open(protocol.clone(), None)) {
+        Ok(machine) => machine,
+        Err(why) => return (stopped(&why.into()), Ok(())),
+    };
+    let recorded = count_down(&mut machine).and_then(|()| {
+        let snapshot = machine.record_source()?;
+        // On disk before anything is switched, so that a run that is killed can be undone.
+        kept.keep(&snapshot)?;
+        Ok(snapshot)
+    });
+    let mut snapshot = match recorded {
         Ok(snapshot) => snapshot,
         Err(blocked) => {
             // Nothing has been switched yet.
             machine.close(false);
-            return Err(stopped(&blocked));
+            return (stopped(&blocked), Ok(()));
         }
     };
-    if let Err(blocked) = record_modes(&mut machine, &mut snapshot, folder) {
-        let code = stopped(&blocked);
-        return Err(leave(machine, &snapshot, false, code).0);
-    }
-    Ok((machine, snapshot))
+    let whole = AssertUnwindSafe(|| {
+        let recorded = machine.record_modes(&mut snapshot).and_then(|()| Ok(kept.keep(&snapshot)?));
+        match recorded {
+            Ok(()) => work(&mut machine, &snapshot),
+            Err(blocked) => (false, stopped(&blocked)),
+        }
+    });
+    let (undisturbed, code) = catch_unwind(whole).unwrap_or((false, 1));
+    leave(machine, &snapshot, &kept, undisturbed, code)
 }
 
-/// The source is on disk before anything is switched, so that a run that is killed can be undone.
-fn record_modes(machine: &mut Machine, snapshot: &mut Snapshot, folder: &Path) -> Result<(), Blocked> {
-    keep_snapshot(folder, snapshot)?;
-    machine.record_modes(snapshot)?;
-    Ok(keep_snapshot(folder, snapshot)?)
-}
-
-/// Puts the input source back and closes what was opened. Returns the exit code to end with.
-fn leave(mut machine: Machine, snapshot: &Snapshot, undisturbed: bool, code: i32) -> (i32, Result<(), String>) {
-    let restored = machine.restore(snapshot);
+/// Puts the input source back and closes what was opened.
+fn leave(
+    mut machine: Machine,
+    snapshot: &Snapshot,
+    kept: &Kept,
+    undisturbed: bool,
+    code: i32,
+) -> (i32, Result<(), String>) {
+    let restored = machine.restore(snapshot).and_then(|()| kept.done());
     machine.close(undisturbed);
     if let Err(why) = &restored {
-        eprintln!("not restored: {why}");
+        say(format!("not put back, lab restore tries again: {why}"));
         return (EXIT_NOT_RESTORED, restored);
     }
     (code, restored)
-}
-
-fn keep_snapshot(folder: &Path, snapshot: &Snapshot) -> Result<(), String> {
-    let text = serde_json::to_vec_pretty(snapshot).map_err(|error| error.to_string())?;
-    files::replace(&folder.join("before-run.json"), &text)
 }
 
 pub struct SelfTestOptions {
@@ -143,16 +163,18 @@ pub fn self_test(options: &SelfTestOptions) -> Result<i32, String> {
         return Err(format!("this exe failed the {:?} focus test in {}; it needs a fix", failed.kind, failed.host));
     }
 
-    let (mut machine, snapshot) = match begin(&protocol, &options.folder) {
-        Ok(begun) => begun,
-        Err(code) => return Ok(code),
+    let work = |machine: &mut Machine, _: &Snapshot| match test_all(
+        machine,
+        &protocol,
+        &options.protocol,
+        tests,
+        &mut test,
+        &path,
+    ) {
+        Ok(all_passed) => (true, i32::from(!all_passed)),
+        Err(blocked) => (false, stopped(&blocked)),
     };
-    let result = test_all(&mut machine, &protocol, &options.protocol, tests, &mut test, &path);
-    let code = match &result {
-        Ok(all_passed) => i32::from(!all_passed),
-        Err(blocked) => stopped(blocked),
-    };
-    Ok(leave(machine, &snapshot, result.is_ok(), code).0)
+    Ok(session(&protocol, work).0)
 }
 
 /// Whether everything passed. What passed in an earlier run of the same exe is not done again. A
@@ -213,7 +235,7 @@ fn test_all(
                 Err(blocked) => return Err(blocked),
                 Ok(calibration) => {
                     let result = calibration.evaluate(protocol);
-                    println!("{name}: {}", result.as_ref().map_or_else(String::clone, |_| "passed".into()));
+                    println!("{name}: {}", outcome(&result));
                     all_passed &= result.is_ok();
                     test.calibrations.push(calibration);
                     store(test, path)?;
@@ -222,6 +244,14 @@ fn test_all(
         }
     }
     Ok(all_passed)
+}
+
+fn outcome(result: &Result<Calibrated, String>) -> String {
+    match result {
+        Err(why) => why.clone(),
+        Ok(Calibrated { target_state, .. }) if known(target_state, "mode").is_some() => "passed".into(),
+        Ok(_) => "passed; the internal mode of the target cannot be read".into(),
+    }
 }
 
 fn store(test: &SelfTest, path: &Path) -> Result<(), String> {
@@ -266,6 +296,7 @@ impl Journal for RawFiles {
 
 pub fn measure(options: &MeasureOptions) -> Result<i32, String> {
     may_type()?;
+    kept().check()?;
     let protocol = files::protocol(&options.protocol)?;
     options.choice.check(&protocol)?;
     let tests = files::self_tests(&options.selftests)?;
@@ -284,16 +315,20 @@ pub fn measure(options: &MeasureOptions) -> Result<i32, String> {
     if let Some(other) = summary.machine.as_ref().filter(|machine| **machine != options.machine) {
         return Err(format!("the attempts there were made on {other}"));
     }
-    let Plan { jobs, given_up } = plan(&protocol, &summary, &options.choice);
+    let Plan { jobs, given_up, waiting } = plan(&protocol, &summary, &options.choice);
     for job in &jobs {
         println!("{}: {} more", job.cell, job.missing);
     }
     for job in &given_up {
         println!("{}: given up, {} short", job.cell, job.missing);
     }
+    for (cell, what) in &waiting {
+        println!("{cell}: {what}");
+    }
+    let not_all = !given_up.is_empty() || !waiting.is_empty();
     if jobs.is_empty() {
-        println!("nothing is left to do");
-        return Ok(i32::from(!given_up.is_empty()));
+        println!("{}", if not_all { "nothing more can be done now" } else { "nothing is left to do" });
+        return Ok(i32::from(not_all));
     }
     let started = summary.cells.iter().any(|cell| cell.started > 0);
     if started && !options.resume {
@@ -330,34 +365,48 @@ pub fn measure(options: &MeasureOptions) -> Result<i32, String> {
         "version": protocol.version, "minutes": options.minutes, "expand": options.choice.expand,
         "jobs": jobs.iter().map(|job| json!({"cell": job.cell, "missing": job.missing})).collect::<Vec<_>>(),
     }))?;
-    let (mut machine, snapshot) = match begin(&protocol, &options.attempts) {
-        Ok(begun) => begun,
-        Err(code) => return Ok(code),
+    let mut how = "broken off".to_string();
+    let work = |machine: &mut Machine, snapshot: &Snapshot| {
+        let before =
+            json!({"kind": "before", "time": Stamp::now(), "source": snapshot.source, "modes": snapshot.modes});
+        if let Err(why) = journal.note(&before) {
+            return (false, stopped(&why.into()));
+        }
+        let deadline = machine.now().after(u64::from(options.minutes.min(MAX_MINUTES)) * 60_000_000);
+        let ended = batch::run(machine, &mut journal, &protocol, &calibrations, &jobs, &identity, deadline);
+        how = format!("{ended:?}");
+        let blocked = match ended {
+            Ended::Done | Ended::OutOfTime => return (true, i32::from(not_all)),
+            Ended::Incomplete(_) => return (true, 1),
+            Ended::Focus(why) => Blocked::Focus(why),
+            Ended::Human(why) => Blocked::Human(why),
+            Ended::Fault(why) => Blocked::Unavailable(why),
+        };
+        (false, stopped(&blocked))
     };
-    let deadline = machine.now().after(u64::from(options.minutes.min(MAX_MINUTES)) * 60_000_000);
-    let ended = batch::run(&mut machine, &mut journal, &protocol, &calibrations, &jobs, &identity, deadline);
-    let blocked = match &ended {
-        Ended::Done | Ended::OutOfTime | Ended::Incomplete(_) => None,
-        Ended::Focus(why) => Some(Blocked::Focus(why.clone())),
-        Ended::Human(why) => Some(Blocked::Human(why.clone())),
-        Ended::Fault(why) => Some(Blocked::Unavailable(why.clone())),
-    };
-    let short = matches!(ended, Ended::Incomplete(_)) || !given_up.is_empty();
-    let code = blocked.as_ref().map_or(i32::from(short), stopped);
-    println!("{ended:?}; raw attempts are in {}", journal.attempts.display());
-    let (code, restored) = leave(machine, &snapshot, blocked.is_none(), code);
-    journal.note(&json!({
-        "kind": "end", "time": Stamp::now(), "ended": format!("{ended:?}"), "exit": code,
+    let (code, restored) = session(&protocol, work);
+    say(format!("{how}; raw attempts are in {}", journal.attempts.display()));
+    let end = json!({
+        "kind": "end", "time": Stamp::now(), "ended": how, "exit": code,
         "restored": restored.is_ok(), "why": restored.err()
-    }))?;
-    Ok(code)
+    });
+    Ok(match journal.note(&end) {
+        Ok(()) => code,
+        Err(why) => {
+            say(why);
+            code.max(1)
+        }
+    })
 }
 
 /// Puts back what a run that was killed could not.
-pub fn restore(snapshot: &Path, protocol: &Path) -> Result<i32, String> {
-    let text = fs::read(snapshot).map_err(|error| error.to_string())?;
-    let snapshot: Snapshot = serde_json::from_slice(&text).map_err(|error| error.to_string())?;
+pub fn restore(protocol: &Path) -> Result<i32, String> {
+    let kept = kept();
+    let Some(snapshot) = kept.left()? else {
+        println!("nothing is left to put back");
+        return Ok(0);
+    };
     let mut machine = Machine::open(files::protocol(protocol)?, None)?;
     machine.watch.arm()?;
-    Ok(leave(machine, &snapshot, true, 0).0)
+    Ok(leave(machine, &snapshot, &kept, true, 0).0)
 }

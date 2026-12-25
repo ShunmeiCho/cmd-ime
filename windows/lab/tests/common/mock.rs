@@ -39,12 +39,16 @@ pub struct Mock {
     pub refused: bool,
     /// Keys do nothing while this source is active.
     pub deaf_to: Option<String>,
+    /// The baseline does nothing after a cell was entered for these times.
+    pub deaf_in: Vec<usize>,
     /// The keys after this switch get lost.
     pub lost_probe: Option<usize>,
     pub checks: usize,
     /// The focus is gone after so many checks.
     pub lose_focus_at: Option<usize>,
     pub thief: Thief,
+    /// The focus is gone for 50 ms from this time on, and then back.
+    pub away_from: Option<Stamp>,
     /// This question to the document gets no answer, and afterwards everything is as before.
     pub no_answer_at: Option<(usize, Unread)>,
     pub asked: usize,
@@ -148,6 +152,9 @@ impl Desk for Mock {
     }
     fn sleep_us(&mut self, us: u64) {
         self.now = self.now.after(us);
+        if self.away_from.is_some_and(|from| from <= self.now) && !self.log.contains(&Event::Lost) {
+            self.log.push(Event::Lost);
+        }
     }
     fn human(&mut self) -> Option<String> {
         self.asked_human += 1;
@@ -162,7 +169,8 @@ impl Desk for Mock {
     fn focus(&mut self, depth: Depth) -> Focus {
         assert_eq!(self.asked_human, self.checks + 1, "a person is looked for first");
         self.checks += 1;
-        let lost = self.lose_focus_at.is_some_and(|at| self.checks > at);
+        let away = self.away_from.is_some_and(|from| from <= self.now && self.now < from.after(50_000));
+        let lost = away || self.lose_focus_at.is_some_and(|at| self.checks > at);
         if lost && !self.log.contains(&Event::Lost) {
             self.log.push(Event::Lost);
         }

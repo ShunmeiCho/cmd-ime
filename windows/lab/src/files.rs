@@ -1,6 +1,7 @@
 //! Loads what the commands work on, and keeps the raw files readable.
 
-use std::fs;
+use std::fs::{self, File};
+use std::io::Write;
 use std::path::{Path, PathBuf};
 
 use serde_json::Value;
@@ -138,7 +139,10 @@ pub fn sha256(path: &Path) -> Result<String, String> {
 /// Writes a file so that a crash leaves either the old or the new one.
 pub fn replace(path: &Path, content: &[u8]) -> Result<(), String> {
     let next = path.with_extension("next");
-    fs::write(&next, content)
-        .and_then(|()| fs::rename(&next, path))
-        .map_err(|error| format!("{}: {error}", path.display()))
+    // On the disk before it takes the old one's name, or a power cut could leave an empty file.
+    let written = File::create(&next).and_then(|mut file| {
+        file.write_all(content)?;
+        file.sync_all()
+    });
+    written.and_then(|()| fs::rename(&next, path)).map_err(|error| format!("{}: {error}", path.display()))
 }

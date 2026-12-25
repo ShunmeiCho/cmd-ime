@@ -2,6 +2,8 @@
 //!
 //! The text alone decides whether the switch worked. What the system reported is kept beside it.
 
+use std::ops::RangeInclusive;
+
 use crate::model::{
     CallResult, FocusCheck, Judged, OffTarget, PERMISSION_NOT_ABOVE, PERMISSION_TARGET_ABOVE, Path, Raw, ReadBack,
     Reading, SourceKind, Start, StateResult, TextResult, known,
@@ -134,12 +136,12 @@ fn is_complete(raw: &Raw, expect: &Expect) -> bool {
     let keys = expect.pair.scan_codes();
     has_baseline
         && raw.permission.as_deref() == Some(PERMISSION_NOT_ABOVE)
-        && raw.returns.is_some()
+        && raw.returns.as_ref().is_some_and(|returns| calls(expect.path).contains(&returns.len()))
         && asked(&raw.pre, expect.target_kind)
         && asked(&raw.post, expect.target_kind)
         && raw.scancodes.as_ref() == Some(&keys)
         && raw.expected_events == Some(2 * keys.len() as u32)
-        && raw.injected_events.is_some()
+        && raw.injected_events == raw.expected_events
         && raw.submit_time.is_some()
         && raw.focus.as_ref().is_some_and(|checks| !checks.is_empty() && checks.iter().all(FocusCheck::is_complete))
         && raw.reads.is_some()
@@ -201,6 +203,16 @@ pub fn settled_text(raw: &Raw, settle: &Settle) -> Option<String> {
     let span = last.time.since(first.time);
     let waited = !text.is_empty() || last.time.since(submitted) >= u64::from(settle.timeout_ms) * 1000;
     (waited && count >= settle.same_reads && span >= u64::from(settle.span_ms) * 1000).then_some(text)
+}
+
+/// How many calls a path makes. The product may have decided not to make its one.
+fn calls(path: Path) -> RangeInclusive<usize> {
+    match path {
+        Path::Control | Path::Preset => 0..=0,
+        Path::Product => 0..=1,
+        Path::Message | Path::Profile | Path::Pretended => 1..=1,
+        Path::Both => 2..=2,
+    }
 }
 
 fn call_result(raw: &Raw, path: Path) -> CallResult {

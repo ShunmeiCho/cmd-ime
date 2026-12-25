@@ -15,6 +15,9 @@ impl Bench for Mock {
     fn enter(&mut self, host: &str, pair: Option<(&str, &str)>) -> Result<(), Blocked> {
         assert!(pair.is_some(), "the pair is named");
         self.entered += 1;
+        if !self.deaf_in.is_empty() {
+            self.deaf_to = self.deaf_in.contains(&self.entered).then(|| "latin".into());
+        }
         match self.shut.get(host) {
             Some(blocked) if self.entered > self.shut_after => Err(blocked.clone()),
             _ => Ok(()),
@@ -270,6 +273,19 @@ fn j04_time_that_is_up_does_not_hide_a_cell_that_was_left_behind() {
 }
 
 #[test]
+fn a_cell_whose_last_start_completes_it_was_not_left_behind() {
+    let mut json = common::protocol_json();
+    json["block"] = 1.into();
+    let protocol = Protocol::parse(&json.to_string()).unwrap();
+    // Nineteen bad ones, one that shows no language, a bad one, a good one: 2 and 20 starts for one.
+    let deaf_in = (1..20).chain([21]).collect();
+    let mut desk = Mock { source: "latin".into(), deaf_in, lost_probe: Some(1), ..Mock::default() };
+    let mut lines = Lines::default();
+    let ended = run(&mut desk, &mut lines, &protocol, &calibrations(&["lab"]), &[job("C-lab", 1)], &identity(), NEVER);
+    assert_eq!((ended, lines.started().len()), (Ended::Done, 22));
+}
+
+#[test]
 fn the_plan_asks_for_what_is_missing() {
     let protocol = protocol();
     let mut summary = empty_summary();
@@ -327,6 +343,35 @@ fn the_second_round_expands_failing_and_listed_cells_across_boots() {
     summary.cells[2].decidable = 90;
     summary.cells[2].no_reboot = Some(NoReboot { reference: "Q1".into(), answer: "no reboot".into() });
     assert!(plan(&protocol, &summary, &expand).contains(&expanded("C-lab", 10)), "there will be no other boot");
+}
+
+#[test]
+fn j04_the_second_round_says_what_it_cannot_do_in_this_boot() {
+    let protocol = protocol();
+    let mut summary = empty_summary();
+    let waiting = |summary: &Summary, choice: &Choice| batch::plan(&protocol, summary, choice).waiting;
+    assert_eq!(waiting(&summary, &choice()), [], "the first round waits for nothing");
+    let expand = Choice { expand: true, ..choice() };
+    let of = |summary: &Summary, cell: &str| {
+        waiting(summary, &expand).into_iter().find(|(waiting, _)| waiting == cell).map(|(_, what)| what)
+    };
+    assert_eq!(of(&summary, "A-notepad").unwrap(), "starts of the machine needed after this one: 1");
+    (summary.cells[0].wide_n, summary.cells[0].decidable) = (28, 29);
+    assert_eq!(of(&summary, "A-lab").unwrap(), "the first round is 2 short; run it without --expand");
+    (summary.cells[0].wide_n, summary.cells[0].decidable) = (28, 38);
+    assert_eq!(of(&summary, "A-lab"), None, "it gets no more in the first round either");
+    (summary.cells[0].wide_n, summary.cells[0].decidable) = (30, 30);
+    assert_eq!(of(&summary, "A-lab"), None);
+
+    let cell = |id: &str| summary.cells.iter().position(|row| row.cell.id == id).unwrap();
+    let (notepad, yesterday) = (cell("A-notepad"), Stamp(-86_400_000_000));
+    summary.cells[notepad].boots = vec![BootCount { boot: yesterday, decidable: 29 }];
+    assert!(of(&summary, "A-notepad").is_some(), "one short of a full boot");
+    summary.cells[notepad].boots[0].decidable = 30;
+    assert_eq!(of(&summary, "A-notepad"), None, "this boot is the last one");
+    summary.cells[notepad].boots.clear();
+    summary.cells[notepad].no_reboot = Some(NoReboot { reference: "Q1".into(), answer: "no reboot".into() });
+    assert_eq!(of(&summary, "A-notepad"), None, "there will be no other boot");
 }
 
 #[test]

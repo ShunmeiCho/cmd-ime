@@ -91,12 +91,27 @@ Before every key the controller compares what has the focus with the one documen
    handle of its own, so step 2 already answers this there and step 4 is left out.
 
 Every key goes through all of them, the first one of the probe included. Step 4 asks another program and
-can take milliseconds, so while waiting only steps 1 to 3 are repeated. One difference ends the batch
-before another key is sent, and so does an application that does not come to the front between two
-attempts (`batch.rs` `Blocked`). A read asks for the focused field too. When that is another one, or the
-browser's window shows another page, the batch ends there and then, although the next check might find
-everything in its place again (`engine.rs` `Unread`). The down and up of a key are one injection, so no key
-stays down.
+takes milliseconds, so while waiting only steps 1 to 3 are repeated, and before a key they are done once
+more after it. One difference ends the batch before another key is sent, and so does an application that
+does not come to the front between two attempts (`batch.rs` `Blocked`). While a program is being opened its
+new window has to stay in front all the time (`apps.rs` `Guard::wait_for`), and from then on the tool never
+fetches it back between two attempts: it looks first whether it is still there (`bench.rs` `in_front`). A
+read asks for the focused field too. When that is another one, or the browser's window shows another page,
+the batch ends there and then, although the next check might find everything in its place again (`engine.rs`
+`Unread`). Everything else that keeps a document from being read, a file that cannot be opened or a window
+that gives no answer, says nothing about the focus; that read has failed, and the next key has a check of
+its own. The down and up of a key are one injection, so no key stays down.
+
+**What is left between the look and the key** cannot be taken away from outside, because Windows has no call
+that types only if a certain window is in front. In the rehearsal of version 4 half of the looks had ended 1
+µs or less before the key was sent, and none more than 0.2 ms; for the 4230 keys of the probes that was 2.4
+ms altogether. The answer of step 4 is older, about 4 ms as a rule and 0.1 s at worst, but in that time only
+the field inside the same window can go unnoticed. A window that comes to the front in such a moment gets
+one key, whichever is next: a letter, Space, Enter, Esc, Shift, or in Notepad one of the two shortcuts.
+Enter may press a button there. It is one key and no more, since the next one has its own look, which ends
+the batch and says so in the record. What keeps it from happening is that nobody uses the machine, that
+nothing is typed for longer than an hour, and that the first run with keys on a machine is watched by its
+owner.
 
 **Whose window it is** is settled before anything in it is read (`windows_on_screen.rs`). Every document has
 a name that nothing else on the machine has. The tool looks at the windows that were not there before and
@@ -163,19 +178,25 @@ Windows 11 may be either.
 Before anything is switched, the active input source is read in the test window, which knows its identity,
 and looked up among the installed ones. When it has none or cannot be found again, nothing begins (`care.rs`
 `before`): a layout and the text services on it share one HKL, so the HKL would only allow a guess. Putting
-it back is checked by the same identity (`bench.rs` `is_active`). It is written to `before-run.json` first.
-Then each input method of the protocol is selected for a moment and its internal mode added to the file
-(`bench.rs` `record_source`, `record_modes`). An input method reports its mode late after it is selected, so
-a mode is read, and put back, only once it has not moved for a second. One that cannot be read, or still
-moves after five seconds, ends the run before the first key (`settled_mode`).
+it back is checked by the same identity (`bench.rs` `is_active`). When it is an input method, its internal
+mode is read right then, because it is forgotten as soon as another source is selected (`bench.rs`
+`record_source`). Then every other input method of the protocol is selected for a moment and its mode read
+too (`record_modes`). An input method reports its mode late after it is selected, so a mode is read, and put
+back, only once it has not moved for a second. One that cannot be read, or still moves after five seconds,
+ends the run before the first key (`settled_mode`).
+
+All this is written to one file, `cmdime-before-run.json` in the folder for temporary files, before the
+first switch, and the file is deleted once everything is back (`care.rs` `Kept`). While it is there, no run
+begins: what a run that was killed left behind must not be taken for the state of the user. `lab restore`
+puts that back and deletes the file. The log of the batch keeps a copy.
 
 Windows can keep [an input source for every window][perwindow]. Nobody could then put back what the other
 windows had, so with that setting nothing begins either (`bench.rs` `open`).
 
-When a run ends, for whatever reason, it puts source and modes back, reads them again and says so when
-that failed (exit code 5). That types nothing, but it keeps a window of its own in front for some
-seconds, also after a person took over. If that window cannot come to the front, only the source is put
-back, and the exit code is 5. `lab restore` does the same for a run that was killed.
+When a run ends, for whatever reason, a fault of the tool included, it puts the modes back and then the
+source with its own mode, reads them again and says so when that failed (exit code 5; `run.rs` `session`).
+That types nothing, but it keeps a window of its own in front for some seconds, also after a person took
+over. If that window cannot come to the front, only the source is put back, and the exit code is 5.
 
 Test documents and profiles lie in one new temporary folder. Only the process that made it deletes it; the
 one that is interrupted in the self test is a guest there (`care.rs` `RunFolder`). A window is asked to
@@ -198,7 +219,7 @@ another machine does not count, so the one of a rehearsal cannot let anything be
 A command that was asked for something it cannot find, a host, a pair or a cell, refuses to begin, and so
 does one that is given an option of another command (`cli.rs` `options`). One that ends with cells still
 short says so with exit code 1, unless only the time was up. A cell that was skipped or given up counts as
-short in any case (`batch.rs` `left_behind`).
+short in any case (`batch.rs` `left_behind`), and so does one that waits for another boot (`waits_for`).
 
 Two boot times less than two minutes apart are one boot, because the value moves when the clock is
 corrected. With Fast Startup, "Shut down" does not start the count again; "Restart" does.
@@ -226,8 +247,16 @@ used. It answered these questions for that machine, and the self test asks them 
   text over while the next attempt typed its baseline. The first attempt then reads 没出字, or 无效 where the
   baseline was what came late, and the second 无效. Neither passes for a result of the switch.
 
+The tests drive no line of `src/win`. What is known about that part comes from the rehearsal and from
+reading it. The rehearsal machine is a server, so nothing is known yet about the machine the tool was
+written for.
+
 Still open:
 
+- how long the look before a key takes there, and how long the moment after it is; the records of the first
+  run will say;
+- whether the internal mode of an input method belongs to the whole session or to each window. The one that
+  is put back is the one a new window of the tool gets;
 - the Notepad of Windows 11, which has tabs and another text control. Without the two shortcuts, after a
   run that was disturbed, it may keep the test document as a tab for the next time; and its button to
   give up a text is only known from its name for programs;

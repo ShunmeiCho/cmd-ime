@@ -406,6 +406,20 @@ fn bad_attempts_in_a_row_are_counted_from_the_end() {
 }
 
 #[test]
+fn j04_a_cell_that_was_given_up_says_so_even_when_the_run_could_not() {
+    let reason = |bad: usize, notes: &[&str]| {
+        let counts = Counts { started: bad as u32, ended: bad as u32, ..Counts::default() };
+        let notes = notes.iter().map(|note| note.to_string()).collect::<Vec<_>>();
+        summary_of(counts, &rows(bad, Invalid, CallOk, Target), &notes).reason.unwrap()
+    };
+    assert_eq!(reason(19, &[]), "not collected yet");
+    assert_eq!(reason(20, &[]), "stopped after 20 invalid or undecided attempts in a row");
+    let said = "stopped after 20 invalid or undecided attempts in a row, 30 short";
+    assert_eq!(reason(20, &[said]), said);
+    assert_eq!(reason(20, &["it was not there"]), format!("it was not there; {}", reason(20, &[])));
+}
+
+#[test]
 fn j05_a_cell_whose_counts_do_not_add_up_is_refused() {
     let protocol = protocol();
     let outcomes = rows(3, Correct, CallOk, Target);

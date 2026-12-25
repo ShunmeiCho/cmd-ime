@@ -146,6 +146,15 @@ impl Calibration {
         if !same {
             return Err("the self test typed another probe or read it another way".into());
         }
+        // A verdict that does not follow from its raw fields counts in a group that needs not pass, too.
+        let others = [
+            (&self.unsubmitted, without_commit_key(pair)),
+            (&self.latin_mode, pair.clone()),
+            (&self.without_first_key, without_first_key(pair)),
+        ];
+        for (group, typed) in others {
+            group.as_ref().map(|group| group.judged(protocol, Path::Preset, &self.host, &typed)).transpose()?;
+        }
         let unswitched = self.unswitched.judged(protocol, Path::Pretended, &self.host, pair)?;
         let old = unswitched.iter().filter(|judged| judged.text == TextResult::Old && judged.counts_as_wide()).count();
         if unswitched.len() != GROUP || old != GROUP {
@@ -206,7 +215,7 @@ impl Calibration {
             let mode = trial.raw.pre.as_ref().and_then(|state| known(state, "mode"));
             mode.is_some_and(|mode| mode != native)
         });
-        Ok(!group.trials.is_empty() && typed_latin && moved)
+        Ok(group.trials.len() == SMALL_GROUP && typed_latin && moved)
     }
 
     fn leak_tail(&self, protocol: &Protocol, pair: &Pair) -> Option<String> {
@@ -287,21 +296,24 @@ pub fn calibrated<'a>(
 ) -> Result<(&'a Calibration, Calibrated), String> {
     let of_this = |test: &&SelfTest| test.machine == machine && test.lab.eq_ignore_ascii_case(lab) && test.interactive;
     let tests = || selftests.iter().filter(of_this);
-    let sentinels = || tests().flat_map(|test| &test.sentinels).filter(|sentinel| sentinel.time < before);
+    let sentinels = || tests().flat_map(|test| &test.sentinels);
+    // At any time: an exe that types without the focus is not to be trusted with what it did before.
     if let Some(failed) = sentinels().find(|sentinel| !sentinel.passed()) {
         let (kind, host) = (failed.kind, &failed.host);
         return Err(format!("the {kind:?} focus test failed in {host}; nothing may be measured with this exe"));
     }
     for kind in [SentinelKind::OtherWindow, SentinelKind::SameApp] {
-        if !sentinels().any(|sentinel| sentinel.kind == kind && sentinel.host == host) {
+        if !sentinels().any(|sentinel| sentinel.kind == kind && sentinel.host == host && sentinel.time < before) {
             return Err(format!("no {kind:?} focus test of this exe passed in {host} on {machine} beforehand"));
         }
     }
     let mut why = "no self test of this exe, host and pair finished on this machine beforehand".to_string();
     let mut found: Option<(&Calibration, Calibrated)> = None;
     for calibration in tests().flat_map(|test| &test.calibrations) {
-        let groups = [Some(&calibration.unswitched), Some(&calibration.preset), calibration.unsubmitted.as_ref()];
-        let finished = groups.into_iter().flatten().map(|group| group.completed).max().unwrap_or(before);
+        let always = [&calibration.unswitched, &calibration.preset];
+        let others = [&calibration.unsubmitted, &calibration.latin_mode, &calibration.without_first_key];
+        let groups = always.into_iter().chain(others.into_iter().flatten());
+        let finished = groups.map(|group| group.completed).max().unwrap_or(before);
         let asked = (calibration.host.as_str(), calibration.source.as_str(), calibration.target.as_str())
             == (host, source, target)
             && id.is_none_or(|id| calibration.id == id);

@@ -32,18 +32,12 @@ pub struct Commit {
     pub evidence: String,
 }
 
-/// Why the test document cannot be asked.
+/// Why the test document cannot be asked. Nothing turns into one of the two by itself.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Unread {
     /// Something else turned out to have the focus, even if only for that moment.
     Focus(String),
     Failed(String),
-}
-
-impl From<String> for Unread {
-    fn from(why: String) -> Unread {
-        Unread::Failed(why)
-    }
 }
 
 pub trait Desk {

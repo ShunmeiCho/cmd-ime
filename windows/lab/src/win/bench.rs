@@ -15,7 +15,7 @@ use super::sources::{ACTIVATE_FLAGS, Profile, Sources, hkl_text, layout_of, post
 use super::uia::Uia;
 use super::watch::Watch;
 use super::windows_on_screen::{Before, bring_to_front, foreground, owner, wait, wait_for};
-use super::{apps, input, pump_messages};
+use super::{apps, input, pump_messages, say};
 use crate::batch::{Bench, Blocked};
 use crate::care::Snapshot;
 use crate::clock::Stamp;
@@ -32,6 +32,8 @@ pub struct Machine {
     place: Place,
     documents: BTreeMap<String, Document>,
     host: String,
+    /// The document shown last should still have the focus: the tool has not given it away itself.
+    pub in_front: bool,
     /// The time of day when the machine was opened. It goes on by the clock that is never set.
     began: (Stamp, Instant),
     /// Called with the number of keys pressed so far.
@@ -60,6 +62,7 @@ impl Machine {
             place: folder.map_or_else(Place::new, Place::borrow)?,
             documents: BTreeMap::new(),
             host: String::new(),
+            in_front: false,
             began: (Stamp::now(), Instant::now()),
             on_press: None,
             pressed: 0,
@@ -101,11 +104,18 @@ impl Machine {
     }
 
     fn show(&mut self, host: &str) -> Result<(), Blocked> {
+        self.in_front = false;
         self.open_document(host)?;
         self.host = host.into();
         let top = self.document()?.top;
         bring_to_front(top).map_err(Blocked::Focus)?;
         wait(Duration::from_millis(300));
+        self.focused()?;
+        self.in_front = true;
+        Ok(())
+    }
+
+    fn focused(&mut self) -> Result<(), Blocked> {
         self.focus(Depth::Full).problem.map_or(Ok(()), |why| Err(Blocked::Focus(why)))
     }
 
@@ -132,20 +142,27 @@ impl Machine {
         same_layout && same_source
     }
 
-    /// Reads which input source is active and makes sure that it could be put back. Switches nothing.
+    /// Reads which input source is active, with the internal mode of an input method, and makes sure that
+    /// it could be put back. Switches nothing: an input method forgets its mode when it is left.
     pub fn record_source(&mut self) -> Result<Snapshot, Blocked> {
         self.enter(OWN, None)?;
         wait(Duration::from_millis(500));
         let (now, _) = self.state();
-        let snapshot = Snapshot { source: known(&now, "tsf").map(str::to_string), modes: BTreeMap::new() };
-        self.source_before(&snapshot)?;
+        let mut snapshot = Snapshot { source: known(&now, "tsf").map(str::to_string), modes: BTreeMap::new() };
+        let active = self.source_before(&snapshot)?;
+        if active.is_tip {
+            snapshot.modes.insert(active.id, self.settled_mode()?);
+        }
         Ok(snapshot)
     }
 
-    /// Adds the internal mode of every text service that will be used. Selects each of them for a
+    /// Adds the internal mode of every other text service that will be used. Selects each of them for a
     /// moment. One whose mode cannot be read could not be put back, and ends it.
     pub fn record_modes(&mut self, snapshot: &mut Snapshot) -> Result<(), Blocked> {
         for profile in self.services_in_use() {
+            if snapshot.modes.contains_key(&profile.id) {
+                continue;
+            }
             self.guard().alone()?;
             self.select_profile(&profile)?;
             let mode = self.settled_mode()?;
@@ -163,9 +180,13 @@ impl Machine {
         snapshot.before(&self.profiles, |profile| &profile.id).cloned()
     }
 
+    /// Selects the source again and gives it the mode it had, which it forgot when it was left.
     fn back_to(&mut self, snapshot: &Snapshot) -> Result<(), String> {
         let profile = self.source_before(snapshot)?;
-        self.select_profile(&profile)
+        match snapshot.modes.get(&profile.id) {
+            Some(mode) => self.put_mode_back(&profile.id, mode),
+            None => self.select_profile(&profile),
+        }
     }
 
     /// Puts modes and input source back, whoever is at the machine. Nothing is typed for it, but the
@@ -175,8 +196,10 @@ impl Machine {
             self.back_from_behind(snapshot)?;
             return Err(format!("the internal modes were not looked at: {why}"));
         }
-        let modes = snapshot.modes.iter().map(|(id, mode)| self.put_mode_back(id, mode)).collect::<Vec<_>>();
-        // The source is put back even when a mode was not.
+        let before = snapshot.source.as_ref();
+        let others = snapshot.modes.iter().filter(|(id, _)| Some(*id) != before);
+        let modes = others.map(|(id, mode)| self.put_mode_back(id, mode)).collect::<Vec<_>>();
+        // Last, and even when a mode was not put back.
         let source = self.back_to(snapshot);
         let errors = modes.into_iter().chain([source]).filter_map(Result::err).collect::<Vec<_>>();
         if errors.is_empty() { Ok(()) } else { Err(errors.join("; ")) }
@@ -223,11 +246,11 @@ impl Machine {
     pub fn close(mut self, undisturbed: bool) {
         for (_, document) in std::mem::take(&mut self.documents) {
             if let Err(left) = document.close(&mut self.guard(), undisturbed) {
-                eprintln!("{left}");
+                say(left);
             }
         }
         if let Err(left) = self.place.remove() {
-            eprintln!("{left}");
+            say(left);
         }
     }
 
@@ -342,12 +365,13 @@ impl Desk for Machine {
     }
 
     fn read(&mut self) -> Result<String, Unread> {
-        let document = self.documents.get_mut(&self.host).ok_or_else(|| "no test document is open".to_string())?;
-        document.read(&self.uia)
+        // Nothing was asked. The check before the next key finds the same and stops the run.
+        let none = || Unread::Failed("no test document is open".into());
+        self.documents.get_mut(&self.host).ok_or_else(none)?.read(&self.uia)
     }
 
     fn commit(&mut self) -> Result<Option<Commit>, Unread> {
-        let said = self.document()?.commit()?;
+        let said = self.document().map_err(Unread::Failed)?.commit()?;
         Ok(said.map(|(confirmed, evidence)| Commit { confirmed, evidence: evidence.into() }))
     }
 
@@ -365,6 +389,10 @@ impl Bench for Machine {
         self.guard().alone()?;
         for source in pair.iter().flat_map(|(source, target)| [source, target]) {
             self.profile(source)?;
+        }
+        // Whatever took the focus since the last attempt is not pushed aside.
+        if self.in_front {
+            self.focused()?;
         }
         self.show(host)
     }

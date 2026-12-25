@@ -2,6 +2,7 @@ mod common;
 
 use common::mock::{Event, Mock, Thief};
 use common::{pinyin_pair, protocol};
+use lab::clock::Stamp;
 use lab::engine::{Depth, Halt, Trial, Unread, attempt, series};
 use lab::judge::{Expect, judge};
 use lab::model::{Path, Raw, Start, TextResult};
@@ -109,6 +110,46 @@ fn j03_a_focus_that_was_away_only_while_the_document_was_asked_ends_the_run_too(
 }
 
 #[test]
+fn j03_a_focus_that_was_away_for_a_moment_ends_the_run_whenever_that_was() {
+    let protocol = protocol();
+    for silent in [false, true] {
+        for (path, start) in starts() {
+            let desk = Mock { source: "latin".into(), silent, ..Mock::default() };
+            let trial = trial(&protocol, path, start);
+            let mut whole = desk.clone();
+            attempt(&mut whole, &protocol, &trial).expect("nothing interferes");
+            for from in (0..whole.now.0 as u64 - 10_000).step_by(7_000) {
+                let mut desk = Mock { away_from: Some(Stamp(0).after(from)), ..desk.clone() };
+                let halted = attempt(&mut desk, &protocol, &trial);
+                let what = format!("{path:?} {start:?} away from {from} us: {:?}", desk.log);
+                assert!(matches!(&halted, Err(Halt::Focus(..))), "it went on: {what}");
+                let lost = desk.log.iter().position(|event| *event == Event::Lost).unwrap();
+                assert_eq!(desk.presses_after(lost), 0, "{what}");
+            }
+        }
+    }
+}
+
+#[test]
+fn j03_the_field_itself_is_looked_at_before_the_first_step_the_switch_and_the_end() {
+    let protocol = protocol();
+    for (mut desk, trial) in situations(&protocol) {
+        let raw = attempt(&mut desk, &protocol, &trial).unwrap();
+        let depths = desk.log.iter().filter_map(|event| match event {
+            Event::Check(_, depth) => Some(*depth),
+            _ => None,
+        });
+        let depths = depths.collect::<Vec<_>>();
+        let checks = raw.focus.unwrap();
+        assert_eq!(checks.len(), depths.len());
+        for (check, depth) in checks.iter().zip(depths) {
+            let step = check.step.as_deref().unwrap();
+            assert!(depth == Depth::Full || !["start", "switch", "end"].contains(&step), "{step}: {depth:?}");
+        }
+    }
+}
+
+#[test]
 fn j03_every_key_has_a_full_focus_check_of_its_own() {
     let protocol = protocol();
     for (mut desk, trial) in situations(&protocol) {
@@ -154,6 +195,18 @@ fn what_is_still_being_composed_does_not_run_into_the_next_attempt() {
     let raw = attempt(&mut desk, &protocol, &trial).unwrap();
     assert_eq!((raw.stable, raw.committed), (Some(true), Some(false)));
     assert_eq!(desk.composing, "");
+}
+
+#[test]
+fn what_a_failed_baseline_still_composes_does_not_run_into_the_next_attempt() {
+    let mut json = common::protocol_json();
+    json["sources"]["zh"]["baseline_keys"].as_array_mut().unwrap().pop();
+    let protocol = Protocol::parse(&json.to_string()).unwrap();
+    let back = protocol.pair("zh", "latin").unwrap().clone();
+    let trial = Trial { pair: &back, ..trial(&protocol, Path::Both, Start::Typed) };
+    let mut desk = Mock::default();
+    let raw = attempt(&mut desk, &protocol, &trial).unwrap();
+    assert_eq!((raw.returns, desk.composing.as_str()), (Some(Vec::new()), ""), "nothing was switched");
 }
 
 #[test]

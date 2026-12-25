@@ -173,7 +173,13 @@ pub fn summarise(protocol: &Protocol, cell: &Cell, collected: Collected) -> Resu
     let boot_shortfall = protocol.expand.min_boots.saturating_sub(full_boots);
     let short_of_boots = expanded && !decidable.is_empty() && boot_shortfall > 0;
     let short = shortfall > 0 || (short_of_boots && no_reboot.is_none());
-    let reason = if notes.is_empty() { "not collected yet".to_string() } else { notes.join("; ") };
+    let bad_in_a_row = bad_in_a_row(&ordered, lost);
+    let mut reasons = notes.to_vec();
+    // The run may have ended with the attempt that made it too many, before it could say so.
+    if bad_in_a_row >= protocol.stop_after_bad && !notes.iter().any(|note| note.contains(GIVEN_UP)) {
+        reasons.push(given_up(bad_in_a_row));
+    }
+    let reason = if reasons.is_empty() { "not collected yet".to_string() } else { reasons.join("; ") };
 
     let row = |rows: &[&Outcome], blocked: Option<&str>| Scope::new(rows, blocked, protocol);
     let (in_wide, in_strict) = (row(&wide, blocked), row(&strict, strict_blocked));
@@ -201,7 +207,7 @@ pub fn summarise(protocol: &Protocol, cell: &Cell, collected: Collected) -> Resu
         reason: short.then_some(reason),
         no_reboot: no_reboot.filter(|_| short_of_boots).cloned(),
         boots,
-        bad_in_a_row: bad_in_a_row(&ordered, lost),
+        bad_in_a_row,
         off_target: tally(
             [OffTarget::Old, OffTarget::Third, OffTarget::Mode],
             decidable.iter().filter_map(|row| row.off_target),
@@ -213,6 +219,13 @@ pub fn summarise(protocol: &Protocol, cell: &Cell, collected: Collected) -> Resu
         strict_upper_bound: in_strict.upper_bound,
         notes: notes.to_vec(),
     })
+}
+
+const GIVEN_UP: &str = "invalid or undecided attempts in a row";
+
+/// Why a cell gets no more attempts.
+pub fn given_up(bad_in_a_row: u32) -> String {
+    format!("stopped after {bad_in_a_row} {GIVEN_UP}")
 }
 
 fn failed(row: &Outcome) -> bool {
@@ -317,7 +330,9 @@ pub fn build(protocol: &Protocol, intake: &Intake, selftests: &[SelfTest]) -> Re
             Err(error) => errors.push(format!("{}: {error}", start.attempt)),
         }
     }
-    for (version, id) in intake.counts.keys().chain(intake.notes.keys()) {
+    // A remark about a version that nothing was measured with explains nothing here.
+    let known = |key: &&CellKey| protocol.version(&key.0).is_some();
+    for (version, id) in intake.counts.keys().chain(intake.notes.keys().filter(known)) {
         if protocol.version(version).and_then(|protocol| protocol.cell(id)).is_none() {
             errors.push(format!("protocol {version} has no cell {id}"));
         }

@@ -15,6 +15,9 @@ pub mod uia;
 pub mod watch;
 pub mod windows_on_screen;
 
+use std::fmt::Display;
+use std::io::Write;
+
 use windows::Win32::Foundation::HWND;
 use windows::Win32::System::Com::{COINIT_APARTMENTTHREADED, CoInitializeEx};
 use windows::Win32::UI::WindowsAndMessaging::{
@@ -25,6 +28,12 @@ use windows::Win32::UI::WindowsAndMessaging::{
 pub const EXIT_HUMAN: i32 = 4;
 /// Exit code when the input source or a mode could not be put back.
 pub const EXIT_NOT_RESTORED: i32 = 5;
+
+/// Says something to whoever started the tool. That nobody can hear it, because the output was closed or
+/// the disk is full, must not keep anything from being put back.
+pub fn say(text: impl Display) {
+    let _ = writeln!(std::io::stderr(), "{text}");
+}
 
 pub fn wide(text: &str) -> Vec<u16> {
     text.encode_utf16().chain(Some(0)).collect()

@@ -21,7 +21,7 @@ use super::windows_on_screen::{
     Before, bring_to_front, child_of, close, dialog_of, exists, focused_control, foreground, text_of_control, title_of,
     wait, wait_for, window_titled,
 };
-use super::{handle, input, registry, sink};
+use super::{handle, input, registry, say, sink};
 use crate::batch::Blocked;
 use crate::care::{Held, RUN, RunFolder};
 use crate::clock::Stamp;
@@ -105,10 +105,17 @@ impl Guard<'_> {
         why.map_or(Ok(()), |why| Err(Blocked::Human(why)))
     }
 
-    /// Polls until the closure returns something or somebody is at the machine.
-    fn wait_for<T>(&mut self, limit: Duration, mut ready: impl FnMut(&Uia) -> Option<T>) -> Result<Option<T>, Blocked> {
+    /// Polls until the closure returns something. It ends early when somebody is at the machine or
+    /// this window is no longer in front, if only for a moment.
+    fn wait_for<T>(
+        &mut self,
+        top: HWND,
+        limit: Duration,
+        mut ready: impl FnMut(&Uia) -> Option<T>,
+    ) -> Result<Option<T>, Blocked> {
         let found = wait_for(limit, || match self.alone() {
-            Ok(()) => ready(self.uia).map(Ok),
+            Ok(()) if foreground() == top => ready(self.uia).map(Ok),
+            Ok(()) => Some(Err(Blocked::Focus("another window came to the front".into()))),
             Err(blocked) => Some(Err(blocked)),
         });
         found.transpose()
@@ -175,7 +182,7 @@ impl Document {
         let text = if role == Role::Main { FIRST_TEXT } else { DECOY_TEXT };
         if let Err(blocked) = document.settle(text, guard) {
             if let Err(left) = document.close(guard, false) {
-                eprintln!("{left}");
+                say(left);
             }
             return Err(blocked);
         }
@@ -227,10 +234,10 @@ impl Document {
     fn settle(&mut self, text: &str, guard: &mut Guard) -> Result<(), Blocked> {
         guard.alone()?;
         bring_to_front(self.top).map_err(Blocked::Focus)?;
-        wait(Duration::from_millis(1500));
+        guard.wait_for(self.top, Duration::from_millis(1500), |_| None::<()>)?;
         if let Reader::Element(..) = self.reader {
             self.reader = guard
-                .wait_for(Duration::from_secs(15), |uia| self.find_text(text, uia))?
+                .wait_for(self.top, Duration::from_secs(15), |uia| self.find_text(text, uia))?
                 .ok_or_else(|| self.lacks("its text field cannot be read back"))?;
         }
         self.control = focused_control(self.top).ok_or_else(|| self.lacks("no control in its window has the focus"))?;
@@ -262,7 +269,7 @@ impl Document {
     /// accessibility tree only when they are asked for it replace the first answer.
     fn lasting_field(&self, guard: &mut Guard) -> Result<Option<Vec<i32>>, Blocked> {
         let (mut last, mut since) = (None, Instant::now());
-        guard.wait_for(Duration::from_secs(20), |uia| {
+        guard.wait_for(self.top, Duration::from_secs(20), |uia| {
             let now = self.focused_element(uia).and_then(|element| runtime_id(&element));
             if now != last {
                 (last, since) = (now, Instant::now());
@@ -274,7 +281,7 @@ impl Document {
     /// Which pattern reads the text the file was written with, and what it adds at the end. Nothing is
     /// read before it is clear that the element belongs to this window.
     fn find_text(&self, text: &str, uia: &Uia) -> Option<Reader> {
-        if foreground() != self.top || !self.shows_it() {
+        if !self.shows_it() {
             return None;
         }
         let element = self.focused_element(uia)?;
@@ -292,17 +299,22 @@ impl Document {
     /// window has a single field, which its handle tells from everything else; in the other programs
     /// one control may hold many fields.
     pub fn focus(&self, uia: &Uia, depth: Depth) -> Focus {
+        let seen = self.glance(None);
+        if depth == Depth::Quick || self.element.is_none() || seen.problem.is_some() {
+            return seen;
+        }
+        // The other program takes milliseconds to answer, so what can be seen at once is seen after it.
+        let field = self.field(uia).is_some();
+        self.glance(Some(field))
+    }
+
+    fn glance(&self, field: Option<bool>) -> Focus {
         let window = foreground();
         let control = focused_control(window);
         let shows_it = window == self.top && self.shows_it();
-        let held = Held {
-            window: window == self.top,
-            control: control == Some(self.control),
-            document: shows_it,
-            field: None,
-        };
-        let look = depth == Depth::Full && self.element.is_some() && held.problem().is_none();
-        let problem = Held { field: look.then(|| self.field(uia).is_some()), ..held }.problem();
+        let held =
+            Held { window: window == self.top, control: control == Some(self.control), document: shows_it, field };
+        let problem = held.problem();
         let number = |hwnd: HWND| format!("0x{:x}", handle(hwnd));
         Focus {
             window: number(window),
@@ -352,18 +364,22 @@ impl Document {
 
     /// The whole document.
     pub fn read(&mut self, uia: &Uia) -> Result<String, Unread> {
-        let text = match &mut self.reader {
-            Reader::Own(own) => own.read(),
-            Reader::Edit(control) => text_of_control(*control).ok_or_else(|| "the window did not answer".into()),
-            Reader::File(path) | Reader::Sink(path) => fs::read_to_string(path).map_err(|error| error.to_string()),
+        match &mut self.reader {
+            Reader::Own(own) => own.read().map_err(Unread::Failed),
+            Reader::Edit(control) => {
+                text_of_control(*control).ok_or_else(|| Unread::Failed("the window did not answer".into()))
+            }
+            Reader::File(path) | Reader::Sink(path) => {
+                fs::read_to_string(path).map_err(|error| Unread::Failed(error.to_string()))
+            }
             Reader::Element(pattern, excess) => {
                 let (pattern, excess) = (*pattern, excess.clone());
                 let field = self.field(uia).ok_or_else(|| Unread::Focus("another field has the focus".into()))?;
                 read_element(&field, pattern)
                     .map(|text| text.strip_suffix(excess.as_str()).map(str::to_string).unwrap_or(text))
+                    .map_err(Unread::Failed)
             }
-        };
-        Ok(text?)
+        }
     }
 
     /// Whether the text is no longer being composed, and what says so. None when the application

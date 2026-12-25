@@ -11,7 +11,7 @@ fn options(command: &str) -> Option<(&'static [&'static str], &'static [&'static
             &["--machine", "--protocol", "--selftests", "--attempts", "--group", "--host", "--cell", "--minutes"],
             &["--expand", "--resume"],
         ),
-        "restore" => (&["--snapshot", "--protocol"], &[]),
+        "restore" => (&["--protocol"], &[]),
         "interrupted" => (&["--protocol", "--host", "--pair", "--dir", "--second"], &[]),
         _ => return None,
     })
@@ -31,7 +31,9 @@ impl Args {
         let mut args = args.into_iter();
         while let Some(arg) = args.next() {
             if with_value.contains(&arg.as_str()) {
-                let value = args.next().ok_or_else(|| format!("{arg} needs a value"))?;
+                // An option in place of the value was meant as an option, and would be lost.
+                let value = args.next().filter(|value| !value.trim().is_empty() && !value.starts_with("--"));
+                let value = value.ok_or_else(|| format!("{arg} needs a value"))?;
                 parsed.values.push((arg, value));
             } else if switches.contains(&arg.as_str()) {
                 parsed.switches.push(arg);

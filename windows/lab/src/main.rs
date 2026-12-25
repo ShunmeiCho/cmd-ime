@@ -14,7 +14,7 @@ lab env      [--out FILE]          looks at the machine; types nothing and switc
 lab selftest --machine NAME --protocol FILE --folder FOLDER [--host NAMES] [--pair NAMES]
 lab run      --machine NAME --protocol FILE --selftests FOLDER --attempts FOLDER [--group NAMES]
              [--host NAMES] [--cell NAMES] [--expand] [--minutes N] [--resume]
-lab restore  --protocol FILE --snapshot FILE
+lab restore  --protocol FILE        puts back the input source that a run left behind when it broke off
 
 NAMES are separated by commas. A pair is written source>target. The groups are main (the default),
 delay, state, direction and extra. Attempts count only with a self test of the same machine.
@@ -184,7 +184,7 @@ mod windows_commands {
                 self_test(&options).map_err(Failure::Work)
             }
             "run" => measure(&measure_options(&args)?).map_err(Failure::Work),
-            "restore" => restore(&path(&args, "--snapshot")?, &path(&args, "--protocol")?).map_err(Failure::Work),
+            "restore" => restore(&path(&args, "--protocol")?).map_err(Failure::Work),
             "interrupted" => {
                 let job = SentinelJob {
                     protocol: path(&args, "--protocol")?,
