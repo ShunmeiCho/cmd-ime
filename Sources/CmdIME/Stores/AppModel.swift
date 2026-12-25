@@ -470,6 +470,7 @@ final class AppModel: ObservableObject {
         refreshCurrentRole()
         indicatorOccasions.update()
         sourceChangeObserver = InputSourceChangeObserver { [weak self] in
+            self?.switcher.sourcesChanged()
             Task { await self?.refreshSources() }
         }
         // The coordinator names its retained settings window "CmdIME". Observe

@@ -32,6 +32,8 @@ public final class InputSourceSwitcher: @unchecked Sendable {
     private let queue: SwitchQueue
     private var resolvedSources: [InputRole: InputSourceInfo] = [:]
     private var sourceSnapshot: [InputSourceInfo]?
+    /// Sources came or went since the snapshot was taken.
+    private var isSnapshotOld = false
     /// Slots a switch was confirmed to, most recent first; a Toggle reads it.
     private(set) var recentSlots: [InputRole] = []
     /// When the last posted Kana key has had time to take effect.
@@ -100,14 +102,27 @@ public final class InputSourceSwitcher: @unchecked Sendable {
     /// in-process enumeration for every later resolution until the next snapshot.
     public func updateConfig(_ config: SwitcherConfig, sources: [InputSourceInfo]) {
         sourceSnapshot = sources
+        isSnapshotOld = false
         updateConfig(config)
+    }
+
+    /// The system told of a change, and a snapshot of it is on its way. It can come late or not at all.
+    public func sourcesChanged() {
+        isSnapshotOld = true
+    }
+
+    /// A listener that starts before that snapshot lists the sources itself: this process sees one that was
+    /// added, though it can go on seeing one that was removed.
+    func listenerWillStart() {
+        if isSnapshotOld { sourceSnapshot = nil }
+        refreshResolvedSources()
     }
 
     private func currentSources() throws -> [InputSourceInfo] {
         try sourceSnapshot ?? inputSources.listInputSources()
     }
 
-    func refreshResolvedSources() {
+    private func refreshResolvedSources() {
         do {
             resolvedSources = InputSourceMatcher.bestMatches(sources: try currentSources(), config: config)
         } catch {
