@@ -187,6 +187,7 @@ extension RecordMemory {
             pageRead(run, browser: true, reading: reading, seen: decomposed, seenPID: 101, moment: AppMemoryContext())
             save(recording, "manual", run, start: start, extra: ["case": "a page read whose seen app is decomposed, the browser in front composed"])
         }
+        recordMoreComposedApps(recording, memory)
     }
 
     /// A source a password field forced away from, which comes back with its id written the other way: once
@@ -215,6 +216,89 @@ extension RecordMemory {
             appActivated(run, app: Self.editor, seen: nil, isRegular: true, moment: AppMemoryContext())
             save(recording, "manual", run, start: start,
                  extra: ["case": "forced away by a password field composed, the restore lands decomposed"])
+        }
+    }
+
+    /// Six more, added after the fifth recording, each meant to reach one comparison of ids in 95edfae (named in a
+    /// comment above it). Composed is U+00E9, decomposed is e and U+0301.
+    private func recordMoreComposedApps(_ recording: Recording, _ memory: AppActivationSettings) {
+        let composed = "com.example.caf\u{00E9}", decomposed = "com.example.cafe\u{0301}"
+        let quiet = AppMemoryContext()
+        // AppMemory.swift:570; with memory per app on, the memory would give the same answer
+        do {
+            let forgetful = AppActivationSettings(restoresAfterPasswordField: true, slotIDs: memory.slotIDs, launcherSlot: .english)
+            let (run, start) = beginPanel(forgetful, front: composed)
+            run.current = Self.abc
+            sourceChanged(run, Self.pinyin, moment: quiet)
+            appActivated(run, app: Self.raycast, seen: nil, isRegular: true, moment: quiet, panelChangedAfter: 1)
+            switchConfirmed(run, Self.abc, moment: AppMemoryContext(isOwnSwitchPending: true, isRestorePending: true))
+            appActivated(run, app: decomposed, seen: nil, isRegular: true, moment: quiet)
+            save(recording, "manual", run, start: start,
+                 extra: ["case": "the app under the panel composed before the panel opens, decomposed after it closes; no memory per app"])
+        }
+        // AppMemory.swift:451, the app already in front
+        do {
+            let ruled = AppActivationSettings(remembersPerApp: true, rules: [AppRule(appID: composed, target: .slot(.english))],
+                                              restoresAfterPasswordField: true, slotIDs: memory.slotIDs, launcherSlot: .english)
+            let (run, start) = beginPanel(ruled, front: Self.editor)
+            run.current = Self.hiragana
+            appActivated(run, app: composed, seen: nil, isRegular: true, moment: quiet)
+            sourceChanged(run, Self.pinyin, moment: quiet)
+            appActivated(run, app: decomposed, seen: nil, isRegular: true, moment: quiet)
+            save(recording, "manual", run, start: start,
+                 extra: ["case": "an app with a rule for the English slot comes to the front composed, then is noticed again decomposed"])
+        }
+        recordMoreComposedSources(recording, memory)
+    }
+
+    private func recordMoreComposedSources(_ recording: Recording, _ memory: AppActivationSettings) {
+        let composed = "com.example.input.caf\u{00E9}", decomposed = "com.example.input.cafe\u{0301}"
+        let quiet = AppMemoryContext()
+        let secure = AppMemoryContext(isSecureInputInFrontmostApp: true)
+        // AppMemory.swift:397
+        do {
+            let (run, start) = beginPanel(memory, front: Self.editor)
+            run.current = Self.pinyin
+            sourceChanged(run, Self.abc, moment: quiet)
+            sourceChanged(run, composed, moment: secure)
+            run.current = decomposed
+            secureInputEnded(run, moment: quiet)
+            save(recording, "manual", run, start: start,
+                 extra: ["case": "a password field puts its source in composed over ABC; current decomposed when the field ends"])
+        }
+        // AppMemory.swift:598-600
+        do {
+            let (run, start) = beginPanel(memory, front: Self.editor)
+            run.current = Self.abc
+            sourceChanged(run, decomposed, moment: quiet)
+            sourceChanged(run, composed, moment: secure)
+            secureInputEnded(run, moment: quiet)
+            save(recording, "manual", run, start: start,
+                 extra: ["case": "the user's source decomposed; under secure input the same source is reported composed"])
+        }
+        // AppMemory.swift:507
+        do {
+            let (run, start) = beginPanel(memory, front: Self.editor)
+            run.current = Self.abc
+            sourceChanged(run, decomposed, moment: quiet)
+            appActivated(run, app: Self.chat, seen: nil, isRegular: true, moment: quiet)
+            sourceChanged(run, composed, moment: quiet)
+            appActivated(run, app: Self.editor, seen: nil, isRegular: true, moment: quiet)
+            save(recording, "manual", run, start: start,
+                 extra: ["case": "the editor remembers its source decomposed; the source as it comes back composed"])
+        }
+        // AppMemory.swift:318, in a browser waiting for its first page read, so that the generation shows a choice
+        do {
+            let browsing = AppActivationSettings(remembersPerApp: true, restoresAfterPasswordField: true, slotIDs: memory.slotIDs,
+                                                 websiteRules: [WebsiteRule(domain: "example.com", target: .slot(.chinese))],
+                                                 launcherSlot: .english)
+            let (run, start) = beginPanel(browsing, front: Self.editor)
+            run.current = Self.abc
+            appActivated(run, app: Self.chrome, seen: nil, isRegular: true, moment: quiet)
+            sourceChanged(run, composed, moment: quiet)
+            sourceChanged(run, decomposed, moment: quiet)
+            save(recording, "manual", run, start: start,
+                 extra: ["case": "in a browser waiting for its first page read, a source chosen composed, then the same source reported decomposed"])
         }
     }
 }

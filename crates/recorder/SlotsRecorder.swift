@@ -324,13 +324,14 @@ final class RecordSlots: XCTestCase {
         recording.add(kind, "slots.remove", obj(["config": input, "slot": .string(slot)]), answer)
     }
 
-    private func recordRestore(_ recording: Recording, _ kind: String, _ config: SwitcherConfig, _ removed: RemovedSlot) {
+    func recordRestore(_ recording: Recording, _ kind: String, _ config: SwitcherConfig, _ removed: RemovedSlot,
+                       extra: [String: J] = [:]) {
         let (config, input) = MadeUp.trip(config)
         let answer = attempt {
             let (result, skipped) = try config.restoringSlot(removed)
             return ok(obj(["config": J.encoded(result), "skipped": .array(skipped.map(entryJSON))]))
         }
-        recording.add(kind, "slots.restore", obj(["config": input, "removed": removedJSON(removed)]), answer)
+        recording.add(kind, "slots.restore", obj(["config": input, "removed": removedJSON(removed)]), answer, extra: extra)
     }
 
     // MARK: Random matching

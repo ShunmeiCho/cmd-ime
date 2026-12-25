@@ -12,6 +12,8 @@ final class RecordGesture: XCTestCase {
     /// The second random set, whose plans also drop waiting taps.
     private static let dropSeed: UInt64 = 0x4452_4F50_5741_4954
     private static let dropCases = 200
+    /// Cuts in the second set, by the same numbering and with the same check as `cuts`.
+    private static let dropCuts: [Int: (kept: Int, of: Int)] = [2186: (10, 17)]
     /// Random cases that would run into two of the core's intended changes, by number: how many steps
     /// are kept, and of how many. Each stops before the second change shows, so that a case that comes
     /// out differently does so for one reason.
@@ -68,7 +70,7 @@ final class RecordGesture: XCTestCase {
     }
 
     /// The second random set: plans that also drop waiting taps, from a seed of their own so that the first
-    /// set keeps its plans. Never cut.
+    /// set keeps its plans. Cut like the first set, from `dropCuts`.
     private func recordDropPlans(_ recording: Recording, wanted: Int) -> (tally: [String: Int], refused: Int) {
         var random = Random(seed: Self.dropSeed)
         var tally: [String: Int] = [:]
@@ -76,11 +78,18 @@ final class RecordGesture: XCTestCase {
         var made = 0
         while made < wanted {
             var planner = Planner(random: random, drops: true)
-            let (plan, gaps) = planner.plan()
+            var (plan, gaps) = planner.plan()
             random = planner.random
-            guard let outcome = GestureRun.outcome(of: plan) else {
+            guard var outcome = GestureRun.outcome(of: plan) else {
                 refused += 1
                 continue
+            }
+            if let cut = Self.dropCuts[recording.count(of: "random") + 1] {
+                precondition(plan.steps.count == cut.of, "the plans have changed, so the cuts no longer fit")
+                plan.steps.removeLast(cut.of - cut.kept)
+                gaps.removeLast(cut.of - cut.kept)
+                guard let short = GestureRun.outcome(of: plan) else { preconditionFailure("a shortened plan was refused") }
+                outcome = short
             }
             outcome.counts.forEach { tally[$0.key, default: 0] += $0.value }
             recording.add("random", "gesture.replay", outcome.input, ok(outcome.answers),

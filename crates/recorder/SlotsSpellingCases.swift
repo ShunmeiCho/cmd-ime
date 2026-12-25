@@ -19,6 +19,7 @@ extension RecordSlots {
         recordAuxiliaryWords(recording)
         recordLanguages(recording)
         recordAssigned(recording)
+        recordMoreComposedIDs(recording)
     }
 
     private func recordOnePerID(_ recording: Recording) {
@@ -114,5 +115,97 @@ extension RecordSlots {
         }
         recording.add("manual", "slots.status", obj(["config": input, "slot": "chinese", "sources": sourcesJSON]), ok(.string(status)),
                       extra: ["case": label])
+    }
+}
+
+/// Nine more, added after the fifth recording, each meant to reach one comparison of ids in 95edfae (named
+/// in a comment above it). Composed is U+00E9, decomposed is e and U+0301.
+extension RecordSlots {
+    private static func pinned(_ id: String, language: String? = nil) -> RoleInputSourcePreference {
+        RoleInputSourcePreference(preferredIDs: [id], fallbackLanguage: language)
+    }
+
+    /// The default config with some slots' preferences replaced, through a JSON round trip.
+    private func spelled(_ preferences: [String: RoleInputSourcePreference]) -> (SwitcherConfig, J) {
+        var config = SwitcherConfig.default
+        preferences.forEach { config.inputSources[$0.key] = $0.value }
+        return MadeUp.trip(config)
+    }
+
+    func recordMoreComposedIDs(_ recording: Recording) {
+        let composed = Self.cafe(Self.composedID)
+        let abc = InputSourceInfo(id: GestureWorld.abc, localizedName: "ABC", languages: ["en"], isSelectCapable: true)
+        let listed = [abc, Self.cafe(Self.decomposedID)]
+        // SlotSourceAssignment.swift:40
+        let (byName, byNameInput) = spelled(["japanese": RoleInputSourcePreference(nameContains: ["Cafe"])])
+        recording.add("manual", "slots.usage", obj(["config": byNameInput, "source": J.encoded(composed), "sources": J.encoded(listed)]),
+                      ok(usageJSON(byName.sourceUsage(of: composed, among: listed))),
+                      extra: ["case": "the source asked about composed; the listed one, which the Japanese slot finds by name, decomposed"])
+        // SlotSourceAssignment.swift:51
+        let (plain, plainInput) = spelled([:])
+        recording.add("manual", "slots.selection",
+                      obj(["config": plainInput, "source": J.encoded(composed), "slot": "japanese", "sources": J.encoded(listed)]),
+                      ok(selectionJSON(plain.inputSourceSelection(composed, for: .japanese, sources: listed))),
+                      extra: ["case": "the source chosen for the Japanese slot composed, the listed one decomposed"])
+        recordComposedSwaps(recording, listed: listed, abc: abc.id)
+        recordComposedRestore(recording)
+        recordComposedClaims(recording)
+    }
+
+    private func recordComposedSwaps(_ recording: Recording, listed: [InputSourceInfo], abc: String) {
+        let swaps: [(preferences: [String: RoleInputSourcePreference], first: String, second: String, label: String)] = [
+            // SlotSourceAssignment.swift:99
+            (["chinese": Self.pinned(Self.composedID), "japanese": Self.pinned(Self.decomposedID)], "chinese", "japanese",
+             "the Chinese slot's id composed, the Japanese slot's decomposed"),
+            // SlotSourceAssignment.swift:102
+            (["chinese": Self.pinned(Self.composedID), "english": Self.pinned(Self.decomposedID), "japanese": Self.pinned(abc)],
+             "english", "japanese", "the English slot's id decomposed; the Chinese slot, outside the swap, holds it composed"),
+            // SlotSourceAssignment.swift:106
+            (["chinese": Self.pinned(Self.composedID, language: "de"), "japanese": Self.pinned(abc, language: "ja")],
+             "chinese", "japanese", "the Chinese slot's id composed with fallback language de, the listed source decomposed with language fr"),
+        ]
+        for swap in swaps {
+            let (back, input) = spelled(swap.preferences)
+            recording.add("manual", "slots.swap",
+                          obj(["config": input, "first": .string(swap.first), "second": .string(swap.second), "sources": J.encoded(listed)]),
+                          edit { try back.swappingInputSources(between: InputRole(rawValue: swap.first), and: InputRole(rawValue: swap.second),
+                                                               sources: listed) },
+                          extra: ["case": .string(swap.label)])
+        }
+    }
+
+    /// SwitchSlots.swift:356
+    private func recordComposedRestore(_ recording: Recording) {
+        let (start, _) = spelled(["chinese": Self.pinned(Self.composedID)])
+        let receipt = try! start.removingSlotWithReceipt(.chinese)
+        let assigned = try! receipt.config.assigningInputSource(Self.cafe(Self.decomposedID), to: .japanese)
+        recordRestore(recording, "manual", assigned, receipt.removed,
+                      extra: ["case": "the Chinese slot removed with its id composed; the source given to the Japanese slot meanwhile decomposed"])
+    }
+
+    private func recordComposedClaims(_ recording: Recording) {
+        // Models.swift:529 and on, the source looked up by id
+        let (rules, rulesInput) = spelled(["chinese": RoleInputSourcePreference(preferredIDs: [Self.composedID], languagePrefixes: ["zh"]),
+                                           "japanese": RoleInputSourcePreference(nameContains: ["Cafe"])])
+        let named = [Self.cafe(Self.decomposedID)]
+        var sanitized = rules
+        sanitized.sanitizePreferredIDs(using: named)
+        recording.add("manual", "match.sanitize", obj(["config": rulesInput, "sources": J.encoded(named)]),
+                      ok(obj(["config": J.encoded(sanitized)])),
+                      extra: ["case": "the Chinese slot's id composed, with a language rule; the source decomposed, claimed by the Japanese slot's name"])
+        // SwitchSlots.swift:214
+        let german = InputSourceInfo(id: Self.decomposedID, localizedName: "Cafe", languages: ["de"], isSelectCapable: true)
+        let pair = [Self.cafe(Self.composedID), german]
+        let (fallback, fallbackInput) = spelled(["chinese": Self.pinned(Self.composedID),
+                                                 "japanese": RoleInputSourcePreference(fallbackLanguage: "de")])
+        recording.add("manual", "slots.duplicates", obj(["config": fallbackInput, "slot": "chinese", "sources": J.encoded(pair)]),
+                      ok(list(fallback.duplicateSlotIDs(for: .chinese, sources: pair).map(\.rawValue))),
+                      extra: ["case": "the Chinese slot finds the source composed (fr); the Japanese slot, by fallback language de, the one decomposed"])
+        // SwitchSlots.swift:205
+        let both = [Self.cafe(Self.composedID), Self.cafe(Self.decomposedID)]
+        let (one, oneInput) = spelled(["chinese": Self.pinned(Self.composedID)])
+        recording.add("manual", "slots.unassigned", obj(["config": oneInput, "sources": J.encoded(both)]),
+                      ok(ids(one.unassignedSources(from: both))),
+                      extra: ["case": "the Chinese slot's id composed; the sources, both fr, listed once composed and once decomposed"])
     }
 }
