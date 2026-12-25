@@ -71,14 +71,10 @@ fn nothing_changes_when_only_the_watched_clicks_and_scrolls_are_told() {
             }),
             _ => {
                 let is_click = draw(2) == 0;
-                let until = told_watched.watches_pointer_until(now);
-                if until.is_none() && told_watched.watches_pointer_until(0.0).is_some() {
-                    // Nobody hears it: see the_pointer_is_not_watched_for_a_key_held_too_long_to_be_tapped.
-                    too_late += 1;
-                    continue;
-                }
+                let is_watched = told_watched.watches_pointer_until(now).is_some();
+                too_late += usize::from(!is_watched && told_watched.watches_pointer_until(0.0).is_some());
                 told_all.pointer_used(is_click);
-                if until.is_some() {
+                if is_watched {
                     told_watched.pointer_used(is_click);
                     told += 1;
                 } else {
