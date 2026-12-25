@@ -96,53 +96,6 @@ public struct KeyTrigger: Codable, Equatable, Hashable, Sendable {
         KeyTrigger(kind: kind, keyCode: keyCode, keyName: keyName, modifiers: modifiers,
                    modifierSides: sides, gesture: gesture)
     }
-
-    private enum CodingKeys: String, CodingKey {
-        case kind
-        case gesture
-        case keyCode
-        case keyName
-        case modifiers
-        case modifierSides
-    }
-
-    private struct LenientModifierSide: Decodable {
-        let value: ModifierSide?
-
-        init(from decoder: Decoder) throws {
-            value = try? decoder.singleValueContainer().decode(ModifierSide.self)
-        }
-    }
-
-    public init(from decoder: Decoder) throws {
-        let container = try decoder.container(keyedBy: CodingKeys.self)
-        kind = try container.decode(TriggerKind.self, forKey: .kind)
-        gesture = try container.decodeIfPresent(TriggerGesture.self, forKey: .gesture) ?? .tap
-        keyCode = try container.decode(Int.self, forKey: .keyCode)
-        keyName = try container.decode(String.self, forKey: .keyName)
-        modifiers = try container.decode([Modifier].self, forKey: .modifiers)
-        let decodedSides = (try? container.decodeIfPresent([String: LenientModifierSide].self, forKey: .modifierSides)) ?? [:]
-        var sides: [Modifier: ModifierSide] = [:]
-        for (key, side) in decodedSides {
-            if let modifier = Modifier(rawValue: key), let value = side.value {
-                sides[modifier] = value
-            }
-        }
-        modifierSides = Self.validModifierSides(sides, kind: kind, modifiers: modifiers)
-    }
-
-    public func encode(to encoder: Encoder) throws {
-        var container = encoder.container(keyedBy: CodingKeys.self)
-        try container.encode(kind, forKey: .kind)
-        try container.encode(gesture, forKey: .gesture)
-        try container.encode(keyCode, forKey: .keyCode)
-        try container.encode(keyName, forKey: .keyName)
-        try container.encode(modifiers, forKey: .modifiers)
-        if !modifierSides.isEmpty {
-            let sides = Dictionary(uniqueKeysWithValues: modifierSides.map { ($0.key.rawValue, $0.value) })
-            try container.encode(sides, forKey: .modifierSides)
-        }
-    }
 }
 
 public enum BindingActionType: String, Codable, Sendable {
@@ -150,10 +103,9 @@ public enum BindingActionType: String, Codable, Sendable {
     case sendKey
     case disable
     /// Peek: show the bubble for the current input source without switching. A build from
-    /// before 0.12.0 does not know it and drops the binding through `LenientKeyBinding`.
+    /// before 0.12.0 does not know it and drops the binding.
     case showIndicator
-    /// Toggle: switch between the two slots in `roles`. A build from before it drops the binding
-    /// through `LenientKeyBinding`.
+    /// Toggle: switch between the two slots in `roles`. A build from before it drops the binding.
     case toggleSlots
 }
 
@@ -199,20 +151,6 @@ public struct BindingAction: Codable, Equatable, Sendable {
     public static let showIndicator = BindingAction(type: .showIndicator)
 }
 
-/// One entry of the bindings array, which this build may not understand.
-///
-/// A config written by a newer CmdIME can name an action this one has never heard of. Decoding
-/// the array strictly made that one binding cost the user every setting they had: the whole file
-/// failed to decode, was moved aside as corrupt, and the app came up with defaults. Losing the
-/// unreadable binding is the right price; losing the file is not.
-struct LenientKeyBinding: Decodable {
-    let binding: KeyBinding?
-
-    init(from decoder: Decoder) throws {
-        binding = try? KeyBinding(from: decoder)
-    }
-}
-
 public struct KeyBinding: Codable, Equatable, Sendable {
     public var trigger: KeyTrigger
     public var action: BindingAction
@@ -241,18 +179,6 @@ public struct RoleInputSourcePreference: Codable, Equatable, Sendable {
         self.languagePrefixes = languagePrefixes
         self.nameContains = nameContains
         self.fallbackLanguage = fallbackLanguage
-    }
-
-    private enum CodingKeys: String, CodingKey {
-        case preferredIDs, languagePrefixes, nameContains, fallbackLanguage
-    }
-
-    public init(from decoder: Decoder) throws {
-        let container = try decoder.container(keyedBy: CodingKeys.self)
-        preferredIDs = try container.decodeIfPresent([String].self, forKey: .preferredIDs) ?? []
-        languagePrefixes = try container.decodeIfPresent([String].self, forKey: .languagePrefixes) ?? []
-        nameContains = try container.decodeIfPresent([String].self, forKey: .nameContains) ?? []
-        fallbackLanguage = try container.decodeIfPresent(String.self, forKey: .fallbackLanguage)
     }
 }
 
@@ -325,7 +251,7 @@ public enum SwitchIndicatorContentStyle: String, Codable, CaseIterable, Identifi
     }
 }
 
-public struct SwitcherConfig: Codable, Equatable, Sendable {
+public struct SwitcherConfig: Equatable, Sendable {
     public static let currentVersion = 3
     /// One number decides the indicator's size. It used to be two that multiplied -
     /// a Size of small, medium or large and a Scale on top of it - which meant the
@@ -445,51 +371,6 @@ public struct SwitcherConfig: Codable, Equatable, Sendable {
         return min(max(value, minSwitchIndicatorSizeFactor), maxSwitchIndicatorSizeFactor)
     }
 
-    public static var `default`: SwitcherConfig {
-        SwitcherConfig(
-            bindings: [
-                KeyBinding(
-                    trigger: KeyTrigger(kind: .oneShotModifier, keyCode: 55, keyName: "left-command"),
-                    action: .switchInputSource(.english)
-                ),
-                KeyBinding(
-                    trigger: KeyTrigger(kind: .oneShotModifier, keyCode: 54, keyName: "right-command"),
-                    action: .switchInputSource(.chinese)
-                ),
-                KeyBinding(
-                    trigger: KeyTrigger(kind: .keyPress, keyCode: 38, keyName: "j", modifiers: [.option]),
-                    action: .switchInputSource(.japanese)
-                ),
-            ],
-            inputSources: [
-                InputRole.english.rawValue: RoleInputSourcePreference(
-                    preferredIDs: [
-                        "com.apple.keylayout.ABC",
-                        "com.apple.keylayout.US",
-                    ],
-                    languagePrefixes: ["en"],
-                    nameContains: ["ABC", "U.S.", "US"]
-                ),
-                InputRole.chinese.rawValue: RoleInputSourcePreference(
-                    preferredIDs: [
-                        "com.apple.inputmethod.SCIM.ITABC",
-                        "com.apple.inputmethod.SCIM",
-                    ],
-                    languagePrefixes: ["zh"],
-                    nameContains: ["Pinyin", "Chinese", "Simplified", "中文", "拼音"]
-                ),
-                InputRole.japanese.rawValue: RoleInputSourcePreference(
-                    preferredIDs: [
-                        "com.apple.inputmethod.Kotoeri.RomajiTyping.Japanese",
-                        "com.apple.inputmethod.Kotoeri.RomajiTyping",
-                    ],
-                    languagePrefixes: ["ja"],
-                    nameContains: ["Hiragana", "Japanese", "Kotoeri", "かな", "日本語"]
-                ),
-            ]
-        )
-    }
-
     public func preference(for role: InputRole) -> RoleInputSourcePreference {
         inputSources[role.rawValue] ?? RoleInputSourcePreference()
     }
@@ -500,250 +381,6 @@ public struct SwitcherConfig: Codable, Equatable, Sendable {
 
     public mutating func setSwitchIndicatorCustomColorHex(_ hex: String, for role: InputRole) {
         switchIndicatorCustomRoleColorHexes[role.rawValue] = hex
-    }
-
-    public func oneShotModifierConflict(for trigger: KeyTrigger, excluding role: InputRole) -> InputRole? {
-        guard trigger.kind == .oneShotModifier else {
-            return nil
-        }
-
-        return bindings.first { binding in
-            binding.enabled
-                && binding.action.type == .switchInputSource
-                && binding.action.role != role
-                && binding.trigger.kind == .oneShotModifier
-                && (
-                    binding.trigger.keyCode == trigger.keyCode
-                        || binding.trigger.keyName == trigger.keyName
-                )
-        }?.action.role
-    }
-
-    public mutating func pinInputSourceID(_ id: String, for role: InputRole) {
-        var preference = preference(for: role)
-        preference.preferredIDs.removeAll { $0 == id }
-        preference.preferredIDs.insert(id, at: 0)
-        inputSources[role.rawValue] = preference
-    }
-
-    public mutating func sanitizePreferredIDs(using sources: [InputSourceInfo]) {
-        let selectableSourcesByID = Dictionary(
-            uniqueKeysWithValues: InputSourceMatcher.selectableSources(from: sources).map { ($0.id, $0) }
-        )
-
-        for role in slots.map(\.id) {
-            var preference = preference(for: role)
-            guard Self.canClassifySource(for: preference) else {
-                continue
-            }
-
-            preference.preferredIDs = preference.preferredIDs.filter { id in
-                guard let source = selectableSourcesByID[id] else {
-                    return true
-                }
-                if Self.source(source, matches: preference) {
-                    return true
-                }
-
-                let matchesOtherRole = slots.map(\.id).contains { otherRole in
-                    otherRole != role && Self.source(source, matches: self.preference(for: otherRole))
-                }
-                return !matchesOtherRole
-            }
-            inputSources[role.rawValue] = preference
-        }
-    }
-
-    public mutating func upsertSwitchBinding(trigger: KeyTrigger, role: InputRole) {
-        let action = BindingAction.switchInputSource(role)
-        bindings.removeAll { binding in
-            binding.trigger == trigger
-                || (
-                    binding.action.type == .switchInputSource
-                        && binding.action.role == role
-                )
-        }
-        bindings.append(KeyBinding(trigger: trigger, action: action))
-    }
-
-    public mutating func upsertRemapBinding(trigger: KeyTrigger, output: KeyTrigger) {
-        let action = BindingAction.sendKey(output)
-        if let index = bindings.firstIndex(where: { $0.trigger == trigger }) {
-            bindings[index] = KeyBinding(trigger: trigger, action: action)
-        } else {
-            bindings.append(KeyBinding(trigger: trigger, action: action))
-        }
-    }
-
-    private enum CodingKeys: String, CodingKey {
-        case version
-        case hasCompletedSetup
-        case lastSeenWhatsNewVersion
-        case slots
-        case showSwitchIndicator
-        case switchIndicatorSizeFactor
-        /// Written, never read back on a current file: a build from before the two
-        /// size controls were merged multiplies these together, and this pair makes
-        /// that product the size this file actually asks for.
-        case switchIndicatorSize
-        case switchIndicatorScale
-        case switchIndicatorColorStyle
-        case switchIndicatorContentStyle
-        case switchIndicatorCustomColorHex
-        case switchIndicatorCustomRoleColorHexes
-        case switchIndicatorThemeID
-        case switchIndicatorBehavior
-        case rememberInputSourcePerApp
-        case appRules
-        case websiteRules
-        case programRules
-        case programRulesPaused
-        case readsHerdrMachinesOverSSH = "herdrMachinesOverSSH"
-        case appDefaultSlot
-        case launcherDefault
-        case restoreAfterPasswordField
-        case showCapsLockIndicator
-        case autoSpaceBetweenChineseAndEnglish
-        case bindings
-        case inputSources
-    }
-
-    public init(from decoder: Decoder) throws {
-        let container = try decoder.container(keyedBy: CodingKeys.self)
-        version = try container.decodeIfPresent(Int.self, forKey: .version) ?? 1
-        hasCompletedSetup = try container.decodeIfPresent(Bool.self, forKey: .hasCompletedSetup) ?? true
-        lastSeenWhatsNewVersion = try container.decodeIfPresent(String.self, forKey: .lastSeenWhatsNewVersion)
-        showSwitchIndicator = try container.decodeIfPresent(Bool.self, forKey: .showSwitchIndicator) ?? true
-        // A file written before the merge carries the two controls that multiplied;
-        // their product is the size it was rendering, so folding it keeps that size
-        // to the point. A current file states the size once and the legacy pair it
-        // also carries is ignored.
-        let storedSizeFactor = try container.decodeIfPresent(Double.self, forKey: .switchIndicatorSizeFactor)
-        if let storedSizeFactor, version >= 3 {
-            switchIndicatorSizeFactor = Self.clampedSwitchIndicatorSizeFactor(storedSizeFactor)
-        } else {
-            let legacySize = try container.decodeIfPresent(SwitchIndicatorSize.self, forKey: .switchIndicatorSize) ?? .medium
-            // The old Scale was clamped to 0.4...1.3 before it multiplied, so the fold
-            // reproduces the size that build drew rather than the number on disk.
-            let storedScale = try container.decodeIfPresent(Double.self, forKey: .switchIndicatorScale) ?? 1.0
-            let legacyScale = min(max(storedScale.isFinite ? storedScale : 1.0, 0.4), 1.3)
-            switchIndicatorSizeFactor = Self.clampedSwitchIndicatorSizeFactor(
-                BubbleMetrics.factor(for: legacySize) * legacyScale
-            )
-        }
-        switchIndicatorColorStyle = try container.decodeIfPresent(
-            SwitchIndicatorColorStyle.self,
-            forKey: .switchIndicatorColorStyle
-        ) ?? .role
-        switchIndicatorContentStyle = try container.decodeIfPresent(
-            SwitchIndicatorContentStyle.self,
-            forKey: .switchIndicatorContentStyle
-        ) ?? .iconAndText
-        switchIndicatorCustomColorHex = try container.decodeIfPresent(
-            String.self,
-            forKey: .switchIndicatorCustomColorHex
-        ) ?? "#2F7CF6"
-        switchIndicatorCustomRoleColorHexes = try container.decodeIfPresent(
-            [String: String].self,
-            forKey: .switchIndicatorCustomRoleColorHexes
-        ) ?? [:]
-        switchIndicatorThemeID = try container.decodeIfPresent(String.self, forKey: .switchIndicatorThemeID)
-        switchIndicatorBehavior = try container.decodeIfPresent(
-            SwitchIndicatorBehavior.self,
-            forKey: .switchIndicatorBehavior
-        ) ?? SwitchIndicatorBehavior()
-        rememberInputSourcePerApp = try container.decodeIfPresent(Bool.self, forKey: .rememberInputSourcePerApp) ?? false
-        appRules = (try container.decodeIfPresent([LenientAppRule].self, forKey: .appRules) ?? []).compactMap(\.rule)
-        websiteRules = (try container.decodeIfPresent([LenientWebsiteRule].self, forKey: .websiteRules) ?? [])
-            .compactMap(\.rule)
-            .uniquedByDomain()
-        programRules = (try container.decodeIfPresent([LenientProgramRule].self, forKey: .programRules) ?? [])
-            .compactMap(\.rule)
-            .uniquedByName()
-        programRulesPaused = try container.decodeIfPresent(Bool.self, forKey: .programRulesPaused) ?? false
-        readsHerdrMachinesOverSSH = try container.decodeIfPresent(Bool.self, forKey: .readsHerdrMachinesOverSSH) ?? false
-        appDefaultSlot = try container.decodeIfPresent(InputRole.self, forKey: .appDefaultSlot)
-        // A kind from a newer build reads as English rather than costing every setting.
-        launcherDefault = (try? container.decodeIfPresent(LauncherDefault.self, forKey: .launcherDefault)) ?? .english
-        restoreAfterPasswordField = try container.decodeIfPresent(Bool.self, forKey: .restoreAfterPasswordField) ?? true
-        showCapsLockIndicator = try container.decodeIfPresent(Bool.self, forKey: .showCapsLockIndicator) ?? false
-        autoSpaceBetweenChineseAndEnglish = try container.decodeIfPresent(Bool.self, forKey: .autoSpaceBetweenChineseAndEnglish) ?? false
-        let decodedBindings = try container.decode([LenientKeyBinding].self, forKey: .bindings)
-        bindings = decodedBindings.compactMap(\.binding)
-        unreadableBindingCount = decodedBindings.count - bindings.count
-        inputSources = try container.decode([String: RoleInputSourcePreference].self, forKey: .inputSources)
-        slots = Self.normalizedSlots(
-            try container.decodeIfPresent([SwitchSlot].self, forKey: .slots) ?? SwitchSlot.legacyDefaults,
-            bindings: bindings
-        )
-    }
-
-    public func encode(to encoder: Encoder) throws {
-        var container = encoder.container(keyedBy: CodingKeys.self)
-        try container.encode(version, forKey: .version)
-        try container.encode(hasCompletedSetup, forKey: .hasCompletedSetup)
-        try container.encodeIfPresent(lastSeenWhatsNewVersion, forKey: .lastSeenWhatsNewVersion)
-        try container.encode(slots, forKey: .slots)
-        try container.encode(showSwitchIndicator, forKey: .showSwitchIndicator)
-        try container.encode(switchIndicatorSizeFactor, forKey: .switchIndicatorSizeFactor)
-        // The legacy pair, so a build from before the merge draws this same size: it
-        // multiplies them, and medium's factor is 1. Nothing here reads them back.
-        try container.encode(SwitchIndicatorSize.medium, forKey: .switchIndicatorSize)
-        try container.encode(switchIndicatorSizeFactor, forKey: .switchIndicatorScale)
-        try container.encode(switchIndicatorColorStyle, forKey: .switchIndicatorColorStyle)
-        try container.encode(switchIndicatorContentStyle, forKey: .switchIndicatorContentStyle)
-        try container.encode(switchIndicatorCustomColorHex, forKey: .switchIndicatorCustomColorHex)
-        try container.encode(switchIndicatorCustomRoleColorHexes, forKey: .switchIndicatorCustomRoleColorHexes)
-        try container.encodeIfPresent(switchIndicatorThemeID, forKey: .switchIndicatorThemeID)
-        try container.encode(switchIndicatorBehavior, forKey: .switchIndicatorBehavior)
-        try container.encode(rememberInputSourcePerApp, forKey: .rememberInputSourcePerApp)
-        try container.encode(appRules, forKey: .appRules)
-        try container.encode(websiteRules, forKey: .websiteRules)
-        if !programRules.isEmpty {
-            try container.encode(programRules, forKey: .programRules)
-        }
-        if programRulesPaused {
-            try container.encode(programRulesPaused, forKey: .programRulesPaused)
-        }
-        if readsHerdrMachinesOverSSH {
-            try container.encode(readsHerdrMachinesOverSSH, forKey: .readsHerdrMachinesOverSSH)
-        }
-        try container.encodeIfPresent(appDefaultSlot, forKey: .appDefaultSlot)
-        // Written only when changed, so a file that never had it reads back byte for byte.
-        if launcherDefault != .english {
-            try container.encode(launcherDefault, forKey: .launcherDefault)
-        }
-        try container.encode(restoreAfterPasswordField, forKey: .restoreAfterPasswordField)
-        try container.encode(showCapsLockIndicator, forKey: .showCapsLockIndicator)
-        // Written only when on, so a file that never had it reads back byte for byte.
-        if autoSpaceBetweenChineseAndEnglish {
-            try container.encode(autoSpaceBetweenChineseAndEnglish, forKey: .autoSpaceBetweenChineseAndEnglish)
-        }
-        try container.encode(bindings, forKey: .bindings)
-        try container.encode(inputSources, forKey: .inputSources)
-    }
-
-    private static func canClassifySource(for preference: RoleInputSourcePreference) -> Bool {
-        !preference.languagePrefixes.isEmpty || !preference.nameContains.isEmpty
-    }
-
-    private static func source(
-        _ source: InputSourceInfo,
-        matches preference: RoleInputSourcePreference
-    ) -> Bool {
-        let languagePrefixes = preference.languagePrefixes.map { $0.lowercased() }
-        let matchesLanguage = !languagePrefixes.isEmpty && source.languages.contains { language in
-            let normalized = language
-                .lowercased()
-                .replacingOccurrences(of: "_", with: "-")
-            return languagePrefixes.contains { normalized.hasPrefix($0) }
-        }
-
-        let nameFragments = preference.nameContains.map { $0.lowercased() }
-        let name = source.localizedName.lowercased()
-        let matchesName = !nameFragments.isEmpty && nameFragments.contains { name.contains($0) }
-
-        return matchesLanguage || matchesName
     }
 }
 

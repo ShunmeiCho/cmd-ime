@@ -23,6 +23,12 @@ jobs:
       - name: Swift version
         run: swift --version
 
+      - name: Build the Rust core
+        run: |
+          rustup toolchain install stable --profile minimal --target aarch64-apple-darwin
+          rustup default stable
+          script/build_rust_core.sh
+
       - name: Test package
         run: swift test
 

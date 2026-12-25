@@ -161,6 +161,14 @@ public enum AppCandidateList {
     }
 }
 
+extension WebsiteHost {
+    /// A stored domain as the user reads it: an international name in its own script instead of
+    /// punycode (`例え.jp` for `xn--r8jz45g.jp`). Where Foundation does not decode it, the stored form.
+    public static func displayName(ofDomain domain: String) -> String {
+        URLComponents(string: "https://" + domain)?.host ?? domain
+    }
+}
+
 /// What a dragged app or rule chip carries inside the settings window, as UTF-8 under the board's
 /// private drag types (never as plain text, so it cannot land in another app). Anything that does
 /// not decode is not an app and is ignored.

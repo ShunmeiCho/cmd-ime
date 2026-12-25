@@ -53,6 +53,14 @@ struct BrowserCatalogTests {
         #expect(!BrowserCatalog.declaresWebSchemes(urlTypes: "not an array"))
     }
 
+    @Test("a terminal that registers for http is no browser; another app that does is")
+    func terminalWithWebSchemes() {
+        let types: [[String: Any]] = [["CFBundleURLSchemes": ["ssh", "http", "https"]]]
+
+        #expect(!BrowserCatalog.declaresWebSchemes(urlTypes: types, by: "com.googlecode.iterm2"))
+        #expect(BrowserCatalog.declaresWebSchemes(urlTypes: types, by: "com.example.browser"))
+    }
+
     @Test("only Safari, Chrome and Aside are measured")
     func measuredBrowsers() {
         #expect(Set(BrowserCatalog.bundleIDs.filter(BrowserCatalog.isMeasured))
@@ -77,5 +85,15 @@ struct WebAreaPathTests {
     @Test("a walk that hit the cap before the window gives nothing, even with a web area seen")
     func capHit() {
         #expect(WebAreaPath.outermostWebArea(rolesFromFocus: ["AXTextArea", "AXWebArea", "AXGroup"], reachedTop: false) == nil)
+    }
+
+    @Test("focus is outside a page only when the whole walk was read and no web area was on it")
+    func outsidePage() {
+        let addressBar = ["AXTextField", "AXToolbar", "AXWindow"]
+
+        #expect(WebAreaPath.isOutsidePage(rolesFromFocus: addressBar, reachedTop: true))
+        #expect(!WebAreaPath.isOutsidePage(rolesFromFocus: addressBar, reachedTop: false))
+        #expect(!WebAreaPath.isOutsidePage(rolesFromFocus: ["AXTextField", "", "AXWindow"], reachedTop: true))
+        #expect(!WebAreaPath.isOutsidePage(rolesFromFocus: ["AXTextArea", "AXWebArea", "AXWindow"], reachedTop: true))
     }
 }

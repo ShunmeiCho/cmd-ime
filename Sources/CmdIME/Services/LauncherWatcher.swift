@@ -14,8 +14,13 @@ final class LauncherWatcher: NSObject, @unchecked Sendable {
     /// One read must not hold the next poll for long.
     private static let readBudget: Float = 0.1
 
-    private let onChange: @Sendable (pid_t?, TimeInterval?) -> Void
-    private var thread: Thread?
+    /// Gets the pid of the launcher whose panel now has the keyboard, or nil, and the last time a read
+    /// found it otherwise (system uptime), on main.
+    @MainActor var onChange: ((pid_t?, TimeInterval?) -> Void)?
+    /// Started on main and read by the keyboard listener's thread, which asks for a look.
+    private let watching = NSLock()
+    private var startedThread: Thread?
+    private var thread: Thread? { watching.withLock { startedThread } }
     /// Counts `setRunning` calls; touched only on main. A change posted under an older run is dropped
     /// there, so a panel seen before a stop never lands after the next start.
     private var run = 0
@@ -28,13 +33,6 @@ final class LauncherWatcher: NSObject, @unchecked Sendable {
     private var lastFocusedPID: pid_t?
     private var lastFocusedIsLauncher = false
 
-    /// `onChange` gets the pid of the launcher whose panel now has the keyboard, or nil, and the last
-    /// time a read found it otherwise (system uptime), on main.
-    init(onChange: @escaping @Sendable (pid_t?, TimeInterval?) -> Void) {
-        self.onChange = onChange
-        super.init()
-    }
-
     /// Starts or stops polling. Called on main; returns at once.
     func setRunning(_ running: Bool) {
         if thread == nil {
@@ -42,20 +40,19 @@ final class LauncherWatcher: NSObject, @unchecked Sendable {
             let thread = Thread { [weak self] in self?.runThread() }
             thread.name = "CmdIME launcher watcher"
             thread.qualityOfService = .userInitiated
-            self.thread = thread
             thread.start()
+            watching.withLock { startedThread = thread }
         }
         guard let thread else { return }
         run += 1
         perform(#selector(apply(_:)), on: thread, with: Run(isRunning: running, number: run), waitUntilDone: false)
     }
 
-    /// Looks once more now, for a trigger that was just pressed: which panel it was pressed in can only
-    /// be told from a look made at that moment. Called on main; returns at once.
-    func look() {
+    /// Looks once more now, for a trigger that was pressed at `pressedAt` (system uptime): which panel it
+    /// was pressed in can only be told from a look made at that moment. From any thread; returns at once.
+    func look(pressedAt: TimeInterval) {
         guard let thread else { return }
-        let pressedAt = ProcessInfo.processInfo.systemUptime
-        perform(#selector(look(pressedAt:)), on: thread, with: NSNumber(value: pressedAt), waitUntilDone: false)
+        perform(#selector(look(forPressAt:)), on: thread, with: NSNumber(value: pressedAt), waitUntilDone: false)
     }
 
     private final class Run: NSObject {
@@ -97,7 +94,7 @@ final class LauncherWatcher: NSObject, @unchecked Sendable {
         self.timer = timer
     }
 
-    @objc private func look(pressedAt: NSNumber) {
+    @objc private func look(forPressAt pressedAt: NSNumber) {
         guard let systemWide else { return }
         let begunAt = ProcessInfo.processInfo.systemUptime
         let found = read(systemWide)
@@ -118,7 +115,7 @@ final class LauncherWatcher: NSObject, @unchecked Sendable {
         let posted = runNumber
         DispatchQueue.main.async { [weak self] in
             guard let self, self.run == posted else { return }
-            self.onChange(pid, changedAfter)
+            MainActor.assumeIsolated { self.onChange?(pid, changedAfter) }
         }
     }
 
