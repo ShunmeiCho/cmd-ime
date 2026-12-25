@@ -137,6 +137,8 @@ chmod +x "$APP_MACOS/$APP_NAME" "$APP_MACOS/keyboardctl"
 if [[ -f "$ICON_SOURCE" ]]; then
   cp "$ICON_SOURCE" "$APP_RESOURCES/AppIcon.icns"
 fi
+# The licenses of the libraries in the Rust core ask to go with every copy.
+cp "$ROOT_DIR/crates/THIRD-PARTY-LICENSES" "$APP_RESOURCES/THIRD-PARTY-LICENSES"
 
 # SwiftUI's default localization lookup uses Bundle.main, not Bundle.module.
 # Compile catalogs into the assembled app before signing (also works with SwiftPM
