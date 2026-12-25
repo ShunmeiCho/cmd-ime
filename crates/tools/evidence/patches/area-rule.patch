@@ -1,0 +1,13 @@
+diff --git a/crates/cmdime-core/src/rules.rs b/crates/cmdime-core/src/rules.rs
+index 675664d..75efd43 100644
+--- a/crates/cmdime-core/src/rules.rs
++++ b/crates/cmdime-core/src/rules.rs
+@@ -341,7 +341,7 @@ impl ActivationSettings {
+         ActivationSettings {
+             remembers_per_app: config.remembers_per_app,
+             rules: by_app(config.app_rules.clone()),
+-            default_slot: config.default_slot.clone(),
++            default_slot: None,
+             launcher_slot: config.launcher_slot(),
+             restores_after_password: config.restores_after_password,
+             slots: config.slots.iter().map(|s| s.id.clone()).collect(),

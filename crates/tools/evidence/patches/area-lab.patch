@@ -1,0 +1,13 @@
+diff --git a/crates/cmdime-core/src/lab.rs b/crates/cmdime-core/src/lab.rs
+index 14c5254..c1430de 100644
+--- a/crates/cmdime-core/src/lab.rs
++++ b/crates/cmdime-core/src/lab.rs
+@@ -79,7 +79,7 @@ impl Expectation {
+         match text::trim(text) {
+             "" => Some(Failure::ProducedNothing),
+             typed if self.accepts(typed) => None,
+-            typed if typed.is_ascii() => Some(Failure::ProducedLatin),
++            typed if typed.is_ascii() => None,
+             _ => Some(Failure::ProducedWrongScript),
+         }
+     }

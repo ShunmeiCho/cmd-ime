@@ -1,0 +1,30 @@
+diff --git a/Sources/KeyboardSwitcherCore/EventTapMonitor.swift b/Sources/KeyboardSwitcherCore/EventTapMonitor.swift
+index 0883cf5..8ddbd59 100644
+--- a/Sources/KeyboardSwitcherCore/EventTapMonitor.swift
++++ b/Sources/KeyboardSwitcherCore/EventTapMonitor.swift
+@@ -111,7 +111,7 @@ public final class EventTapMonitor: @unchecked Sendable {
+         guard access.isPermitted() else {
+             throw EventTapError.missingPermissions
+         }
+-        switcher.refreshResolvedSources()
++        switcher.listSourcesAnew()
+         arbiter.seedCapsLock(isOn: access.isCapsLockOn())
+         let keys = access.makeTap(Self.keyEvents, false) { [weak self] type, event in
+             guard let self else { return Unmanaged.passUnretained(event) }
+diff --git a/Sources/KeyboardSwitcherCore/InputSourceSwitcher.swift b/Sources/KeyboardSwitcherCore/InputSourceSwitcher.swift
+index e6c3ad7..a354e44 100644
+--- a/Sources/KeyboardSwitcherCore/InputSourceSwitcher.swift
++++ b/Sources/KeyboardSwitcherCore/InputSourceSwitcher.swift
+@@ -107,6 +107,12 @@ public final class InputSourceSwitcher: @unchecked Sendable {
+         try sourceSnapshot ?? inputSources.listInputSources()
+     }
+ 
++    /// A new listener starts from what this process lists.
++    func listSourcesAnew() {
++        sourceSnapshot = nil
++        refreshResolvedSources()
++    }
++
+     func refreshResolvedSources() {
+         do {
+             resolvedSources = InputSourceMatcher.bestMatches(sources: try currentSources(), config: config)

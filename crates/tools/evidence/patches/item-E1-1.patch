@@ -1,0 +1,13 @@
+diff --git a/Sources/KeyboardSwitcherCore/EventTapMonitor.swift b/Sources/KeyboardSwitcherCore/EventTapMonitor.swift
+index 0883cf5..9cdc689 100644
+--- a/Sources/KeyboardSwitcherCore/EventTapMonitor.swift
++++ b/Sources/KeyboardSwitcherCore/EventTapMonitor.swift
+@@ -71,7 +71,7 @@ public final class EventTapMonitor: @unchecked Sendable {
+     init(
+         switcher: InputSourceSwitcher,
+         access: EventTapAccess,
+-        loop: TapLoop = TapLoop(threadName: "CmdIME listener"),
++        loop: TapLoop = TapLoop(CFRunLoopGetMain()),
+         now: @escaping () -> TimeInterval = { ProcessInfo.processInfo.systemUptime }
+     ) {
+         self.switcher = switcher

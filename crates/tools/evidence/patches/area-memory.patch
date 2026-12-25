@@ -1,0 +1,13 @@
+diff --git a/crates/cmdime-core/src/memory.rs b/crates/cmdime-core/src/memory.rs
+index 6bda5ae..a20a97e 100644
+--- a/crates/cmdime-core/src/memory.rs
++++ b/crates/cmdime-core/src/memory.rs
+@@ -792,7 +792,7 @@ impl Tracker {
+     /// target of its own, so nothing would undo what a launcher panel switched to: it gets the
+     /// source from before the panel. Keep as is is left alone here too.
+     fn own_target(&self, app: &str, before_panel: Option<String>) -> ActivationTarget {
+-        match (self.settings.target(app, text::entry(&self.remembered, app).map(String::as_str)), before_panel) {
++        match (self.settings.target(app, None), before_panel) {
+             (ActivationTarget::None, Some(source)) if !self.settings.leaves_source_alone(app) => ActivationTarget::Source(source),
+             (own, _) => own,
+         }

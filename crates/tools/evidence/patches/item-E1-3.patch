@@ -1,0 +1,12 @@
+diff --git a/Sources/KeyboardSwitcherCore/EventTapMonitor.swift b/Sources/KeyboardSwitcherCore/EventTapMonitor.swift
+index 0883cf5..d003ce7 100644
+--- a/Sources/KeyboardSwitcherCore/EventTapMonitor.swift
++++ b/Sources/KeyboardSwitcherCore/EventTapMonitor.swift
+@@ -159,7 +159,6 @@ public final class EventTapMonitor: @unchecked Sendable {
+             return
+         }
+         loop.sync { [unowned self] in
+-            keys?.remove()
+             keys = nil
+             pointer.stop()
+         }

@@ -1,0 +1,13 @@
+diff --git a/Sources/KeyboardSwitcherCore/InputSourceSwitcher.swift b/Sources/KeyboardSwitcherCore/InputSourceSwitcher.swift
+index e6c3ad7..d2a5f2d 100644
+--- a/Sources/KeyboardSwitcherCore/InputSourceSwitcher.swift
++++ b/Sources/KeyboardSwitcherCore/InputSourceSwitcher.swift
+@@ -502,7 +502,7 @@ final class SwitchQueue: @unchecked Sendable {
+                 }
+                 alarm.schedule(deadline: .now() + left, leeway: .nanoseconds(0))
+                 // The timeout is for an alarm that comes late or not at all.
+-                pause(condition, left)
++                pause(condition, 2 * patienceWhileSelecting)
+             }
+         }
+     }

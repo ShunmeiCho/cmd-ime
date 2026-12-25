@@ -1,0 +1,13 @@
+diff --git a/crates/cmdime-core/src/layout.rs b/crates/cmdime-core/src/layout.rs
+index 651b602..c65f3b0 100644
+--- a/crates/cmdime-core/src/layout.rs
++++ b/crates/cmdime-core/src/layout.rs
+@@ -872,7 +872,7 @@ pub fn caret_candidates(caret: i64) -> Vec<(i64, Beside)> {
+ 
+ /// A caret as tall as the character, at its edge.
+ pub fn caret_beside(character: Rect, side: Beside) -> Rect {
+-    let x = if side == Beside::Before { character.max_x() } else { character.x };
++    let x = if side == Beside::After { character.max_x() } else { character.x };
+     Rect { x, width: 0.0, ..character }
+ }
+ 
