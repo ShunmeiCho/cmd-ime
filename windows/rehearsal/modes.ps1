@@ -892,6 +892,9 @@ function Type-Into($app, $before = (Read-App $app), $at_once = $false) {
     $typed = if ($null -ne $after -and $after.StartsWith($before, [StringComparison]::Ordinal)) { $after.Substring($before.Length) }
   }
   Record @{ cell = $script:cell; step = 'probe'; before = $before; after = $after; waits = $waited }
+  # Text that cannot be read, or is gone, is no other text. Then nothing was measured.
+  if ($null -eq $after) { throw 'its text cannot be read after the probe' }
+  if ($null -eq $typed) { throw 'the text from before the probe is not in front of it any more' }
   if ($typed -ceq '你好') { 'Chinese' } elseif ($typed -ceq 'nihao ') { 'English' } elseif ($at_once) { "neither: $typed" } else { throw "the probe gave something else: $typed" }
 }
 
