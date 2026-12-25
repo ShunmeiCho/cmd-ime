@@ -77,8 +77,9 @@ For sources, apps and rules:
 
 An accent counts the same whether it is part of the letter or a mark after it in the names of slots, programs and
 Herdr machines, in domains, in the part of a name a slot looks for, and in the start of a source id in a recipe.
-Ids are otherwise compared as they come. Where case does not count, ß is the same as ss. Settings nested deeper than 128 levels
-are refused.
+The same goes for an app's id where its rule or what it last used is looked up, and for a source's id where a slot
+looks for its preferred source or for the one selected. Ids are otherwise compared as they come. Where case does
+not count, ß is the same as ss. Settings nested deeper than 128 levels are refused.
 
 ## Building on Windows
 
