@@ -37,6 +37,9 @@ enum Act {
     case update(Board)
     /// Lets a caret read that was held back finish; nothing reaches the core.
     case releaseRead
+    /// A launcher panel closed: drops a tap that waits for a second one when it was made at or after
+    /// madeSince and before before (milliseconds on the plan's clock).
+    case dropWaitingTap(madeSince: Int, before: Int)
 }
 
 struct Step {

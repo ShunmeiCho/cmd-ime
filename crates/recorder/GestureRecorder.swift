@@ -9,16 +9,19 @@ import XCTest
 final class RecordGesture: XCTestCase {
     private static let seed: UInt64 = 0x4745_5354_5552_4553
     private static let randomCases = 2100
+    /// The second random set, whose plans also drop waiting taps.
+    private static let dropSeed: UInt64 = 0x4452_4F50_5741_4954
+    private static let dropCases = 200
     /// Random cases that would run into two of the core's intended changes, by number: how many steps
     /// are kept, and of how many. Each stops before the second change shows, so that a case that comes
     /// out differently does so for one reason.
     private static let cuts: [Int: (kept: Int, of: Int)] = [
-        102: (11, 17), 144: (16, 20), 426: (27, 30), 427: (15, 23), 449: (15, 16), 483: (10, 13),
-        596: (14, 20), 632: (24, 26), 702: (10, 25), 723: (11, 15), 797: (18, 29), 818: (11, 14),
-        949: (12, 25), 959: (8, 30), 966: (11, 12), 1004: (6, 10), 1071: (13, 18), 1091: (17, 18),
-        1113: (21, 23), 1180: (3, 11), 1230: (14, 20), 1256: (18, 20), 1328: (18, 19), 1341: (11, 15),
-        1350: (18, 20), 1427: (22, 24), 1506: (10, 20), 1578: (12, 13), 1609: (15, 17), 1634: (28, 37),
-        1704: (23, 24), 1808: (11, 20), 1842: (8, 19), 1987: (17, 26), 2082: (7, 17),
+        102: (11, 17), 426: (27, 30), 427: (15, 23), 449: (15, 16), 483: (10, 13),
+        596: (14, 20), 632: (24, 26), 702: (10, 25), 797: (18, 29), 818: (11, 14),
+        949: (12, 25), 959: (8, 30), 966: (11, 12), 1071: (13, 18), 1091: (17, 18),
+        1256: (18, 20), 1328: (18, 19),
+        1427: (22, 24), 1578: (12, 13), 1634: (28, 37),
+        1704: (23, 24), 1987: (17, 26), 2082: (7, 17),
     ]
 
     func testRecord() throws {
@@ -58,15 +61,49 @@ final class RecordGesture: XCTestCase {
             }
         }
         GestureCases.recordLostReleases(recording)
+        GestureCases.recordDrops(recording)
+        let drops = recordDropPlans(recording, wanted: wanted == Self.randomCases ? Self.dropCases : 0)
         recording.save()
-        writeTally(tally, refused: refused)
+        writeTally(tally, refused: refused, drops: drops)
     }
 
-    private func writeTally(_ tally: [String: Int], refused: Int) {
+    /// The second random set: plans that also drop waiting taps, from a seed of their own so that the first
+    /// set keeps its plans. Never cut.
+    private func recordDropPlans(_ recording: Recording, wanted: Int) -> (tally: [String: Int], refused: Int) {
+        var random = Random(seed: Self.dropSeed)
+        var tally: [String: Int] = [:]
+        var refused = 0
+        var made = 0
+        while made < wanted {
+            var planner = Planner(random: random, drops: true)
+            let (plan, gaps) = planner.plan()
+            random = planner.random
+            guard let outcome = GestureRun.outcome(of: plan) else {
+                refused += 1
+                continue
+            }
+            outcome.counts.forEach { tally[$0.key, default: 0] += $0.value }
+            recording.add("random", "gesture.replay", outcome.input, ok(outcome.answers),
+                          extra: ["intervals_ms": .array(gaps.map(J.int))])
+            made += 1
+        }
+        if wanted > 0 {
+            for key in ["drop.dropped", "drop.kept"] {
+                precondition(tally[key, default: 0] >= 40, "too few dropWaitingTap steps with \(key)")
+            }
+        }
+        return (tally, refused)
+    }
+
+    private func writeTally(_ tally: [String: Int], refused: Int, drops: (tally: [String: Int], refused: Int)) {
         guard let folder = Place.env("CMD_IME_EVIDENCE_DIR") else { return }
         var rows = ["outcome\trandom cases"]
         rows += GestureRun.outcomes.map { "\($0)\t\(tally[$0, default: 0])" }
         rows.append("plans refused (a time too near a window)\t\(refused)")
+        rows.append("second set (dropWaitingTap), steps by outcome\t")
+        rows += (GestureRun.outcomes + GestureRun.dropOutcomes).map { "second set \($0)\t\(drops.tally[$0, default: 0])" }
+        rows.append("second set plans refused\t\(drops.refused)")
+        rows += GestureRun.stallReasons.map { "plays tried again, all cases: \($0)\t\(GestureRun.stalls[$0, default: 0])" }
         let url = URL(fileURLWithPath: folder).appendingPathComponent("gesture-outcomes.tsv")
         try? Data((rows.joined(separator: "\n") + "\n").utf8).write(to: url)
     }
@@ -81,9 +118,13 @@ struct Planner {
     private var isCapturing = false
     private var isSpacing = false
     private var idle = 0
+    /// Plans of the second set also drop waiting taps. The first set never reads this, so its random
+    /// stream, and with it every plan, is the one it always was.
+    private let drops: Bool
 
-    init(random: Random) {
+    init(random: Random, drops: Bool = false) {
         self.random = random
+        self.drops = drops
     }
 
     mutating func plan() -> (Plan, [Int]) {
@@ -138,6 +179,10 @@ struct Planner {
     }
 
     private mutating func phrase() {
+        if drops, random.chance(35) {
+            dropWaiting()
+            return
+        }
         switch random.below(100) {
         case 0..<24: tap(modifier())
         case 24..<36: doubleTap(doubleTapKey())
@@ -335,6 +380,37 @@ struct Planner {
             script.press(key, after: gap(), own: true)
             script.release(key, after: hold(), own: true)
         }
+    }
+
+    /// Most often a tap that waits for a second one, then a launcher panel closing, with another modifier
+    /// down now and then, and the same key tapped again after it now and then.
+    private mutating func dropWaiting() {
+        let key = doubleTapKey()
+        if random.chance(75) {
+            script.press(key, after: gap())
+            script.release(key, after: random.within(20...170))
+        }
+        let others = GestureWorld.modifierKeys.filter { $0 != key && !script.held.contains($0) }
+        let other: Int? = random.chance(20) && !others.isEmpty ? random.pick(others) : nil
+        if let other { script.press(other, after: short()) }
+        let (madeSince, before) = dropWindow()
+        script.act(.dropWaitingTap(madeSince: madeSince, before: before), after: short())
+        if let other { script.release(other, after: random.within(20...170)) }
+        if random.chance(40), !script.held.contains(key) {
+            script.press(key, after: short())
+            script.release(key, after: random.within(20...170))
+        }
+    }
+
+    /// A window cut from around the times of the last three steps, on them, a millisecond off them, or
+    /// further off, so that a waiting tap falls inside it, on either edge and outside it.
+    private mutating func dropWindow() -> (Int, Int) {
+        let recent = script.steps.suffix(3).map(\.at)
+        if recent.isEmpty || random.chance(12) { return (0, script.t + random.within(1...1000)) }
+        let edges = recent.flatMap { [max(0, $0 - 60), max(0, $0 - 1), $0, $0 + 1, $0 + 60] }
+        let first = random.pick(edges)
+        let second = random.pick(edges)
+        return (min(first, second), max(first, second))
     }
 
     /// Something happens while a modifier is held.

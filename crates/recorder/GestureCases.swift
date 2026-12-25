@@ -39,10 +39,10 @@ enum GestureCases {
         return board
     }
 
-    private static func t(_ text: String) -> KeyTrigger { GestureWorld.parse(text) }
-    private static func dt(_ text: String) -> KeyTrigger { GestureWorld.doubleTap(text) }
+    static func t(_ text: String) -> KeyTrigger { GestureWorld.parse(text) }
+    static func dt(_ text: String) -> KeyTrigger { GestureWorld.doubleTap(text) }
 
-    private final class Book {
+    final class Book {
         let recording: Recording
         private(set) var names: [String] = []
 
@@ -385,7 +385,7 @@ enum GestureCases {
     private static func repeats(_ book: Book) {
         let name = "自动重复"
         let cmdJ = board([(t("cmd+j"), .to(abc))])
-        book.add(name, "each repeat of Command+J fires; after Command goes up the repeats stay swallowed", cmdJ) {
+        book.add(name, "Command+J held: only the first press fires; the repeats are swallowed and fire nothing, before and after Command goes up", cmdJ) {
             $0.press(lCmd, after: 0)
             $0.down(keyJ, after: 30)
             $0.down(keyJ, after: 60, isRepeat: true)
