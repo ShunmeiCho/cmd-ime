@@ -54,12 +54,7 @@ enum SettingsFile {
 
     /// The settings as they are, before any migration.
     static func read(_ file: Data) throws(Unreadable) -> SwitcherConfig {
-        do {
-            return try Core.call("config.read", json: known.json, file: file, as: Answer.self).settings()
-        } catch {
-            if let error = error as? CoreError, let refusal = Unreadable(error) { throw refusal }
-            fatalError("the core did not answer config.read")
-        }
+        try Core.ask("config.read", known, file: file, orThrow: Unreadable.self, as: Answer.self).settings()
     }
 
     static func open(_ file: Data?) -> Opened {

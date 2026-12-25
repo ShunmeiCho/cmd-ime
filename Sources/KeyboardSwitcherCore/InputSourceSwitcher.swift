@@ -223,7 +223,8 @@ public final class InputSourceSwitcher: @unchecked Sendable {
         }
         // The strategy check comes first so unlisted input methods do no extra work, not even a TIS read.
         guard let postKana,
-              SwitchActivationPolicy.strategy(for: source, userRecipes: activationRecipes) == .kanaThenSelect,
+              case let recipe = SwitchActivationPolicy.plan(for: source, activationRecipes),
+              recipe.strategy == .kanaThenSelect,
               SwitchActivationPolicy.needsKanaPrelude(target: source, current: try? inputSources.currentInputSource(), userRecipes: activationRecipes) else {
             // A Kana key from a switch this one superseded may still be taking effect; selecting
             // before it lands would let the system's Kana switch override this one.
@@ -231,9 +232,8 @@ public final class InputSourceSwitcher: @unchecked Sendable {
             return
         }
         postKana()
-        let delay = SwitchActivationPolicy.kanaToSelectDelay(for: source, userRecipes: activationRecipes)
-        kanaSettlesAt = Date(timeIntervalSinceNow: delay)
-        select(source, target: target, for: current, after: delay)
+        kanaSettlesAt = Date(timeIntervalSinceNow: recipe.delay)
+        select(source, target: target, for: current, after: recipe.delay)
     }
 
     /// A Toggle goes to the other slot when the source in front belongs to one of its two, else to

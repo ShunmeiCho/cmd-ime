@@ -54,8 +54,6 @@ pub const BUILT_IN: [(&str, Strategy); 2] = [
 /// 20 ms lost one switch in six on azooKey; 60 ms lost none on Google Japanese Input or azooKey.
 pub const DEFAULT_DELAY_MS: i64 = 60;
 pub const MAX_DELAY_MS: i64 = 500;
-/// The Kana key on every macOS keyboard, not only Japanese ones.
-pub const KANA_KEY_CODE: i64 = 104;
 
 /// The user's recipes win over the built-in ones, so a plain-select recipe can switch one off.
 pub fn recipe_for(target: &InputSource, user: &[Recipe]) -> Option<Recipe> {

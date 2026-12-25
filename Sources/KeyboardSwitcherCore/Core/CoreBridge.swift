@@ -28,19 +28,19 @@ struct CoreInput: ExpressibleByDictionaryLiteral {
 
     // A view asks a dozen questions about the same settings and sources in a row, and every page or
     // program that is read is held against the same rules.
-    private static let settingsWritten = WrittenOnce<SwitcherConfig>()
-    private static let sourcesWritten = WrittenOnce<[InputSourceInfo]>()
-    private static let activationWritten = WrittenOnce<AppActivationSettings>()
-    private static let websiteRulesWritten = WrittenOnce<[WebsiteRule]>()
-    private static let programRulesWritten = WrittenOnce<[ProgramRule]>()
+    private static let settingsWritten = LastAnswers<SwitcherConfig, Data>(keeping: 4)
+    private static let sourcesWritten = LastAnswers<[InputSourceInfo], Data>(keeping: 4)
+    private static let activationWritten = LastAnswers<AppActivationSettings, Data>(keeping: 4)
+    private static let websiteRulesWritten = LastAnswers<[WebsiteRule], Data>(keeping: 4)
+    private static let programRulesWritten = LastAnswers<[ProgramRule], Data>(keeping: 4)
 
     private static func json(of value: any Encodable) -> Data {
         switch value {
-        case let config as SwitcherConfig: settingsWritten.json(of: config) { written(Settings(config: $0)) }
-        case let sources as [InputSourceInfo]: sourcesWritten.json(of: sources, writing: written)
-        case let settings as AppActivationSettings: activationWritten.json(of: settings, writing: written)
-        case let rules as [WebsiteRule]: websiteRulesWritten.json(of: rules, writing: written)
-        case let rules as [ProgramRule]: programRulesWritten.json(of: rules, writing: written)
+        case let config as SwitcherConfig: settingsWritten.answer(to: config) { written(Settings(config: config)) }
+        case let sources as [InputSourceInfo]: sourcesWritten.answer(to: sources) { written(sources) }
+        case let settings as AppActivationSettings: activationWritten.answer(to: settings) { written(settings) }
+        case let rules as [WebsiteRule]: websiteRulesWritten.answer(to: rules) { written(rules) }
+        case let rules as [ProgramRule]: programRulesWritten.answer(to: rules) { written(rules) }
         default: written(value)
         }
     }
@@ -56,21 +56,6 @@ struct CoreInput: ExpressibleByDictionaryLiteral {
         } catch {
             fatalError("cannot write \(type(of: value)) for the core")
         }
-    }
-}
-
-/// The JSON of the last few values, so that asking about one again does not write it again.
-private final class WrittenOnce<Value: Equatable>: @unchecked Sendable {
-    private let lock = NSLock()
-    private var kept: [(value: Value, json: Data)] = []
-
-    func json(of value: Value, writing: (Value) -> Data) -> Data {
-        lock.lock()
-        defer { lock.unlock() }
-        if let match = kept.first(where: { $0.value == value }) { return match.json }
-        let json = writing(value)
-        kept = [(value, json)] + kept.prefix(3)
-        return json
     }
 }
 
@@ -92,10 +77,11 @@ extension Core {
 
     /// For what the core can refuse.
     static func ask<Output: Decodable, Refusal: CoreRefusal>(
-        _ name: String, _ input: CoreInput, orThrow refusal: Refusal.Type, as output: Output.Type = Output.self
+        _ name: String, _ input: CoreInput, file: Data? = nil, orThrow refusal: Refusal.Type,
+        as output: Output.Type = Output.self
     ) throws(Refusal) -> Output {
         do {
-            return try call(name, json: input.json)
+            return try call(name, json: input.json, file: file)
         } catch {
             if let error = error as? CoreError, let refusal = Refusal(error) { throw refusal }
             fatalError("the core did not answer \(name): \((error as? CoreError)?.kind ?? "wrong shape")")

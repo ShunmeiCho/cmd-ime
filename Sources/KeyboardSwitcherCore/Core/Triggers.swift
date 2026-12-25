@@ -164,7 +164,7 @@ public extension SwitcherConfig {
 
     /// Enabled key-press (chord) triggers bound to existing slots, in slot order.
     var chordTriggers: [(slot: InputRole, trigger: KeyTrigger)] {
-        slotTriggers.filter { $0.trigger.kind == .keyPress }
+        ask("triggers.chords", as: [SlotTrigger].self).map { ($0.slot, $0.trigger) }
     }
 
     /// `slotTriggers` plus the Toggle's trigger for each of its two slots, in slot order: every

@@ -74,11 +74,6 @@ public struct AppActivationSettings: Equatable, Sendable {
         self = config.ask("rules.settings")
     }
 
-    /// The website rules' targets by domain.
-    public var websiteTargets: [String: AppRuleTarget] {
-        Dictionary(uniqueKeysWithValues: websiteRules.uniquedByDomain().map { ($0.domain, $0.target) })
-    }
-
     /// The program rules' targets by name.
     public var programTargets: [String: AppRuleTarget] {
         Dictionary(uniqueKeysWithValues: programRules.uniquedByName().map { ($0.name, $0.target) })
