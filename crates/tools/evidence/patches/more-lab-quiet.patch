@@ -1,0 +1,11 @@
+diff --git a/Sources/KeyboardSwitcherCore/LabAttempt.swift b/Sources/KeyboardSwitcherCore/LabAttempt.swift
+--- a/Sources/KeyboardSwitcherCore/LabAttempt.swift
++++ b/Sources/KeyboardSwitcherCore/LabAttempt.swift
+@@ -318,7 +318,6 @@
+             case let fault as CoreFault: "CmdIME ran into an internal error (\(fault.cause))."
+             default: error.localizedDescription
+             }
+-            line(LabRunLine(report: self, stopped: why))
+             throw error
+         }
+         line(LabRunLine(report: self, stopped: nil))

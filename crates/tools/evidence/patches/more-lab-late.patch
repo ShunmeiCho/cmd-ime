@@ -1,0 +1,19 @@
+diff --git a/Sources/KeyboardSwitcherCore/LabAttempt.swift b/Sources/KeyboardSwitcherCore/LabAttempt.swift
+--- a/Sources/KeyboardSwitcherCore/LabAttempt.swift
++++ b/Sources/KeyboardSwitcherCore/LabAttempt.swift
+@@ -330,12 +330,10 @@
+     /// Goes through the slots in turn. One that no installed source stands for is left out.
+     public mutating func measure(_ slots: [SwitchSlot], in session: LabSession) throws {
+         for slot in slots {
+-            let result = try session.run(slot) { attempt, record in
+-                line(LabAttemptLine(slot: slot, record: record, attempt: attempt, client: client, macOS: macOS))
++            guard let result = try session.run(slot) else { continue }
++            for (index, record) in result.records.enumerated() {
++                line(LabAttemptLine(slot: slot, record: record, attempt: index + 1, client: client, macOS: macOS))
+             }
+-            // What was measured on a core that failed does not count, and no plan from it says nothing about the slot.
+-            if let fault = CoreFault.first { throw fault }
+-            guard let result else { continue }
+             line(LabSlotLine(result))
+             results.append(result)
+         }

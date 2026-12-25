@@ -1,0 +1,11 @@
+diff --git a/Sources/KeyboardSwitcherCore/EventTapMonitor.swift b/Sources/KeyboardSwitcherCore/EventTapMonitor.swift
+--- a/Sources/KeyboardSwitcherCore/EventTapMonitor.swift
++++ b/Sources/KeyboardSwitcherCore/EventTapMonitor.swift
+@@ -166,7 +166,6 @@
+         }
+         // Never `self`: a listener let go while it runs is past being held when this comes from its deinit.
+         loop.sync { [pointer] in
+-            keys.remove()
+             pointer.stop()
+         }
+         self.keys = nil

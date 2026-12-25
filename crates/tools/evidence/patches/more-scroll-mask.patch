@@ -1,0 +1,12 @@
+diff --git a/Sources/KeyboardSwitcherCore/EventTapMonitor.swift b/Sources/KeyboardSwitcherCore/EventTapMonitor.swift
+--- a/Sources/KeyboardSwitcherCore/EventTapMonitor.swift
++++ b/Sources/KeyboardSwitcherCore/EventTapMonitor.swift
+@@ -25,7 +25,7 @@
+     static let keyEvents: [CGEventType] = [.keyDown, .keyUp, .flagsChanged]
+     /// What cancels a tap: a click, or a scroll (Command-scroll zooms, and releasing Command afterwards
+     /// must not switch).
+-    static let pointerEvents: [CGEventType] = [.leftMouseDown, .rightMouseDown, .otherMouseDown, .scrollWheel]
++    static let pointerEvents: [CGEventType] = [.leftMouseDown, .rightMouseDown, .otherMouseDown]
+ 
+     let switcher: InputSourceSwitcher
+     let arbiter = Arbiter()

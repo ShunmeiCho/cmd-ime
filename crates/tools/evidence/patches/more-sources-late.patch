@@ -1,0 +1,11 @@
+diff --git a/Sources/KeyboardSwitcherCore/InputSourceSwitcher.swift b/Sources/KeyboardSwitcherCore/InputSourceSwitcher.swift
+--- a/Sources/KeyboardSwitcherCore/InputSourceSwitcher.swift
++++ b/Sources/KeyboardSwitcherCore/InputSourceSwitcher.swift
+@@ -115,7 +115,6 @@
+     /// A listener that starts before that snapshot lists the sources itself: this process sees one that was
+     /// added, though it can go on seeing one that was removed.
+     func listenerWillStart() {
+-        if isSnapshotOld { sourceSnapshot = nil }
+         refreshResolvedSources()
+     }
+ 

@@ -1,0 +1,12 @@
+diff --git a/Sources/KeyboardSwitcherCore/InputSourceSwitcher.swift b/Sources/KeyboardSwitcherCore/InputSourceSwitcher.swift
+--- a/Sources/KeyboardSwitcherCore/InputSourceSwitcher.swift
++++ b/Sources/KeyboardSwitcherCore/InputSourceSwitcher.swift
+@@ -104,7 +104,7 @@
+     public func updateConfig(_ config: SwitcherConfig, sources: [InputSourceInfo]) {
+         sourceSnapshot = sources
+         isSnapshotOld = false
+-        updateConfig(config)
++        self.config = config
+     }
+ 
+     /// The system told of a change, and a snapshot of it is on its way. It can come late or not at all.
