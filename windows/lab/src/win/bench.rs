@@ -140,8 +140,8 @@ impl Machine {
     }
 
     /// Reads which input source is active and makes sure that it could be put back. Switches nothing. Every
-    /// window has an internal mode of its own and forgets it when the input method is left, so while one is
-    /// active there is something to lose that nobody could put back.
+    /// window has an internal mode of its own, and the one that was in front would lose it when the input
+    /// method is left. Nobody could put that back.
     pub fn record_source(&mut self) -> Result<Snapshot, Blocked> {
         self.enter(OWN, None)?;
         wait(Duration::from_millis(500));
@@ -149,8 +149,8 @@ impl Machine {
         let snapshot = Snapshot { source: known(&now, "tsf").map(str::to_string), modes: BTreeMap::new() };
         if self.source_before(&snapshot)?.is_tip {
             return Err(Blocked::Unavailable(
-                "an input method is active, and every open window would lose its internal mode; switch to a \
-                 keyboard layout first"
+                "an input method is active, and the window that was in front would lose its internal mode; switch \
+                 to a keyboard layout first"
                     .into(),
             ));
         }

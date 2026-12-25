@@ -180,12 +180,13 @@ and looked up among the installed ones. When it has none or cannot be found agai
 `before`): a layout and the text services on it share one HKL, so the HKL would only allow a guess. Putting
 it back is checked by the same identity (`bench.rs` `is_active`).
 
-Which source is active holds for the whole session, but an internal mode belongs to one window, and every
-window forgets it when another source becomes active, in front or not. The rehearsal of version 6 showed it: a
-window that was left in the English mode of Microsoft Pinyin was still in it after another window had been in
-front, and no longer after a run. Nobody could put that back in the windows of other programs. So nothing
-begins while an input method is active (`record_source`); while a layout is, no window has a mode left to
-lose. The job `trial` asks such a window again, with a run and without one.
+Which source is active holds for the whole session, but an internal mode belongs to [the thread of one
+window][comp]. In the rehearsal a window that is in front when Microsoft Pinyin is left has forgotten its
+English mode when Pinyin comes back, with this tool or without it, and a window that is behind keeps it. A run
+that began while Pinyin was active took the mode from the window that had been in front, and nobody could put
+it back there. So nothing begins while an input method is active (`record_source`). After a run that began
+with a layout, the window that had been in front was as it is without a run, and one behind it still had its
+mode. The job `trial` asks both, and tries the refusal.
 
 In the tool's own window every input method of the protocol is selected for a moment and its mode read
 (`record_modes`), and put back at the end, for the sake of one that remembers its mode. An input method
@@ -264,8 +265,8 @@ Still open:
 
 - how long the look before a key takes there, and how long the moment after it is; the records of the first
   run will say;
-- whether every input method forgets its internal mode as Microsoft Pinyin does. One that remembers it for a
-  window would lose it to a run that begins with a layout, too;
+- whether other input methods treat their internal mode as Microsoft Pinyin does. One that remembers it in the
+  window in front, even after a layout was selected there, might lose it to a run;
 - the Notepad of Windows 11, which has tabs and another text control. Without the two shortcuts, after a
   run that was disturbed, it may keep the test document as a tab for the next time; and its button to
   give up a text is only known from its name for programs;

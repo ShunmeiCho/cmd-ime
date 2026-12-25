@@ -101,8 +101,11 @@ jobs:
           ./lab.exe env --out trial/env.json
           Get-Content trial/env.json -Encoding utf8 | Select-Object -First 20
 
-      # Every window has an internal mode of its own. This asks a second test window when it loses it.
+      # Every window has an internal mode of its own. One that is in front when the input method is left has
+      # forgotten it when that comes back; one that is behind keeps it. A run must not take more than that.
+      # While the input method is active it has to refuse.
       - name: A run takes no internal mode away
+        if: ${{ !cancelled() }}
         run: |
           Add-Type -Namespace Lab -Name Native -MemberDefinition @'
           [DllImport("user32.dll")] public static extern void mouse_event(uint what, int x, int y, uint data, IntPtr extra);
@@ -148,10 +151,6 @@ jobs:
             if ((Look $window) -notlike '*closed') { Shift }
             Look $window
           }
-          function Use($source) {
-            @{ source = $source; modes = @{} } | ConvertTo-Json | Set-Content $env:TEMP/cmdime-before-run.json
-            ./lab.exe restore --protocol windows/lab/PROTOCOL.md | Out-Host
-          }
           function Run {
             $words = -split 'run --machine runner --minutes 1 --cell A-lab --protocol windows/lab/PROTOCOL.md --selftests trial --attempts trial/other-window'
             ./lab.exe @words *> $null
@@ -161,46 +160,43 @@ jobs:
           $us, $pinyin = 0x04090409, 0x08040804
           $theirs = Open theirs
           $other = Open other
-          "0  as opened                          $(Look $theirs) / $(Look $other)"
-          "A1 pinyin in front                    $(Switch-To $theirs $pinyin)"
-          "A2 after Shift                        $(Set-English $theirs)"
-          "A3 another window, then back          $(Look $other) / $(Look $theirs)"
-          "A4 US in front                        $(Switch-To $theirs $us)"
-          $front = Switch-To $theirs $pinyin
-          "A5 pinyin in front again              $front"
-          "B1 English again                      $(Set-English $theirs)"
-          "B2 behind: US, then pinyin            $(Switch-To $other $us) / $(Switch-To $other $pinyin) / $(Look $theirs)"
-          "B3 English again                      $(Set-English $theirs)"
-          "B4 behind: US"
-          $null = Switch-To $other $us
-          Start-Sleep 20
-          "B5 20 s later pinyin                  $(Switch-To $other $pinyin) / $(Look $theirs)"
-          "B6 English again                      $(Set-English $theirs)"
-          foreach ($n in 1..6) { $null = Switch-To $other $us; $null = Switch-To $other $pinyin }
-          "B7 behind: six times                  $(Look $theirs)"
-          "C1 English again                      $(Set-English $theirs)"
-          Use '0409:00000409'
-          Use '0804:{81d4e9c9-1d3b-41bc-9e6c-4b40bf79e35e}{fa550b04-5ad7-411f-a5ac-ca038ec515d7}'
-          "C2 lab restore: US, then pinyin       $(Look $theirs)"
-          "D1 English again                      $(Set-English $theirs)"
+          $new = Switch-To $theirs $pinyin
+          $english = Set-English $theirs
+          "new, and after Shift           $new / $english"
+          $elsewhere = Look $other
+          $back = Look $theirs
+          "another window, and back       $elsewhere / $back"
+          $layout = Switch-To $theirs $us
+          $without = Switch-To $theirs $pinyin
+          "in front, no run               $layout / $without"
+
+          $first = Set-English $theirs
           $refused = Run
           $kept = Look $theirs
-          "D2 a run that refuses, exit $refused  $kept"
-          "E1 US in front                        $(Switch-To $theirs $us)"
+          "a run that refuses, exit $refused     $first / $kept"
+
+          $null = Switch-To $theirs $us
           $ran = Run
-          "E2 after a run, exit $ran             $(Look $theirs)"
-          $after = Switch-To $theirs $pinyin
-          "E3 pinyin in front again              $after"
-          "F1 English again                      $(Set-English $theirs)"
-          "F2 behind: US                         $(Switch-To $other $us)"
+          $with = Switch-To $theirs $pinyin
+          "in front, a run, exit $ran        $with"
+
+          $second = Set-English $theirs
+          $null = Switch-To $other $us
           $ran_too = Run
-          "F3 after a run, exit $ran_too         $(Switch-To $other $pinyin) / $(Look $theirs)"
+          $null = Switch-To $other $pinyin
+          $behind = Look $theirs
+          "behind, a run, exit $ran_too          $second / $behind"
+
           $null = Switch-To $other $us
           $theirs, $other | ForEach-Object { $_.StandardInput.WriteLine('{"ask":"quit"}') }
-          $right = $refused -eq 1 -and $kept -like '*closed' -and $ran -eq 0 -and $after -eq $front
+          $right = $new -like 'front*open,native' -and $english -like 'front*closed' -and $back -eq $english
+          $right = $right -and $refused -eq 1 -and $first -eq $english -and $kept -eq $english
+          $right = $right -and $ran -eq 0 -and $with -eq $without
+          $right = $right -and $ran_too -eq 0 -and $second -eq $english -and $behind -eq $english
           exit [int](-not $right)
 
       - name: Self test
+        if: ${{ !cancelled() }}
         run: |
           $env:LOCALAPPDATA = "$PWD/programs"
           ./lab.exe selftest --machine runner --protocol windows/lab/PROTOCOL.md --folder trial
