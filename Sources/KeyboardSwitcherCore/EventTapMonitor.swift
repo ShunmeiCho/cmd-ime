@@ -69,7 +69,7 @@ public final class EventTapMonitor: @unchecked Sendable {
     init(
         switcher: InputSourceSwitcher,
         access: EventTapAccess,
-        loop: TapLoop = TapLoop(CFRunLoopGetMain()),
+        loop: TapLoop = TapLoop(threadName: "CmdIME listener"),
         now: @escaping () -> TimeInterval = { ProcessInfo.processInfo.systemUptime }
     ) {
         self.switcher = switcher
