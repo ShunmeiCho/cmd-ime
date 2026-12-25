@@ -91,6 +91,23 @@ final class ListenerThreadTests: XCTestCase {
         XCTAssertEqual(sources.selectedIDs, [])
     }
 
+    /// The thread ends with the listener, and what is left of an alarm still reaches for its run loop.
+    func testAnAlarmKeepsTheRunLoopItIsOn() throws {
+        weak var loop: TapLoop?
+        var alarm: TapLoop.Alarm?
+        do {
+            let made = TapLoop(threadName: "CmdIME test")
+            alarm = TapLoop.Alarm(on: made) {}
+            made.end()
+            loop = made
+        }
+
+        XCTAssertNotNil(loop)
+        XCTAssertNotNil(alarm)
+        alarm = nil
+        XCTAssertNil(loop, "and no longer than that")
+    }
+
     // MARK: - Clicks and scrolls (E4)
 
     func testClicksAreWatchedOnlyWhileOneWouldCancelSomething() throws {
