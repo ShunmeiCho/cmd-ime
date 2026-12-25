@@ -261,6 +261,28 @@ final class LabTypistTests: XCTestCase {
         XCTAssertEqual(desktop.events.map(\.keyCode), [45, 45, 55, 55])
     }
 
+    func testAChordStopsWhenTheFocusMovesAndLetsGoOfWhatIsDown() throws {
+        let option = LabStroke(keyCode: 58, isDown: true, flags: 0x8_0020, isModifier: true, waitMs: 30)
+        let chord = [
+            option,
+            LabStroke(keyCode: 38, isDown: true, flags: 0x8_0020, isModifier: false, waitMs: 30),
+            LabStroke(keyCode: 38, isDown: false, flags: 0x8_0020, isModifier: false, waitMs: 30),
+            LabStroke(keyCode: 58, isDown: false, flags: 0, isModifier: true, waitMs: 30),
+        ]
+        let desktop = FakeDesktop()
+        let lab = try typist(on: desktop)
+        try lab.play(chord)
+        XCTAssertEqual(desktop.events, chord.map(\.event))
+        for (index, step) in desktop.steps.enumerated() {
+            guard case let .post(event) = step, event.isDown else { continue }
+            XCTAssertEqual(desktop.steps[index - 1], .readFocus)
+        }
+
+        desktop.onWait = { [self] in desktop.focused = focus(URL(fileURLWithPath: "/tmp/thesis.txt")) }
+        assertStops(.focusMoved) { try lab.play(chord) }
+        XCTAssertEqual(Array(desktop.events.dropFirst(4)), [chord[0].event, chord[3].event])
+    }
+
     func testTheFocusIsReadRightBeforeEveryPress() throws {
         let desktop = FakeDesktop()
         let lab = try typist(on: desktop)

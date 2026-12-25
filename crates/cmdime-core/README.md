@@ -28,6 +28,7 @@ name, with JSON in and out, which is what the Mac app and the recorded cases go 
 | `catalog`, `language_names` | which apps are browsers, terminals and launchers; names of languages |
 | `source_command` | what `keyboardctl source` was asked, and whether and how it selects |
 | `lab` | what the reliability lab types in each source, how it judges what arrived, what a run adds up to |
+| `attempt` | one attempt of the lab: the gesture it sends, where it starts, what its text says about the switch |
 | `layout` | the bubble's lengths, cells, growth and place, and where the caret is when an app does not say |
 | `api` | `call(name, input, file)`: the above by name |
 

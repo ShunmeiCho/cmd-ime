@@ -12,8 +12,6 @@ private struct LabTables: Decodable {
     let latinModeOfJapanese: LabLatinMode
     let latinModeOfPinyin: LabLatinMode
     let probeKeyCodes: [Int]
-    /// The report's words, by the failure's name.
-    let failures: [String: String]
 
     static let shared: LabTables = Core.ask("lab.tables")
 }
@@ -129,11 +127,13 @@ public enum LabVerdict: Equatable, Sendable {
     case fail(LabFailure)
     /// No expectation covers this input source, so nothing is claimed about it.
     case unjudged(reason: String)
+    /// The app under test did not make the switch, so the text is no result of the app's.
+    case notThroughApp(reason: String)
     /// The attempt could not be trusted and has to be repeated.
     case void(reason: String)
 
     fileprivate enum Outcome: String, Codable {
-        case pass, fail, unjudged, void
+        case pass, fail, unjudged, notThroughApp, void
     }
 
     fileprivate var outcome: Outcome {
@@ -141,6 +141,7 @@ public enum LabVerdict: Equatable, Sendable {
         case .pass: .pass
         case .fail: .fail
         case .unjudged: .unjudged
+        case .notThroughApp: .notThroughApp
         case .void: .void
         }
     }
@@ -157,6 +158,7 @@ extension LabVerdict: Decodable {
         case .pass: .pass
         case .fail: .fail(try container.decode(LabFailure.self, forKey: .failure))
         case .unjudged: .unjudged(reason: try container.decode(String.self, forKey: .reason))
+        case .notThroughApp: .notThroughApp(reason: try container.decode(String.self, forKey: .reason))
         case .void: .void(reason: try container.decode(String.self, forKey: .reason))
         }
     }
@@ -169,9 +171,12 @@ public enum LabFailure: String, Equatable, Sendable, Codable {
     case producedWrongScript
     /// Nothing reached the client at all.
     case producedNothing
+    /// Latin letters, but those an input method shows while it composes: the source before the switch still has
+    /// the client.
+    case leftComposing
 
     public var message: String {
-        LabTables.shared.failures[rawValue] ?? rawValue
+        Core.ask("lab.failureMessage", ["failure": self])
     }
 }
 

@@ -92,7 +92,6 @@ final class RecordLab: XCTestCase {
             recording.constant("lab.knownIssue", knownIssueInput(issue.sourceIDPrefix, issue.failure), ok(.string(issue.note)),
                                table: "Lab 已知问题", place: place, line: knownIssues.text(at: place))
         }
-        let failures: [LabFailure] = [.producedLatin, .producedWrongScript, .producedNothing]
         recording.add("manual", "lab.tables", obj([:]), ok(obj([
             "space": .int(LabExpectation.space),
             "return": .int(LabExpectation.returnKey),
@@ -103,8 +102,10 @@ final class RecordLab: XCTestCase {
             "latinModeOfJapanese": json(LabLatinMode.japanese),
             "latinModeOfPinyin": json(LabLatinMode.pinyin),
             "probeKeyCodes": .array(LabLatinMode.probeKeyCodes.map(J.int)),
-            "failures": .object(Dictionary(uniqueKeysWithValues: failures.map { ($0.rawValue, J.string($0.message)) })),
         ])))
+        for failure in Self.failures {
+            recording.add("manual", "lab.failureMessage", obj(["failure": .string(failure.rawValue)]), ok(.string(failure.message)))
+        }
         recording.add("manual", "source.tables", obj([:]), ok(obj([
             "verbs": list(SourceCommandPolicy.verbs.sorted()),
             "flags": list(SourceCommandPolicy.flags.sorted()),

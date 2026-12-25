@@ -139,6 +139,27 @@ public final class LabTypist {
         desktop.post(LabKeyEvent(keyCode: keyCode, isDown: false, kind: .modifier))
     }
 
+    /// Sends a gesture. Every key that went down comes up again, wherever the focus went in between, and
+    /// nothing more goes down once it left.
+    public func play(_ strokes: [LabStroke]) throws {
+        var held: Set<Int> = []
+        var stop: (any Error)?
+        for stroke in strokes {
+            if stroke.isDown {
+                if stop == nil {
+                    do { _ = try focusedDraft() } catch { stop = error }
+                }
+                guard stop == nil else { continue }
+                held.insert(stroke.keyCode)
+            } else if held.remove(stroke.keyCode) == nil {
+                continue
+            }
+            desktop.post(stroke.event)
+            desktop.wait(milliseconds: stroke.waitMs)
+        }
+        if let stop { throw stop }
+    }
+
     /// Moves to `target`, with the Kana key first when its input method needs one. `select` only
     /// selects: a key sent from there would miss the check made here.
     public func enter(
