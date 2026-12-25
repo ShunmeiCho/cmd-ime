@@ -109,17 +109,15 @@ final class EventTapMonitorTests: XCTestCase {
     }
 
     func testStopRemovesMouseDownMonitors() throws {
-        let taps = FakeTaps()
-        let switcher = InputSourceSwitcher(config: .default, inputSources: StubInputSourceService(), postKana: nil)
-        let monitor = EventTapMonitor(switcher: switcher, access: taps.access, loop: TapLoop(CFRunLoopGetMain()))
-
-        try monitor.start()
+        let (monitor, taps) = try startedMonitor(StubInputSourceService())
         let first = taps.all
         try monitor.start()
         XCTAssertEqual(taps.all.map(\.events), [EventTapMonitor.keyEvents, EventTapMonitor.pointerEvents])
         XCTAssertEqual(taps.all.map(\.isListenOnly), [false, true])
         XCTAssertTrue(zip(taps.all, first).allSatisfy { $0 === $1 }, "a second start makes no second set")
         XCTAssertEqual(taps.all.map(\.isRemoved), [false, false])
+        let click = makeClick(.leftMouseDown)
+        XCTAssertTrue(whatGoesOn(from: taps, .leftMouseDown, click) === click)
         monitor.stop()
 
         XCTAssertEqual(taps.all.map(\.isRemoved), [true, true])
@@ -1033,39 +1031,43 @@ final class EventTapMonitorTests: XCTestCase {
         XCTAssertEqual(roles, [added.slot.id])
     }
 
-    /// What a tap of left Command switches to when something else happens while it is held.
-    private func rolesOfATap(with interruption: (EventTapMonitor) -> Void) -> [InputRole] {
-        let monitor = EventTapMonitor(config: .default, inputSources: StubInputSourceService(sources: makeSwitchSources()))
+    /// What a tap of left Command switches to when these come in while it is held.
+    private func rolesOfATap(with events: [(CGEventType, CGEvent)]) throws -> [InputRole] {
+        let (monitor, taps) = try startedMonitor(StubInputSourceService(sources: makeSwitchSources()))
+        defer { monitor.stop() }
         var roles: [InputRole] = []
         monitor.onSwitch = { role, _ in roles.append(role) }
         monitor.handleFlagsChangedForTesting(makeKeyboardEvent(keyCode: 55, flags: [.maskCommand]))
-        interruption(monitor)
+        for (type, event) in events {
+            XCTAssertTrue(taps.pointer.isOn)
+            XCTAssertTrue(whatGoesOn(from: taps, type, event) === event)
+        }
         monitor.handleFlagsChangedForTesting(makeKeyboardEvent(keyCode: 55))
         drainMainQueue()
         return roles
     }
 
-    func testMouseDownMonitorsCancelPendingOneShotModifier() {
+    func testMouseDownMonitorsCancelPendingOneShotModifier() throws {
         for type in [CGEventType.leftMouseDown, .rightMouseDown, .otherMouseDown] {
-            XCTAssertEqual(rolesOfATap { $0.handlePointer(type, makeClick(type)) }, [])
+            XCTAssertEqual(try rolesOfATap(with: [(type, makeClick(type))]), [])
         }
     }
 
-    func testScrollCancelsPendingOneShotModifier() {
-        XCTAssertEqual(rolesOfATap { $0.handlePointer(.scrollWheel, makeScrollEvent(deltaY: 4)) }, [])
+    func testScrollCancelsPendingOneShotModifier() throws {
+        XCTAssertEqual(try rolesOfATap(with: [(.scrollWheel, makeScrollEvent(deltaY: 4))]), [])
     }
 
-    func testScrollMomentumAndMotionlessTouchesDoNotCancelOneShotModifier() {
-        let roles = rolesOfATap {
-            $0.handlePointer(.scrollWheel, makeScrollEvent(deltaY: 4, momentumPhase: .continuous))
-            $0.handlePointer(.scrollWheel, makeScrollEvent(deltaY: 0))
-        }
+    func testScrollMomentumAndMotionlessTouchesDoNotCancelOneShotModifier() throws {
+        let roles = try rolesOfATap(with: [
+            (.scrollWheel, makeScrollEvent(deltaY: 4, momentumPhase: .continuous)),
+            (.scrollWheel, makeScrollEvent(deltaY: 0)),
+        ])
         XCTAssertEqual(roles, [.english])
     }
 
     /// macOS can turn the tap for clicks off by itself, and then one may have gone by.
-    func testATapThatClicksMayHaveBeenMissedInDoesNotCount() {
-        XCTAssertEqual(rolesOfATap { $0.handlePointer(.tapDisabledByTimeout, makeClick(.leftMouseDown)) }, [])
+    func testATapThatClicksMayHaveBeenMissedInDoesNotCount() throws {
+        XCTAssertEqual(try rolesOfATap(with: [(.tapDisabledByTimeout, makeClick(.leftMouseDown))]), [])
     }
 
     func testModifierHeldPastTheHoldCapDoesNotSwitch() {
@@ -1421,9 +1423,10 @@ final class EventTapMonitorTests: XCTestCase {
         XCTAssertEqual(inputSources.selectedIDs, ["com.apple.inputmethod.SCIM.ITABC"])
     }
 
-    func testTapWhileOppositeCommandPhysicallyHeldIsChord() {
+    func testTapWhileOppositeCommandPhysicallyHeldIsChord() throws {
         let inputSources = StubInputSourceService(sources: makeSwitchSources())
-        let monitor = EventTapMonitor(config: .default, inputSources: inputSources)
+        let (monitor, taps) = try startedMonitor(inputSources)
+        defer { monitor.stop() }
         var switchedRoles: [InputRole] = []
         monitor.onSwitch = { role, _ in
             switchedRoles.append(role)
@@ -1432,7 +1435,8 @@ final class EventTapMonitorTests: XCTestCase {
         // Right-command held, a click cancels the pending one-shot, then left-command
         // is tapped while right-command is still physically down.
         _ = monitor.handleFlagsChangedForTesting(makeKeyboardEvent(keyCode: 54, flags: [.maskCommand]))
-        monitor.handlePointer(.leftMouseDown, makeClick(.leftMouseDown))
+        let click = makeClick(.leftMouseDown)
+        XCTAssertTrue(whatGoesOn(from: taps, .leftMouseDown, click) === click)
         _ = monitor.handleFlagsChangedForTesting(makeKeyboardEvent(keyCode: 55, flags: [.maskCommand]))
         _ = monitor.handleFlagsChangedForTesting(makeKeyboardEvent(keyCode: 55, flags: [.maskCommand]))
         _ = monitor.handleFlagsChangedForTesting(makeKeyboardEvent(keyCode: 54))
@@ -1924,6 +1928,21 @@ final class EventTapMonitorTests: XCTestCase {
     }
     #endif
 
+    /// A listener that runs on the main run loop, and the taps it asked for.
+    private func startedMonitor(_ inputSources: InputSourceService) throws -> (EventTapMonitor, FakeTaps) {
+        let taps = FakeTaps()
+        let switcher = InputSourceSwitcher(config: .default, inputSources: inputSources, postKana: nil)
+        let monitor = EventTapMonitor(switcher: switcher, access: taps.access, loop: TapLoop(CFRunLoopGetMain()))
+        try monitor.start()
+        return (monitor, taps)
+    }
+
+    /// Hands a click or a scroll to what the listener registered for them, as macOS does, and says what goes on to the app.
+    private func whatGoesOn(from taps: FakeTaps, _ type: CGEventType, _ event: CGEvent) -> CGEvent? {
+        let reply = taps.pointer.send(type, event)
+        RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.01))
+        return reply.event()
+    }
 }
 
 private func makeClick(_ type: CGEventType) -> CGEvent {

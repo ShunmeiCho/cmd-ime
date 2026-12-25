@@ -61,16 +61,21 @@ final class FakeTap: EventTap, @unchecked Sendable {
     /// What became of an event: known once the handler has returned.
     final class Reply: @unchecked Sendable {
         private let isIn = DispatchSemaphore(value: 0)
-        private var passed = false
+        private var returned: CGEvent?
 
-        func came(_ passed: Bool) {
-            self.passed = passed
+        func came(_ returned: CGEvent?) {
+            self.returned = returned
             isIn.signal()
         }
 
         /// Whether the event was let through, nil when nothing came back in time.
         func wait(_ seconds: TimeInterval = 5) -> Bool? {
-            isIn.wait(timeout: .now() + seconds) == .success ? passed : nil
+            isIn.wait(timeout: .now() + seconds) == .success ? returned != nil : nil
+        }
+
+        /// What goes on to the app: nil when it is nothing, or when nothing came back in time.
+        func event() -> CGEvent? {
+            wait() == true ? returned : nil
         }
     }
 
@@ -82,7 +87,7 @@ final class FakeTap: EventTap, @unchecked Sendable {
         let handler = handler
         let runLoop = runLoop!
         CFRunLoopPerformBlock(runLoop, CFRunLoopMode.commonModes.rawValue) {
-            reply.came(handler(type, event) != nil)
+            reply.came(handler(type, event)?.takeUnretainedValue())
         }
         CFRunLoopWakeUp(runLoop)
         return reply
