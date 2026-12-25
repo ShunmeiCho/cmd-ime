@@ -1,8 +1,8 @@
 //! What to do with the settings file: what opening it gives, what saving it writes, and what a change
 //! made by someone else means. The caller reads and writes the bytes.
 
-use crate::json::{self, Json, ReadResult};
-use crate::model::{CURRENT_VERSION, Config, Kept};
+use crate::json::{self, Extra, Json, ReadResult};
+use crate::model::{CURRENT_VERSION, Config};
 use crate::text;
 use serde_json::Value;
 
@@ -128,53 +128,68 @@ pub fn import(file: &[u8]) -> Imported {
     }
 }
 
+fn fill(mine: &mut Extra, theirs: &Extra) {
+    theirs.add_to(&mut mine.0);
+}
+
 impl Config {
-    /// Holds, beyond this build's understanding, what another configuration holds, which was read from
-    /// the file about to be replaced: what someone added there stays and what someone took out does
-    /// not come back. A slot is the same by its id, a binding by its trigger, a rule by what it is
-    /// for; one that is not in the file keeps what it has.
+    /// Takes over what another configuration, read from the file about to be replaced, holds beyond
+    /// this build's understanding. A slot is the same by its id, a binding by its trigger, a rule by
+    /// what it is for.
     pub fn keeping_unknown_of(mut self, file: &Config) -> Config {
-        let launcher = if self.launcher_default == file.launcher_default { &file.kept.launcher } else { &self.kept.launcher };
-        self.kept = Kept { launcher: launcher.clone(), ..file.kept.clone() };
-        self.indicator_behaviour.extra.clone_from(&file.indicator_behaviour.extra);
+        fill(&mut self.kept.fields, &file.kept.fields);
+        fill(&mut self.indicator_behaviour.extra, &file.indicator_behaviour.extra);
+        for (mine, theirs) in [
+            (&mut self.kept.bindings, &file.kept.bindings),
+            (&mut self.kept.app_rules, &file.kept.app_rules),
+            (&mut self.kept.website_rules, &file.kept.website_rules),
+            (&mut self.kept.program_rules, &file.kept.program_rules),
+        ] {
+            if mine.0.is_empty() {
+                *mine = theirs.clone();
+            }
+        }
+        if self.kept.launcher.is_none() && self.launcher_default == file.launcher_default {
+            self.kept.launcher = file.kept.launcher.clone();
+        }
         for slot in &mut self.slots {
             if let Some(theirs) = file.slot(&slot.id) {
-                slot.extra.clone_from(&theirs.extra);
+                fill(&mut slot.extra, &theirs.extra);
             }
         }
         for binding in &mut self.bindings {
             let Some(theirs) = file.bindings.iter().find(|b| b.trigger == binding.trigger) else { continue };
-            binding.extra.clone_from(&theirs.extra);
-            binding.trigger.extra.clone_from(&theirs.trigger.extra);
-            binding.trigger.extra_sides.clone_from(&theirs.trigger.extra_sides);
+            fill(&mut binding.extra, &theirs.extra);
+            fill(&mut binding.trigger.extra, &theirs.trigger.extra);
+            fill(&mut binding.trigger.extra_sides, &theirs.trigger.extra_sides);
             if binding.action.kind == theirs.action.kind {
-                binding.action.extra.clone_from(&theirs.action.extra);
+                fill(&mut binding.action.extra, &theirs.action.extra);
             }
             if let (Some(mine), Some(theirs)) = (&mut binding.action.output, &theirs.action.output)
                 && *mine == *theirs
             {
-                mine.extra.clone_from(&theirs.extra);
-                mine.extra_sides.clone_from(&theirs.extra_sides);
+                fill(&mut mine.extra, &theirs.extra);
+                fill(&mut mine.extra_sides, &theirs.extra_sides);
             }
         }
         for rule in &mut self.app_rules {
             if let Some(theirs) = file.app_rules.iter().find(|r| text::same(&r.app, &rule.app)) {
-                rule.extra.clone_from(&theirs.extra);
+                fill(&mut rule.extra, &theirs.extra);
             }
         }
         for rule in &mut self.website_rules {
             if let Some(theirs) = file.website_rules.iter().find(|r| text::same(&r.domain, &rule.domain)) {
-                rule.extra.clone_from(&theirs.extra);
+                fill(&mut rule.extra, &theirs.extra);
             }
         }
         for rule in &mut self.program_rules {
             if let Some(theirs) = file.program_rules.iter().find(|r| text::same(&r.name, &rule.name)) {
-                rule.extra.clone_from(&theirs.extra);
+                fill(&mut rule.extra, &theirs.extra);
             }
         }
         for (slot, preference) in &mut self.input_sources {
             if let Some(theirs) = file.input_sources.get(slot) {
-                preference.extra.clone_from(&theirs.extra);
+                fill(&mut preference.extra, &theirs.extra);
             }
         }
         self
