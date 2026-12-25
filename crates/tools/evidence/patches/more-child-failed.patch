@@ -1,0 +1,13 @@
+diff --git a/Sources/keyboardctl/MacLabStage.swift b/Sources/keyboardctl/MacLabStage.swift
+index e259234..2d9881f 100644
+--- a/Sources/keyboardctl/MacLabStage.swift
++++ b/Sources/keyboardctl/MacLabStage.swift
+@@ -46,7 +46,7 @@ enum LabChild {
+         }
+         let answer = said.fileHandleForReading.readDataToEndOfFile()
+         child.waitUntilExit()
+-        guard child.terminationReason == .exit, child.terminationStatus == 0 else {
++        guard child.terminationReason == .exit else {
+             throw stop("\(executable) ended with \(child.terminationReason == .exit ? "code" : "signal") \(child.terminationStatus).")
+         }
+         // It ends well too when something else selected another source while it waited.

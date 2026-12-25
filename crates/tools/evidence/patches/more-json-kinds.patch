@@ -1,0 +1,11 @@
+diff --git a/Sources/KeyboardSwitcherCore/LabAttempt.swift b/Sources/KeyboardSwitcherCore/LabAttempt.swift
+--- a/Sources/KeyboardSwitcherCore/LabAttempt.swift
++++ b/Sources/KeyboardSwitcherCore/LabAttempt.swift
+@@ -336,7 +336,6 @@
+             // What was measured on a core that failed does not count, and no plan from it says nothing about the slot.
+             if let fault = CoreFault.first { throw fault }
+             guard let result else { continue }
+-            line(LabSlotLine(result))
+             results.append(result)
+         }
+     }

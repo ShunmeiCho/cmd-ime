@@ -1,0 +1,11 @@
+diff --git a/Sources/KeyboardSwitcherCore/InputSourceSwitcher.swift b/Sources/KeyboardSwitcherCore/InputSourceSwitcher.swift
+--- a/Sources/KeyboardSwitcherCore/InputSourceSwitcher.swift
++++ b/Sources/KeyboardSwitcherCore/InputSourceSwitcher.swift
+@@ -102,7 +102,6 @@
+     /// in-process enumeration for every later resolution until the next snapshot.
+     public func updateConfig(_ config: SwitcherConfig, sources: [InputSourceInfo]) {
+         sourceSnapshot = sources
+-        isSnapshotOld = false
+         updateConfig(config)
+     }
+ 

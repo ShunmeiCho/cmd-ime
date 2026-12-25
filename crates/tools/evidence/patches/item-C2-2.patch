@@ -1,0 +1,14 @@
+diff --git a/Sources/KeyboardSwitcherCore/NotificationRegistration.swift b/Sources/KeyboardSwitcherCore/NotificationRegistration.swift
+index 15c0d94..e7e16b0 100644
+--- a/Sources/KeyboardSwitcherCore/NotificationRegistration.swift
++++ b/Sources/KeyboardSwitcherCore/NotificationRegistration.swift
+@@ -25,7 +25,7 @@ public struct NotificationRegistration: Equatable, Sendable {
+     public mutating func attempt(_ register: (String) -> Answer) -> TimeInterval? {
+         missing = missing.filter { register($0) == .failed }
+         defer { attempts += 1 }
+-        guard !missing.isEmpty, attempts < Self.pauses.count else { return nil }
+-        return Self.pauses[attempts]
++        guard !missing.isEmpty else { return nil }
++        return Self.pauses[min(attempts, Self.pauses.count - 1)]
+     }
+ }
