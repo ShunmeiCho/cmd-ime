@@ -1,6 +1,7 @@
 #![doc = include_str!("../README.md")]
 
 pub mod api;
+pub mod attempt;
 pub mod auto_space;
 pub mod catalog;
 pub mod clock;

@@ -52,9 +52,36 @@ impl Expectation {
         Self::new(&PINYIN_KEYS, "nihao", None, LATIN, true)
     }
 
+    /// Whether this is the row of a plain Latin layout, whose text also comes out of any other one.
+    pub fn gives_latin(&self) -> bool {
+        self.accepted == LATIN
+    }
+
+    /// One text the keys give when all is well.
+    pub fn example(&self) -> &'static str {
+        match &self.accepted[..] {
+            HAN => "你好",
+            KANA => "あいう",
+            HANGUL => "안",
+            // With the digit an attempt types after the letters.
+            LATIN => "nihao1",
+            _ => "",
+        }
+    }
+
     /// Whether the text holds at least one character this source should give.
     pub fn accepts(&self, text: &str) -> bool {
         text.chars().any(|c| self.accepted.iter().any(|(first, last)| (*first..=*last).contains(&u32::from(c))))
+    }
+
+    /// Why the text is not one this source gives; none when it is.
+    pub fn problem(&self, text: &str) -> Option<Failure> {
+        match text::trim(text) {
+            "" => Some(Failure::ProducedNothing),
+            typed if self.accepts(typed) => None,
+            typed if typed.is_ascii() => Some(Failure::ProducedLatin),
+            _ => Some(Failure::ProducedWrongScript),
+        }
     }
 }
 
@@ -182,9 +209,18 @@ const LATIN_LAYOUTS: &[&str] = &[
     "Welsh",
 ];
 
+pub fn is_keyboard_layout(source: &str) -> bool {
+    text::starts_with(source, KEYBOARD_LAYOUT_PREFIX)
+}
+
+/// Whether this is a letter no Latin layout gives.
+pub fn is_letter_of_another_script(c: char) -> bool {
+    c.is_alphabetic() && !matches!(c, '\0'..='\u{24F}' | '\u{1E00}'..='\u{1EFF}')
+}
+
 /// None for a source no row covers: it is reported, never guessed at.
 pub fn expectation_for(source: &str) -> Option<Expectation> {
-    if text::starts_with(source, KEYBOARD_LAYOUT_PREFIX) {
+    if is_keyboard_layout(source) {
         let layout: String = source.graphemes(true).skip(KEYBOARD_LAYOUT_PREFIX.len()).collect();
         return LATIN_LAYOUTS.iter().any(|known| text::same(known, &layout)).then(Expectation::keyboard_layout);
     }
@@ -199,6 +235,9 @@ json_choice! {
         /// Text came out, in another script than this source gives.
         ProducedWrongScript = "producedWrongScript",
         ProducedNothing = "producedNothing",
+        /// Latin letters, but those an input method shows while it composes: the source before the switch
+        /// still has the client.
+        LeftComposing = "leftComposing",
     }
 }
 
@@ -208,6 +247,7 @@ impl Failure {
             Failure::ProducedLatin => "typed latin letters instead of the slot's language",
             Failure::ProducedWrongScript => "typed text in the wrong script",
             Failure::ProducedNothing => "produced no text at all",
+            Failure::LeftComposing => "left the letters in the input method it was to switch away from",
         }
     }
 }
@@ -315,6 +355,8 @@ pub enum Verdict {
     Pass,
     Fail(Failure),
     Unjudged(&'static str),
+    /// The text is there to see, but the app under test did not make the switch, so it is no result of the app's.
+    NotThroughApp(&'static str),
     Void(&'static str),
 }
 
@@ -324,6 +366,7 @@ json_choice! {
         Pass = "pass",
         Fail = "fail",
         Unjudged = "unjudged",
+        NotThroughApp = "notThroughApp",
         Void = "void",
     }
 }
@@ -334,7 +377,7 @@ impl Outcome {
         match self {
             Outcome::Pass => Some(true),
             Outcome::Fail => Some(false),
-            Outcome::Unjudged | Outcome::Void => None,
+            Outcome::Unjudged | Outcome::NotThroughApp | Outcome::Void => None,
         }
     }
 }
@@ -345,6 +388,7 @@ impl Verdict {
             Verdict::Pass => (Outcome::Pass, None, None),
             Verdict::Fail(failure) => (Outcome::Fail, Some(failure), None),
             Verdict::Unjudged(reason) => (Outcome::Unjudged, None, Some(reason.to_owned())),
+            Verdict::NotThroughApp(reason) => (Outcome::NotThroughApp, None, Some(reason.to_owned())),
             Verdict::Void(reason) => (Outcome::Void, None, Some(reason.to_owned())),
         };
         Writer::default().put("kind", &outcome).put_some("failure", &failure).put_some("reason", &reason).done()
@@ -367,13 +411,7 @@ pub fn judge(seen: &Observation, expectation: Option<&Expectation>) -> Verdict {
     if !expectation.is_verified {
         return Verdict::Unjudged("the expectation for this input source has never been verified on a real Mac");
     }
-    let typed = text::trim(&seen.text);
-    match typed {
-        "" => Verdict::Fail(Failure::ProducedNothing),
-        _ if expectation.accepts(typed) => Verdict::Pass,
-        _ if typed.is_ascii() => Verdict::Fail(Failure::ProducedLatin),
-        _ => Verdict::Fail(Failure::ProducedWrongScript),
-    }
+    expectation.problem(&seen.text).map_or(Verdict::Pass, Verdict::Fail)
 }
 
 /// The shape of a run's failures. A pass rate alone misleads: one unchanged build gave nine failures in a
