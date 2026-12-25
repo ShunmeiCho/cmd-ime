@@ -10,7 +10,7 @@ use crate::herdr::{self, Machine};
 use crate::json::{self, Exact, Fields, Json, Object, ReadError, ReadResult, Unreadable, Writer};
 use crate::lab;
 use crate::language_names;
-use crate::layout::{self, Archetype, Badge, Drawn, Look, Mark, Metrics, Rect, Size, Symbol};
+use crate::layout::{self, Anchor, Archetype, Badge, Drawn, Look, Mark, Metrics, Rect, Size, Symbol};
 use crate::matcher::{self, Explanation};
 use crate::memory::{Activation, Moment, Reading, Restore, Seen, Surface, SurfaceKind, Tracker};
 use crate::model::*;
@@ -700,6 +700,17 @@ const FUNCTIONS: &[(&str, Function)] = &[
     }),
     ("layout.reservedSize", |c| Ok(layout::reserved_size(c.need("compact")?, c.need("expanded")?).write())),
     ("layout.pillSize", |c| Ok(layout::pill_size(c.need("compact")?, c.need("expanded")?, c.number("progress")?).write())),
+    // The pill with its corner for either anchor, for a caller that needs both on every frame. The leading edge
+    // is the same for both.
+    ("layout.pill", |c| {
+        let (compact, expanded): (Size, Size) = (c.need("compact")?, c.need("expanded")?);
+        let pill = layout::pill_size(compact, expanded, c.number("progress")?);
+        let corner = |anchor| layout::pill_origin(pill, layout::reserved_size(compact, expanded), anchor);
+        let ((x, bottom_leading), (_, top_leading)) = (corner(Anchor::BottomLeading), corner(Anchor::TopLeading));
+        let numbers =
+            [("width", pill.width), ("height", pill.height), ("x", x), ("bottomLeading", bottom_leading), ("topLeading", top_leading)];
+        Ok(numbers.into_iter().map(|(name, value)| (name.to_owned(), Exact(value).write())).collect::<Object>().into())
+    }),
     ("layout.pillOrigin", |c| {
         let (x, y) = layout::pill_origin(c.need("pill")?, c.need("reserved")?, c.need("anchor")?);
         Ok(json!({ "x": Exact(x).write(), "y": Exact(y).write() }))

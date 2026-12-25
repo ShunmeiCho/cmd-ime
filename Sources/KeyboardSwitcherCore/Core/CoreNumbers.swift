@@ -192,7 +192,7 @@ extension Core {
     static func plain(_ name: String, _ input: PlainInput) -> PlainAnswer {
         let text = String(decoding: answer(to: name, input: Data(input.json.utf8)), as: UTF8.self)
         let start = "{\"ok\":"
-        guard text.hasPrefix(start) else { fatalError("the core did not answer \(name): \(text)") }
+        guard text.utf8.starts(with: start.utf8) else { fatalError("the core did not answer \(name): \(text)") }
         return PlainAnswer(name, Substring(text.utf8.dropFirst(start.utf8.count).dropLast()))
     }
 
