@@ -180,10 +180,12 @@ def stall(args: argparse.Namespace) -> int:
             if disturbed is None:
                 return 2
             voided = False
+            failed = 0
             try:
                 for run in range(1, args.runs + 1):
                     path = "%s-run%d.log" % (args.out, run)
-                    seen = stall_run(tree, path, run, disturbed, say)
+                    code, seen = stall_run(tree, path, run, disturbed, say)
+                    failed = failed or code
                     if seen and not disturbed:
                         voided = True
                         break
@@ -192,7 +194,7 @@ def stall(args: argparse.Namespace) -> int:
                 say("round stall lock released at %s" % guard.stamp())
                 say(guard.describe("after-round-stall")[1])
             if not voided:
-                return 0
+                return failed
             for run in range(1, args.runs + 1):
                 path = "%s-run%d.log" % (args.out, run)
                 if os.path.exists(path):
@@ -204,7 +206,7 @@ def stall(args: argparse.Namespace) -> int:
         round_log.close()
 
 
-def stall_run(tree: str, path: str, run: int, disturbed: bool, say) -> list[str]:
+def stall_run(tree: str, path: str, run: int, disturbed: bool, say) -> tuple[int, list[str]]:
     log = Log(path, echo=False)
     for text in header(tree, " ".join(STALL_CMD)):
         log.line(text)
@@ -214,7 +216,7 @@ def stall_run(tree: str, path: str, run: int, disturbed: bool, say) -> list[str]
     log.line("exit %d" % code)
     log.close()
     say("%s exit %d other-builds %s" % (os.path.basename(path), code, ",".join(seen) or "none"))
-    return seen
+    return code, seen
 
 
 # ---- build -------------------------------------------------------------------------------------
@@ -389,8 +391,8 @@ def summary(args: argparse.Namespace) -> int:
         heads = ["commit ", "cmd ", "sw_vers ", "swift --version ", "machine "]
         if [line[: len(h)] for line, h in zip(lines, heads)] != heads:
             problems.append("header")
-        if not lines or not re.fullmatch(r"exit \d+", lines[-1]):
-            problems.append("last line")
+        if not lines or lines[-1] != "exit 0":
+            problems.append("the run did not end with exit 0")
         records = [line for line in lines if line.startswith("record")]
         if len(records) != 1:
             problems.append("%d record lines" % len(records))

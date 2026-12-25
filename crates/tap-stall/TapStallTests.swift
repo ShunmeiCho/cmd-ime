@@ -583,6 +583,10 @@ final class TapStallTests: XCTestCase {
         XCTAssertTrue(stalls.allSatisfy { $0.events.count == TapStallPlan.eventsPerStall })
         XCTAssertEqual(stallMs.count, TapStallPlan.stallCount * TapStallPlan.eventsPerStall)
         XCTAssertEqual(order.count, TapStallPlan.orderCount)
+        // What the numbers rest on. They are printed first, so that a run that fails here can still be read.
+        XCTAssertTrue(labelsMatch, "the keys that switch are not the ones the pattern says: \(labelSelects)")
+        XCTAssertEqual(lateSends, 0, "keys sent after the main thread was free again")
+        XCTAssertEqual(selectOnMain, order.count, "sources selected off the main thread")
     }
 
     /// The start() line that adds the tap's source, with its line number, read from the source file.
