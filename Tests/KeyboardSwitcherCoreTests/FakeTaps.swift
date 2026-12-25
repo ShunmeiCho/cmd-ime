@@ -91,6 +91,11 @@ final class FakeTap: EventTap, @unchecked Sendable {
     }
 
     @discardableResult
+    func release(_ keyCode: Int, flags: CGEventFlags = []) -> Reply {
+        send(.keyUp, Self.key(keyCode, flags))
+    }
+
+    @discardableResult
     func modifier(_ keyCode: Int, flags: CGEventFlags = []) -> Reply {
         send(.flagsChanged, Self.key(keyCode, flags))
     }
