@@ -31,6 +31,8 @@ public final class InputSourceSwitcher: @unchecked Sendable {
     var postKana: (() -> Void)?
     private let queue: SwitchQueue
     private var resolvedSources: [InputRole: InputSourceInfo] = [:]
+    /// The last scan that worked. Each listener that starts works out `sourceSnapshot` from it again.
+    private var scan: InputSourceRefreshResult?
     private var sourceSnapshot: [InputSourceInfo]?
     /// Slots a switch was confirmed to, most recent first; a Toggle reads it.
     private(set) var recentSlots: [InputRole] = []
@@ -101,12 +103,27 @@ public final class InputSourceSwitcher: @unchecked Sendable {
     /// A scan that failed and fell back on that enumeration replaces nothing.
     public func updateConfig(_ config: SwitcherConfig, scan: InputSourceRefreshResult) {
         if scan.fallbackReason == nil {
+            self.scan = scan
             sourceSnapshot = scan.sources
         }
         updateConfig(config)
     }
 
+    /// The scan may be older than the last change, and the app may not have heard of that yet. So what this process
+    /// lists and did not when the scan began is added, and what it no longer lists is taken out. What it lists as it
+    /// did then, though the scan did not find it, stays out: that was removed.
     func listenerWillStart() {
+        if let scan, let before = scan.listedBefore {
+            sourceSnapshot = scan.sources
+            do {
+                let listed = try inputSources.listInputSources()
+                let now = Set(listed.map(\.id)), known = before.union(scan.sources.map(\.id))
+                sourceSnapshot = scan.sources.filter { now.contains($0.id) || !before.contains($0.id) }
+                    + listed.filter { !known.contains($0.id) }
+            } catch {
+                reportRefreshFailure(error)
+            }
+        }
         refreshResolvedSources()
     }
 
