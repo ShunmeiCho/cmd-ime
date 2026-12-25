@@ -797,15 +797,9 @@ impl Config {
 
     /// Without the entries and values this build cannot read, for a platform whose own types have no
     /// place for them. They are still in the file, and saving with the file at hand keeps them.
-    pub fn known_only(mut self) -> Config {
-        self.kept = Kept::default();
-        for binding in &mut self.bindings {
-            for trigger in std::iter::once(&mut binding.trigger).chain(binding.action.output.as_mut()) {
-                trigger.extra = Extra::default();
-                trigger.extra_sides = Extra::default();
-            }
-        }
-        self
+    pub fn known_only(self) -> Config {
+        let nothing = Config { bindings: Vec::new(), ..Config::default() };
+        self.with_unknown_of(nothing)
     }
 }
 

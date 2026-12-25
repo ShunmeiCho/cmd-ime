@@ -382,6 +382,11 @@ final class SwitchQueue: @unchecked Sendable {
     private let patienceWhileSelecting: TimeInterval
 
     private let condition = NSCondition()
+    /// Ends a wait on time. The system lets the timeout of a wait run over, by 100 ms and more in a process
+    /// it takes for a background one; a strict timer is left alone.
+    private let alarm = DispatchSource.makeTimerSource(
+        flags: .strict, queue: DispatchQueue(label: "CmdIME switch patience", qos: .userInteractive)
+    )
     /// Bumped on every request; a switch whose number is no longer the last abandons its pending start
     /// and confirmation retries.
     private var last = 0
@@ -397,6 +402,14 @@ final class SwitchQueue: @unchecked Sendable {
     init(patience: TimeInterval = 0.015, patienceWhileSelecting: TimeInterval = 0.05) {
         self.patience = patience
         self.patienceWhileSelecting = patienceWhileSelecting
+        alarm.setEventHandler { [weak self] in
+            self?.locked { self?.condition.broadcast() }
+        }
+        alarm.activate()
+    }
+
+    deinit {
+        alarm.cancel()
     }
 
     private func locked<Result>(_ body: () -> Result) -> Result {
@@ -468,15 +481,17 @@ final class SwitchQueue: @unchecked Sendable {
         locked {
             let awaited = last
             guard done < awaited, givenUpOn < awaited else { return }
-            let begunAt = Date()
+            let begunAt = DispatchTime.now()
             while done < awaited {
                 let isSelecting = takenUp >= awaited
-                guard condition.wait(until: begunAt + (isSelecting ? patienceWhileSelecting : patience)) else {
-                    // Taken up at the last moment: there is more patience now.
-                    if !isSelecting, takenUp >= awaited { continue }
+                let end = begunAt + (isSelecting ? patienceWhileSelecting : patience)
+                guard DispatchTime.now() < end else {
                     givenUpOn = awaited
                     return
                 }
+                alarm.schedule(deadline: end, leeway: .nanoseconds(0))
+                // The timeout is for an alarm that does not come at all.
+                condition.wait(until: Date(timeIntervalSinceNow: 2 * patienceWhileSelecting))
             }
         }
     }

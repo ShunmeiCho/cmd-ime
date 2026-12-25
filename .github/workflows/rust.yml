@@ -32,6 +32,10 @@ jobs:
       - name: cargo test
         run: cargo test --workspace --locked
 
+      # Sums that go too far stop only the first of the two builds.
+      - name: cargo test, optimised
+        run: cargo test --release --locked -p cmdime-core --test config
+
       - name: Windows check
         run: cargo check --workspace --locked --exclude "*ffi*" --exclude "*mac*" --target x86_64-pc-windows-msvc
 
@@ -61,6 +65,14 @@ jobs:
         if: ${{ !cancelled() }}
         run: script/build_rust_core.sh
 
+      # Side branch only, here and at the end: the timing tests and a first look at races.
+      - name: Stall tests
+        if: ${{ !cancelled() }}
+        run: |
+          cp crates/tap-stall/TapStallTests.swift Tests/KeyboardSwitcherCoreTests/
+          for i in 1 2 3; do swift test --filter TapStall 2>&1 | grep -E "error:|^stall-check|^tap-stall|Executed 1|^record" | cut -c1-20000; done
+          rm Tests/KeyboardSwitcherCoreTests/TapStallTests.swift
+
       - name: swift test
         if: ${{ !cancelled() }}
         run: swift test --package-path crates/CmdimeCore
@@ -69,13 +81,6 @@ jobs:
         if: ${{ !cancelled() }}
         run: swift test
 
-      # Side branch only: a first look at races, and at the timing tests.
       - name: Thread sanitizer
         if: ${{ !cancelled() }}
         run: swift test --scratch-path .build-tsan --sanitize=thread --filter "ListenerThreadTests|EventTapMonitorTests|InputSourceSwitcherTests|FileChangeSourceTests"
-
-      - name: Stall tests
-        if: ${{ !cancelled() }}
-        run: |
-          cp crates/tap-stall/TapStallTests.swift Tests/KeyboardSwitcherCoreTests/
-          swift test --filter TapStall

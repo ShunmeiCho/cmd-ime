@@ -331,6 +331,21 @@ fn numbers_compare_to_the_last_digit() {
     }
 }
 
+/// The place of the point is a sum, and in 64 bits the sum of these comes out the other way round.
+#[test]
+fn numbers_compare_whatever_the_exponent() {
+    let same = |a: &str, b: &str| same(&serde_json::from_str(a).unwrap(), &serde_json::from_str(b).unwrap());
+    let (most, least) = (i64::MAX, i64::MIN);
+    assert!(same(&format!("10e{}", most - 1), &format!("1e{most}")));
+    assert!(!same(&format!("1e{most}"), &format!("0.1e{least}")));
+    assert!(!same(&format!("12e{most}"), &format!("0.12e{}", least + 1)));
+    let far = format!("1e{}", i128::MAX);
+    let further = format!("1e{}0", i128::MAX);
+    for beyond in [&far, &further] {
+        assert!(std::panic::catch_unwind(|| same(beyond, beyond)).is_err(), "{beyond}");
+    }
+}
+
 #[test]
 fn the_checksum_is_sha256() {
     assert_eq!(sha256(b""), "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855");

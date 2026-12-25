@@ -1174,13 +1174,15 @@ final class EventTapMonitorTests: XCTestCase {
         var config = SwitcherConfig.default
         config.bindings.removeAll { $0.trigger.kind == .oneShotModifier && $0.trigger.keyCode == 55 }
         config.bindings.append(KeyBinding(trigger: try ShortcutParser.parse("double-left-command"), action: .switchInputSource(.japanese)))
-        let monitor = EventTapMonitor(config: config, inputSources: StubInputSourceService(sources: makeSwitchSources()))
+        var clock: TimeInterval = 100
+        let monitor = EventTapMonitor(config: config, inputSources: StubInputSourceService(sources: makeSwitchSources()), now: { clock })
         var switchedRoles: [InputRole] = []
         monitor.onSwitch = { role, _ in switchedRoles.append(role) }
 
         _ = monitor.handleFlagsChangedForTesting(makeKeyboardEvent(keyCode: 55, flags: [.maskCommand]))
         _ = monitor.handleFlagsChangedForTesting(makeKeyboardEvent(keyCode: 55))
         RunLoop.current.run(until: Date().addingTimeInterval(TapTiming.doubleTapWindow + 0.05))
+        clock += TapTiming.doubleTapWindow + 0.05
         _ = monitor.handleFlagsChangedForTesting(makeKeyboardEvent(keyCode: 55, flags: [.maskCommand]))
         _ = monitor.handleFlagsChangedForTesting(makeKeyboardEvent(keyCode: 55))
         drainMainQueue()
