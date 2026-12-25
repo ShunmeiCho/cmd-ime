@@ -14,10 +14,10 @@ use super::session::{interactive, runs_above_tool};
 use super::sources::{ACTIVATE_FLAGS, Profile, Sources, hkl_text, layout_of, post_request};
 use super::uia::Uia;
 use super::watch::Watch;
-use super::windows_on_screen::{Before, bring_to_front, foreground, owner, wait, wait_for};
+use super::windows_on_screen::{Before, foreground, owner, wait, wait_for};
 use super::{apps, input, pump_messages, say};
 use crate::batch::{Bench, Blocked};
-use crate::care::Snapshot;
+use crate::care::{Purpose, Snapshot};
 use crate::clock::Stamp;
 use crate::engine::{Commit, Desk, Focus, Unread};
 use crate::judge::lost_focus;
@@ -107,15 +107,13 @@ impl Machine {
         Ok(())
     }
 
-    fn bring(&mut self, host: &str) -> Result<(), Blocked> {
+    fn bring(&mut self, host: &str, purpose: Purpose) -> Result<(), Blocked> {
         self.in_front = false;
         self.open_document(host)?;
         self.host = host.into();
-        let top = self.document()?.top;
-        bring_to_front(top).map_err(Blocked::Focus)?;
-        // Until here the tool itself moved the focus.
-        self.composition();
-        Ok(())
+        let document = self.documents.get_mut(host).ok_or_else(|| "no test document is open".to_string())?;
+        let mut guard = Guard { uia: &self.uia, watch: &mut self.watch };
+        guard.bring_to_front(document.top, document.own_window(), purpose)
     }
 
     fn focused(&mut self) -> Result<(), Blocked> {
@@ -200,8 +198,8 @@ impl Machine {
 
     /// Puts modes and input source back, whoever is at the machine. Nothing is typed for it, but the
     /// own window is in front for as long as it takes.
-    pub fn restore(&mut self, snapshot: &Snapshot) -> Result<(), String> {
-        let shown = self.bring(OWN).and_then(|()| {
+    pub fn restore(&mut self, snapshot: &Snapshot, purpose: Purpose) -> Result<(), String> {
+        let shown = self.bring(OWN, purpose).and_then(|()| {
             wait(Duration::from_millis(300));
             self.focused()
         });
@@ -409,7 +407,7 @@ impl Bench for Machine {
             self.undisturbed()?;
         }
         if !self.in_front || self.host != host {
-            self.bring(host)?;
+            self.bring(host, Purpose::Typing)?;
         }
         let top = self.document()?.top;
         self.guard().stay(top, Duration::from_millis(300))?;

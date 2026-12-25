@@ -13,12 +13,13 @@ use super::EXIT_HUMAN;
 use super::apps::{DECOY, DECOY_TEXT, Document, Place, Role, unique};
 use super::bench::Machine;
 use super::run::stopped;
-use super::windows_on_screen::{Before, bring_to_front, wait, wait_for};
+use super::windows_on_screen::{Before, wait, wait_for};
 use crate::batch::{Bench, Blocked};
 use crate::calibration::{
     Calibration, EXIT_FOCUS, Ends, GROUP, Group, SMALL_GROUP, Sentinel, SentinelKind, agreed, without_commit_key,
     without_first_key,
 };
+use crate::care::Purpose;
 use crate::clock::Stamp;
 use crate::engine::{Halt, Trial, Unread, attempt, series};
 use crate::files;
@@ -84,7 +85,7 @@ pub fn sentinel(
             decoy = Some(Document::launch(&job.host, Role::Decoy, &place, &before, machine.guard().uia)?);
         }
         let decoy = decoy.as_mut().ok_or("there is no decoy".to_string())?;
-        bring_to_front(decoy.top).map_err(Blocked::Focus)?;
+        machine.guard().bring_to_front(decoy.top, None, Purpose::Typing)?;
         taken = true;
         if opened {
             decoy.settle(DECOY_TEXT, &mut machine.guard())?;

@@ -162,11 +162,11 @@ fn is_first_key_leak(text: &str, expect: &Expect) -> bool {
 }
 
 /// What the document held after the extra Enter key, and how long after. None unless the whole key was
-/// injected, once the text had settled, and the document could be read then: anything less proves
-/// nothing, neither that a line began nor that none did.
-fn after_enter(raw: &Raw) -> Option<(String, u64)> {
+/// injected, after the last read of the text that counts, and the document could be read then: anything
+/// less proves nothing, neither that a line began nor that none did.
+fn after_enter(raw: &Raw, settle: &Settle) -> Option<(String, u64)> {
     let (pressed, read) = (raw.enter_time?, raw.after_enter.as_ref()?);
-    let settled = raw.reads.as_ref()?.last()?.time <= pressed;
+    let settled = reads_in_time(raw, settle)?.last()?.time <= pressed;
     let proves = settled && raw.enter_events == Some(2) && read.ok && pressed <= read.time;
     proves.then(|| (normalise(&read.text), read.time.since(pressed)))
 }
@@ -175,13 +175,13 @@ fn after_enter(raw: &Raw) -> Option<(String, u64)> {
 /// that key for itself.
 pub fn starts_new_line(raw: &Raw, text: &str, settle: &Settle) -> bool {
     let limit = u64::from(settle.timeout_ms) * 1000;
-    after_enter(raw).is_some_and(|(held, waited)| waited <= limit && held == format!("{text}\n"))
+    after_enter(raw, settle).is_some_and(|(held, waited)| waited <= limit && held == format!("{text}\n"))
 }
 
 /// The Enter key had all its time, and no line began: the input method kept it.
 fn keeps_enter(raw: &Raw, settle: &Settle) -> bool {
     let limit = u64::from(settle.timeout_ms) * 1000;
-    after_enter(raw).is_some_and(|(held, waited)| waited >= limit && !held.ends_with('\n'))
+    after_enter(raw, settle).is_some_and(|(held, waited)| waited >= limit && !held.ends_with('\n'))
 }
 
 /// Settled text that was found not to be committed, and nothing else about the attempt is in doubt.

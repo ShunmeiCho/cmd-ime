@@ -15,7 +15,7 @@ use super::windows_on_screen::wait;
 use super::{EXIT_HUMAN, EXIT_NOT_RESTORED, say};
 use crate::batch::{self, Blocked, Calibrations, Choice, Ended, Identity, Journal, Plan, plan};
 use crate::calibration::{EXIT_FOCUS, Ends, SelfTest, SentinelKind, Wanted, calibrated, wanted};
-use crate::care::{Kept, Snapshot};
+use crate::care::{Kept, Purpose, Snapshot};
 use crate::clock::Stamp;
 use crate::engine::Desk;
 use crate::judge::Calibrated;
@@ -83,9 +83,12 @@ fn kept() -> Kept {
 }
 
 /// Gives a person time to stop it, records the input state, works, and puts the state back, however the
-/// work ends. The work gives its exit code. Returns the one to end with, and whether the state is the one from
-/// before.
-fn session(protocol: &Protocol, work: impl FnOnce(&mut Machine, &Snapshot) -> i32) -> (i32, Result<(), String>) {
+/// work ends. The work gives its exit code, or why it had to stop. Returns the code to end with, and whether the
+/// state is the one from before.
+fn session(
+    protocol: &Protocol,
+    work: impl FnOnce(&mut Machine, &Snapshot) -> Result<i32, Blocked>,
+) -> (i32, Result<(), String>) {
     let kept = kept();
     let mut machine = match kept.check().and_then(|()| Machine::open(protocol.clone(), None)) {
         Ok(machine) => machine,
@@ -106,19 +109,25 @@ fn session(protocol: &Protocol, work: impl FnOnce(&mut Machine, &Snapshot) -> i3
         }
     };
     let whole = AssertUnwindSafe(|| {
-        let recorded = machine.record_modes(&mut snapshot).and_then(|()| Ok(kept.keep(&snapshot)?));
-        match recorded {
-            Ok(()) => work(&mut machine, &snapshot),
-            Err(blocked) => stopped(&blocked),
-        }
+        machine.record_modes(&mut snapshot)?;
+        kept.keep(&snapshot)?;
+        work(&mut machine, &snapshot)
     });
-    let code = catch_unwind(whole).unwrap_or(1);
-    leave(machine, &snapshot, &kept, code)
+    let ended = catch_unwind(whole);
+    let purpose = Purpose::after(&ended);
+    let code = ended.map_or(1, |ended| ended.unwrap_or_else(|blocked| stopped(&blocked)));
+    leave(machine, &snapshot, &kept, code, purpose)
 }
 
 /// Puts the input source back and closes what was opened. What could not be done shows in the exit code.
-fn leave(mut machine: Machine, snapshot: &Snapshot, kept: &Kept, code: i32) -> (i32, Result<(), String>) {
-    let restored = machine.restore(snapshot).and_then(|()| kept.done());
+fn leave(
+    mut machine: Machine,
+    snapshot: &Snapshot,
+    kept: &Kept,
+    code: i32,
+    purpose: Purpose,
+) -> (i32, Result<(), String>) {
+    let restored = machine.restore(snapshot, purpose).and_then(|()| kept.done());
     let closed = machine.close();
     say_what_stays();
     if let Err(why) = &restored {
@@ -162,16 +171,9 @@ pub fn self_test(options: &SelfTestOptions) -> Result<i32, String> {
         return Err(format!("this exe failed the {:?} focus test in {}; it needs a fix", failed.kind, failed.host));
     }
 
-    let work = |machine: &mut Machine, _: &Snapshot| match test_all(
-        machine,
-        &protocol,
-        &options.protocol,
-        tests,
-        &mut test,
-        &path,
-    ) {
-        Ok(all_passed) => i32::from(!all_passed),
-        Err(blocked) => stopped(&blocked),
+    let work = |machine: &mut Machine, _: &Snapshot| {
+        let all_passed = test_all(machine, &protocol, &options.protocol, tests, &mut test, &path)?;
+        Ok(i32::from(!all_passed))
     };
     Ok(session(&protocol, work).0)
 }
@@ -368,20 +370,17 @@ pub fn measure(options: &MeasureOptions) -> Result<i32, String> {
     let work = |machine: &mut Machine, snapshot: &Snapshot| {
         let before =
             json!({"kind": "before", "time": Stamp::now(), "source": snapshot.source, "modes": snapshot.modes});
-        if let Err(why) = journal.note(&before) {
-            return stopped(&why.into());
-        }
+        journal.note(&before)?;
         let deadline = machine.now().after(u64::from(options.minutes.min(MAX_MINUTES)) * 60_000_000);
         let ended = batch::run(machine, &mut journal, &protocol, &calibrations, &jobs, &identity, deadline);
         how = format!("{ended:?}");
-        let blocked = match ended {
-            Ended::Done | Ended::OutOfTime => return i32::from(not_all),
-            Ended::Incomplete(_) => return 1,
-            Ended::Focus(why) => Blocked::Focus(why),
-            Ended::Human(why) => Blocked::Human(why),
-            Ended::Fault(why) => Blocked::Unavailable(why),
-        };
-        stopped(&blocked)
+        match ended {
+            Ended::Done | Ended::OutOfTime => Ok(i32::from(not_all)),
+            Ended::Incomplete(_) => Ok(1),
+            Ended::Focus(why) => Err(Blocked::Focus(why)),
+            Ended::Human(why) => Err(Blocked::Human(why)),
+            Ended::Fault(why) => Err(Blocked::Unavailable(why)),
+        }
     };
     let (code, restored) = session(&protocol, work);
     say(format!("{how}; raw attempts are in {}", journal.attempts.display()));
@@ -406,6 +405,8 @@ pub fn restore(protocol: &Path) -> Result<i32, String> {
         return Ok(0);
     };
     let mut machine = Machine::open(files::protocol(protocol)?, None)?;
+    // Whoever started this may still hold the key that did it.
+    wait(Duration::from_secs(1));
     machine.watch.arm()?;
-    Ok(leave(machine, &snapshot, &kept, 0).0)
+    Ok(leave(machine, &snapshot, &kept, 0, Purpose::PuttingBack { by_itself: true }).0)
 }

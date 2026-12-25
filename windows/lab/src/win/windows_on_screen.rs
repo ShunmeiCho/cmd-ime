@@ -13,7 +13,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
 use windows::core::{BOOL, PCWSTR};
 
 use super::uia::Uia;
-use super::{input, pump_messages, wide};
+use super::{pump_messages, wide};
 
 /// The windows that were there at some moment, to tell which ones came later.
 pub struct Before(Vec<HWND>);
@@ -152,22 +152,15 @@ pub fn focused_control(hwnd: HWND) -> Option<HWND> {
     (!info.hwndFocus.is_invalid()).then_some(info.hwndFocus)
 }
 
-pub fn bring_to_front(hwnd: HWND) -> Result<(), String> {
-    for _ in 0..8 {
-        if foreground() == hwnd {
-            return Ok(());
+/// Asks the system to put this window in front, which it may refuse. Injects nothing.
+pub fn ask_for_the_front(hwnd: HWND) {
+    // SAFETY: a stale handle only makes these fail.
+    unsafe {
+        if IsIconic(hwnd).as_bool() {
+            let _ = ShowWindow(hwnd, SW_RESTORE);
         }
-        input::nudge();
-        // SAFETY: a stale handle only makes these fail.
-        unsafe {
-            if IsIconic(hwnd).as_bool() {
-                let _ = ShowWindow(hwnd, SW_RESTORE);
-            }
-            let _ = SetForegroundWindow(hwnd);
-        }
-        wait(Duration::from_millis(100));
+        let _ = SetForegroundWindow(hwnd);
     }
-    Err("the test window could not be brought to the front".into())
 }
 
 pub fn close(hwnd: HWND) {

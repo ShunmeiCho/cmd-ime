@@ -5,10 +5,12 @@ use std::collections::BTreeMap;
 use std::fs;
 use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
+use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
+use crate::batch::Blocked;
 use crate::files;
 
 type Point = (i32, i32);
@@ -59,6 +61,87 @@ impl Held {
             _ => None,
         }
     }
+}
+
+/// Why a test window is brought to the front.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Purpose {
+    /// Keys are going to be typed into it.
+    Typing,
+    /// The state from before the run is put back. Tells whether the run came to its end by itself.
+    PuttingBack { by_itself: bool },
+}
+
+impl Purpose {
+    /// What comes after a run that ended like this: with an exit code, by having to stop, or by a fault of the
+    /// tool. Whatever made it stop, nobody may find anything injected after it.
+    pub fn after(ended: &std::thread::Result<Result<i32, Blocked>>) -> Purpose {
+        Purpose::PuttingBack { by_itself: matches!(ended, Ok(Ok(_))) }
+    }
+}
+
+/// A test window on its way to the front.
+pub trait Front {
+    /// Drops what the window has noted so far.
+    fn forget(&mut self);
+    /// Whether it noted since then that it lost the focus. Only the own test window tells.
+    fn lost_it(&mut self) -> bool;
+    fn in_front(&mut self) -> bool;
+    /// Nobody is at the machine.
+    fn alone(&mut self) -> Result<(), Blocked>;
+    /// Injects a mouse event that moves nothing. The system lets the program that made the last input choose
+    /// the window in front.
+    fn nudge(&mut self);
+    /// Asks the system for the front, which it may refuse. Injects nothing.
+    fn ask(&mut self);
+    fn wait(&mut self, time: Duration);
+}
+
+/// How often the front is asked for, and how the time until the next try is spent.
+const TRIES: u32 = 8;
+const LOOKS: u32 = 10;
+const LOOK: Duration = Duration::from_millis(10);
+
+/// Brings a test window to the front. Every mouse event that this takes has a look for a person right before it, and
+/// there is none after somebody came or the run had to stop. From the moment the window is in front, a focus that it
+/// loses is left for the checks before the next key: what it noted stays.
+pub fn bring_to_front(window: &mut dyn Front, purpose: Purpose) -> Result<(), Blocked> {
+    // Until here the tool itself moved the focus.
+    window.forget();
+    let mut somebody = None;
+    for _ in 0..TRIES {
+        if window.in_front() {
+            return Ok(());
+        }
+        let may_nudge = match purpose {
+            // It was in front already, and is not fetched back.
+            Purpose::Typing if window.lost_it() => {
+                return Err(Blocked::Focus("the window lost the focus while it was brought to the front".into()));
+            }
+            Purpose::Typing => {
+                window.alone()?;
+                true
+            }
+            Purpose::PuttingBack { by_itself } => {
+                by_itself && somebody.is_none() && {
+                    somebody = window.alone().err();
+                    somebody.is_none()
+                }
+            }
+        };
+        if may_nudge {
+            window.nudge();
+        }
+        window.ask();
+        for _ in 0..LOOKS {
+            window.wait(LOOK);
+            if window.in_front() {
+                return Ok(());
+            }
+        }
+    }
+    let there = somebody.map_or_else(String::new, |blocked| format!(" while somebody is at the machine: {blocked}"));
+    Err(Blocked::Focus(format!("the test window could not be brought to the front{there}")))
 }
 
 /// What a program shows after the text of the document it was given, or None when it shows something else.

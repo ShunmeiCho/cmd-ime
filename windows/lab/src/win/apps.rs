@@ -18,14 +18,15 @@ use super::session::tool_elevated;
 use super::uia::{Pattern, Uia, read as read_element, runtime_id};
 use super::watch::Watch;
 use super::windows_on_screen::{
-    Before, bring_to_front, child_of, close, dialog_of, exists, focused_control, foreground, text_of_control, title_of,
-    visible, wait_for, window_titled,
+    Before, ask_for_the_front, child_of, close, dialog_of, exists, focused_control, foreground, text_of_control,
+    title_of, visible, wait, wait_for, window_titled,
 };
 use super::{handle, input, registry, say, sink};
 use crate::batch::Blocked;
-use crate::care::{Held, RUN, RunFolder, added_at_the_end};
+use crate::care::{Front, Held, Purpose, RUN, RunFolder, added_at_the_end, bring_to_front};
 use crate::clock::Stamp;
 use crate::engine::{Focus, Unread};
+use crate::judge::lost_focus;
 use crate::protocol::OWN;
 
 /// What the window that takes the focus away contains, before and after.
@@ -108,6 +109,12 @@ impl Guard<'_> {
         why.map_or(Ok(()), |why| Err(Blocked::Human(why)))
     }
 
+    /// Brings a test window to the front. The own one, where it is going to be typed in, also tells what it noted
+    /// on the way.
+    pub fn bring_to_front(&mut self, top: HWND, own: Option<&mut Own>, purpose: Purpose) -> Result<(), Blocked> {
+        bring_to_front(&mut OnItsWay { guard: self, top, own }, purpose)
+    }
+
     /// Polls until the closure returns something. It ends early when somebody is at the machine or
     /// this window is no longer in front, if only for a moment.
     pub fn wait_for<T>(
@@ -127,6 +134,43 @@ impl Guard<'_> {
     /// Waits, and ends early like that.
     pub fn stay(&mut self, top: HWND, time: Duration) -> Result<(), Blocked> {
         self.wait_for(top, time, |_| None::<()>).map(|_| ())
+    }
+}
+
+/// A test window on its way to the front, and what is asked on the way.
+struct OnItsWay<'a, 'g> {
+    guard: &'a mut Guard<'g>,
+    top: HWND,
+    own: Option<&'a mut Own>,
+}
+
+impl Front for OnItsWay<'_, '_> {
+    fn forget(&mut self) {
+        self.lost_it();
+    }
+
+    fn lost_it(&mut self) -> bool {
+        self.own.as_mut().is_some_and(|own| lost_focus(&own.events()))
+    }
+
+    fn in_front(&mut self) -> bool {
+        foreground() == self.top
+    }
+
+    fn alone(&mut self) -> Result<(), Blocked> {
+        self.guard.alone()
+    }
+
+    fn nudge(&mut self) {
+        input::nudge();
+    }
+
+    fn ask(&mut self) {
+        ask_for_the_front(self.top);
+    }
+
+    fn wait(&mut self, time: Duration) {
+        wait(time);
     }
 }
 
@@ -241,7 +285,7 @@ impl Document {
     /// Waits for the text field to have the focus and remembers which one it is.
     pub fn settle(&mut self, text: &str, guard: &mut Guard) -> Result<(), Blocked> {
         guard.alone()?;
-        bring_to_front(self.top).map_err(Blocked::Focus)?;
+        guard.bring_to_front(self.top, None, Purpose::Typing)?;
         guard.stay(self.top, Duration::from_millis(1500))?;
         if let Reader::Element(..) = self.reader {
             self.reader = guard

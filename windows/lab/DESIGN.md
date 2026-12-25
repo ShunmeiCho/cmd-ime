@@ -11,7 +11,7 @@ last section says what the rehearsal showed and what is still open.
 
 | Part | Files | Runs on |
 |---|---|---|
-| Rules: judge, report, protocol, self-test record, files; what may be deleted, put back and looked at (`care.rs`) | `src/*.rs` | any system |
+| Rules: judge, report, protocol, self-test record, files; what may be deleted, put back and looked at, and how a window comes to the front (`care.rs`) | `src/*.rs` | any system |
 | Order of checks, keys and reads; order of cells | `src/engine.rs`, `src/batch.rs` | any system |
 | Everything that touches Windows | `src/win/*.rs` | Windows |
 
@@ -93,32 +93,35 @@ Before every key the controller compares what has the focus with the one documen
    handle of its own, so step 2 already answers this there and step 4 is left out.
 
 Every key goes through all of them, the first one of the probe included, and so does every look while
-waiting, with 10 ms between two of them. Step 4 and the title of Notepad ask another program and take
-milliseconds, so steps 1 and 2 come after them. Whether somebody is at the machine is asked before all this and
-once more after it. One difference ends the batch before another key is sent, and so does an application that does not come to the
-front between two attempts (`batch.rs` `Blocked`). While a program is being opened its
-new window has to stay in front all the time (`apps.rs` `Guard::wait_for`), and from then on the tool never
-fetches it back between two attempts: it looks first whether it is still there (`bench.rs` `in_front`). A
-read asks for the focused field too. When that is another one, or the browser's window shows another page,
-the batch ends there and then, although the next check might find everything in its place again (`engine.rs`
-`Unread`). Everything else that keeps a document from being read, a file that cannot be opened or a window
-that gives no answer, says nothing about the focus; that read has failed, and the next key has a check of
-its own. The down and up of a key are one injection, so no key stays down.
+waiting. Between two of those the tool sleeps for 10 ms at most, and a look takes its own time besides.
+Step 4 and the title of Notepad ask another program and take milliseconds, so steps 1 and 2 come after them.
+Whether somebody is at the machine is asked before all this and once more after it. One difference ends the
+batch before another key is sent, and so does an application that does not come to the front between two
+attempts (`batch.rs` `Blocked`). While a program is being opened its new window has to stay in front all the
+time (`apps.rs` `Guard::wait_for`), and from then on the tool never fetches it back between two attempts: it
+looks first whether it is still there (`bench.rs` `in_front`). A read asks for the focused field too. When that
+is another one, or the browser's window shows another page, the batch ends there and then, although the next
+check might find everything in its place again (`engine.rs` `Unread`). Everything else that keeps a document
+from being read, a file that cannot be opened or a window that gives no answer, says nothing about the focus;
+that read has failed, and the next key has a check of its own. The down and up of a key are one injection, so no key stays down.
 
 The test window also notes by itself when its field loses the focus (`own.rs` `edit_procedure`). The tool
 reads these notes before every key, before the switch, at the end and between two attempts, and one of them
 ends the batch even when everything is in its place again (`engine.rs` `check`, `bench.rs` `in_front`); an
-attempt that holds one is invalid (`judge.rs` `lost_focus`). What the tool does to that field itself, a new
-field or bringing the window to the front, is taken out where it happens. The four other programs tell
-nobody. A focus that leaves one of them between two looks, or during the call that switches, and is back for
-the next one is not seen.
+attempt that holds one is invalid (`judge.rs` `lost_focus`). What the tool does to that field itself is taken
+out: a new field where it happens, and a window it had left where it asks for that window again. There only what
+was noted before the first request is dropped (`care.rs` `bring_to_front`). Everything noted after it counts, so a
+focus that is lost as soon as the window has it ends the batch too, and the window is not fetched back. The four
+other programs tell nobody. A focus that leaves one of them between two looks, or during the call that switches,
+and is back for the next one is not seen.
 
 **What is left between the look and the key** cannot be taken away from outside, because Windows has no call
 that types only if a certain window is in front. So the tool promises a bound and not that no key ever goes
 astray. Every whole look, at the focus and for a person, lets one injection through at most, one key or the one
-shortcut below; the next injection has a look of its own. After a look that found something wrong, or after a
-note of the test window that the tool has read, nothing is injected any more. But what happens only after a look
-has begun, a window that comes to the front or a person who does, may still send that one injection elsewhere.
+shortcut below; the next injection has a look of its own. The one mouse event below has a look for a person of its
+own as well. After a look that found something wrong, or after a note of the test window that the tool has read,
+nothing is injected any more. But what happens only after a look has begun, a window that comes to the front or a
+person who does, may still send that one injection elsewhere.
 
 It can be a letter, Space, Enter, Esc, Shift, or Ctrl and End. Enter and Esc may answer a message there and
 Shift may switch the mode of an input method; the others type or move the cursor. The next look ends the batch
@@ -128,11 +131,11 @@ test window no look will say that anything happened.
 This is accepted on three conditions: nobody uses the machine during a run, no batch types for longer than an
 hour, and the first run with keys on a machine is watched by its owner.
 
-How long the moment is can only be measured in part. In the two whole rehearsals of version 8 half of the
-looks at the focus had ended 2 µs or less before the injection was called in the test window and 40 µs or less in
-the other programs, and the longest 1.2 ms; for about 4000 keys of the probes that was 94 ms altogether in the one
-and 42 ms in the other. Most of it is the question about a person, which comes in between since version 7 and
-notices whoever came during a slow look.
+How long the moment is can only be measured in part. In two rehearsals of version 8, the first of which lacks
+the 90 attempts in the terminal, half of the looks at the focus had ended 2 µs or less before the injection was
+called in the test window and 40 µs or less in the other programs, and the longest 1.2 ms. For the 3690 keys of
+the probes in the first that was 94 ms altogether, and 42 ms for the 4230 keys in the other. Most of it is the
+question about a person, which comes in between since version 7 and notices whoever came during a slow look.
 Neither the rest of a look after it has asked for the window in front nor the time inside the injection is in
 these numbers. The answer of step 4 is older, about 4 ms as a rule and some tenths of a second when
 the other program is busy, but in that time only the field inside the same window can go unnoticed.
@@ -160,6 +163,20 @@ the editor, once, after the document was opened, and goes the same way as every 
 then all four steps, then nobody at the machine still (`apps.rs` `go_to_the_end`). In another window it would
 move the cursor or scroll. No shortcut saves or closes anything, because it could do that to a document of
 somebody else.
+
+**The only mouse event** moves nothing. Windows lets [the process that received the last input][setfront] choose
+the window in front, and a tool that was started in a console is not that process. So a test window that is not in
+front may take such an event first (`care.rs` `bring_to_front`). It has a look for a person right before it, every
+time, and whoever is found ends the run. It has no look at the focus: the window that will be typed in is not in
+front yet, and the event types nothing and moves no cursor. There are eight tries at most. The ways without an
+injection are worse. [Sharing the input state of the window in front][attach] would reach into the program of
+somebody else, and to change the time after which Windows gives the front to any program would change a setting of
+the user.
+
+**After a stop** nothing is injected any more, this event included. That goes for a lost focus, a person and a fault
+of the tool (`care.rs` `Purpose`). What is left to do then, putting back the input state, needs a window of the tool in
+front; it only asks for that, and Windows may refuse. A run that came to its end by itself may use the event for it,
+with the same look before it, and once somebody is found it only asks as well.
 
 ## Reading the text
 
@@ -207,9 +224,10 @@ it back is checked by the same identity (`bench.rs` `is_active`).
 
 Which source is active holds for the whole session, but an internal mode belongs to [the thread of one
 window][comp]. In the rehearsal a window that is in front when Microsoft Pinyin is left has forgotten its
-English mode when Pinyin comes back, with this tool or without it, and a window that is behind keeps it. A run
-that began while Pinyin was active took the mode from the window that had been in front, and nobody could put
-it back there. So nothing begins while an input method is active (`record_source`).
+English mode when Pinyin comes back, with this tool or without it. A window that is behind keeps it as long as
+this tool does not run; the next paragraph says what a run does to it. A run that began while Pinyin was active
+took the mode from the window that had been in front, and nobody could put it back there. So nothing begins
+while an input method is active (`record_source`).
 
 A run reaches the windows behind as well, because `ActivateProfile` with the flag for the session activates a
 profile [for all threads in the current desktop][activate], and no program can ask another one for its mode. So
@@ -231,7 +249,8 @@ second. One that cannot be read, or still moves after five seconds, ends the run
 All this is written to one file, `cmdime-before-run.json` in the folder for temporary files, before the
 first switch, and the file is deleted once all of it is back (`care.rs` `Kept`). While it is there, no run
 begins: what a run that was killed left behind must not be taken for the state of the user. `lab restore`
-puts that back and deletes the file. The log of the batch keeps a copy.
+puts that back and deletes the file. It watches for a person from one second after its start, when the key that
+started it is up again. The log of the batch keeps a copy.
 
 Windows can keep [an input source for every window][perwindow]. Nobody could then put back what the other
 windows had, so with that setting nothing begins either (`bench.rs` `open`).
@@ -239,7 +258,8 @@ windows had, so with that setting nothing begins either (`bench.rs` `open`).
 When a run ends, for whatever reason, a fault of the tool included, it puts back the modes in its own window and
 then the source, reads them again and says so when that failed (exit code 5; `run.rs` `session`).
 That types nothing, but it keeps a window of its own in front for some seconds, also after a person took
-over. If that window cannot come to the front, only the source is put back, and the exit code is 5.
+over. If that window cannot come to the front, as Windows may decide after a stop, only the source is put back, and
+the exit code is 5.
 
 Test documents and profiles lie in one new temporary folder. Only the process that made it deletes it; the
 one that is interrupted in the self test is a guest there (`care.rs` `RunFolder`). A window is asked to
@@ -335,6 +355,7 @@ Still open:
 [uiahandle]: https://learn.microsoft.com/en-us/windows/win32/api/uiautomationclient/nf-uiautomationclient-iuiautomationelement-get_currentnativewindowhandle
 [perwindow]: https://learn.microsoft.com/en-us/windows/win32/api/winuser/nf-winuser-systemparametersinfow
 [setfront]: https://learn.microsoft.com/en-us/windows/win32/api/winuser/nf-winuser-setforegroundwindow
+[attach]: https://learn.microsoft.com/en-us/windows/win32/api/winuser/nf-winuser-attachthreadinput
 [uiafocus]: https://learn.microsoft.com/en-us/windows/win32/api/uiautomationclient/nf-uiautomationclient-iuiautomation-getfocusedelement
 [uiaid]: https://learn.microsoft.com/en-us/windows/win32/api/uiautomationclient/nf-uiautomationclient-iuiautomationelement-getruntimeid
 [uiavalue]: https://learn.microsoft.com/en-us/windows/win32/api/uiautomationclient/nf-uiautomationclient-iuiautomationvaluepattern-get_currentvalue

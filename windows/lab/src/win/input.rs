@@ -36,7 +36,7 @@ pub fn chord(scans: &[u16]) -> u32 {
 }
 
 /// A mouse event that moves nothing. The process that made the last input may set the foreground
-/// window.
+/// window. Like a key it needs a look before it, so only `Guard::bring_to_front` asks for it.
 pub fn nudge() {
     let mi = MOUSEINPUT { dwFlags: MOUSEEVENTF_MOVE, ..MOUSEINPUT::default() };
     send(&[INPUT { r#type: INPUT_MOUSE, Anonymous: INPUT_0 { mi } }]);

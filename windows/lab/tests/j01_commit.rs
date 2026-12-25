@@ -6,7 +6,7 @@ mod common;
 use common::mock::{Event, Mock};
 use common::*;
 use lab::engine::{Trial, Unread, attempt};
-use lab::judge::{Expect, judge};
+use lab::judge::{Expect, judge, waits_for_commit};
 use lab::model::{Path, Raw, Start, TextResult};
 use lab::protocol::{HOSTS, Pair, Protocol, says_committed};
 use serde_json::{Value, json};
@@ -97,6 +97,31 @@ fn j01_a_stored_confirmation_has_to_show_the_new_line() {
     assert_eq!(timed(json!(null), 700), TextResult::Undecided, "nobody knows when it was pressed");
     for events in [json!(0), json!(1), json!(null)] {
         assert_eq!(judge(with(confirmed(raw_json("你好")), "enter_events", events)), TextResult::Undecided);
+    }
+}
+
+/// The time for reading ends 3000 ms after the commit key. A read that came later says nothing about the text, and
+/// so nothing about whether the Enter key was sent after the last look at it.
+#[test]
+fn j01_a_read_after_the_time_was_up_takes_nothing_away_from_the_enter_key() {
+    let protocol = protocol();
+    for host in ["notepad", "vscode"] {
+        let expect = Expect { host, ..expect(&protocol, Path::Message) };
+        let attempt = |text: &str, extra: &[Value], enter: i64, after: Value| {
+            let reads = [2600, 2800, 3000].map(|ms| read_at(ms, text)).into_iter().chain(extra.iter().cloned());
+            let row = with(confirmed(raw_json(text)), "reads", reads.collect());
+            raw(with(with(row, "enter_time", after_commit(enter)), "after_enter", after))
+        };
+        for extra in [&[][..], &[read_at(3100, "你好")], &[read_at(3100, "nihao ")], &[failed_read_at(3100)]] {
+            let judged = |enter| judge(&attempt("你好", extra, enter, read_at(3200, "你好\n")), &expect).text;
+            assert_eq!(judged(3010), TextResult::Correct, "{host}, {extra:?}");
+            assert_eq!(judged(2999), TextResult::Undecided, "{host}, {extra:?}: before the last read that counts");
+
+            // The other use of the same key: the input method kept it for all of its time.
+            let mut open = attempt("nihao", extra, 3010, read_at(6010, "nihao"));
+            open.committed = Some(false);
+            assert!(waits_for_commit(&open, &expect), "{host}, {extra:?}");
+        }
     }
 }
 

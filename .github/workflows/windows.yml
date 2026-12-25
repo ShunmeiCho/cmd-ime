@@ -216,7 +216,8 @@ jobs:
           $ran_too, $behind = Come-Back behind
           "behind                         $ran_too     $behind"
 
-          # What a run does take away: somebody selects the input method elsewhere first. This is only shown.
+          # What a run does take away: somebody selects the input method elsewhere first. That is only shown, but the
+          # run itself has to come to its end like the others.
           foreach ($name in '', 'elsewhere') {
             $left = Set-English $theirs
             $null = Switch-To $other $us
@@ -231,6 +232,7 @@ jobs:
           $right = $right -and $refused -eq 'exit 1, 0 rows, put back True' -and $first -eq $english -and $kept -eq $english
           $right = $right -and $ran -eq $whole -and $with -eq $without
           $right = $right -and $ran_too -eq $whole -and $alone -like "$english / *" -and $behind -eq $alone
+          $right = $right -and $what -eq $whole
           exit [int](-not $right)
 
       - name: Self test
