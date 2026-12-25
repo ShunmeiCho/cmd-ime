@@ -395,6 +395,25 @@ final class EventTapMonitorTests: XCTestCase {
         }
     }
 
+    /// Two remaps that stand for each other would otherwise go round for ever, and the key a remap
+    /// posts would set off the trigger bound to it.
+    func testAKeyARemapPostedIsNoTrigger() throws {
+        let bindings = [("f5", "f6"), ("f6", "f5")].map { from, to in
+            KeyBinding(trigger: try! ShortcutParser.parse(from), action: .sendKey(try! ShortcutParser.parse(to)))
+        }
+        let monitor = EventTapMonitor(config: SwitcherConfig(bindings: bindings, inputSources: [:]), inputSources: StubInputSourceService())
+        var posted: [CGEvent] = []
+        monitor.post = { posted.append($0) }
+
+        XCTAssertNil(monitor.handleKeyDownForTesting(makeKeyboardEvent(keyCode: 96)))
+        XCTAssertEqual(posted.count, 2)
+
+        for event in posted {
+            XCTAssertTrue(isPassedOn(event) { monitor.handle($0.type, $0) })
+        }
+        XCTAssertEqual(posted.count, 2, "nothing more is posted for them")
+    }
+
     func testDisabledSidedBindingDoesNotBeatEitherSide() throws {
         let generic = KeyBinding(trigger: try ShortcutParser.parse("option+j"), action: .showIndicator)
         let specific = KeyBinding(trigger: try sidedChord("option", side: "left"), action: BindingAction(type: .disable), enabled: false)
