@@ -19,12 +19,24 @@ export CARGO_ENCODED_RUSTFLAGS="--remap-path-prefix=$ROOT_DIR=cmd-ime"$'\x1f'"--
 cargo build --manifest-path "$ROOT_DIR/Cargo.toml" --package cmdime-ffi --release --locked --target "$TARGET"
 
 mkdir -p "$SLICE/Headers"
-# Only what changed is written, so that SwiftPM does not link again for nothing.
+# Only what changed is written, so that SwiftPM does not build again for nothing.
 put() {
   cmp -s "$1" "$2" || cp "$1" "$2"
 }
-put "$ROOT_DIR/target/$TARGET/release/libcmdime_ffi.a" "$SLICE/libcmdime_ffi.a"
+LIBRARY="$ROOT_DIR/target/$TARGET/release/libcmdime_ffi.a"
+IS_NEW_LIBRARY=1
+if cmp -s "$LIBRARY" "$SLICE/libcmdime_ffi.a"; then IS_NEW_LIBRARY=0; fi
+put "$LIBRARY" "$SLICE/libcmdime_ffi.a"
 put "$ROOT_DIR/crates/cmdime-ffi/include/cmdime.h" "$SLICE/Headers/cmdime.h"
 put "$ROOT_DIR/crates/cmdime-ffi/include/module.modulemap" "$SLICE/Headers/module.modulemap"
 put "$ROOT_DIR/crates/cmdime-ffi/xcframework.plist" "$FRAMEWORK/Info.plist"
+
+# SwiftPM does not look at the library when it decides what to link, and would leave a program with the old
+# core in it. One that is not there is linked again.
+if [[ $IS_NEW_LIBRARY == 1 ]]; then
+  for configuration in debug release; do
+    PRODUCTS="$(swift build --package-path "$ROOT_DIR" --configuration "$configuration" --show-bin-path)"
+    rm -rf "$PRODUCTS"/CmdIME "$PRODUCTS"/keyboardctl "$PRODUCTS"/*PackageTests.xctest
+  done
+fi
 echo "$FRAMEWORK"
