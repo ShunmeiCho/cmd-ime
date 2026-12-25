@@ -197,10 +197,18 @@ final class EventTapMonitorTests: XCTestCase {
         XCTAssertEqual(locks, [true], "what the lock is at is no gesture")
         monitor.isCapturingShortcut = false
 
+        // A recording that is over before the main thread gets to the Peek has started since all the same.
         tapRightOptionAndCapsLock([])
+        monitor.isCapturingShortcut = true
+        monitor.isCapturingShortcut = false
+        RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.05))
+        XCTAssertEqual(peeks, 0)
+        XCTAssertEqual(locks, [true, false])
+
+        tapRightOptionAndCapsLock(.maskAlphaShift)
         RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.05))
         XCTAssertEqual(peeks, 1)
-        XCTAssertEqual(locks, [true, false])
+        XCTAssertEqual(locks, [true, false, true])
         monitor.stop()
     }
 

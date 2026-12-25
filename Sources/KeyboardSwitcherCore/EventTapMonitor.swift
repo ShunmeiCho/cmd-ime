@@ -55,6 +55,8 @@ public final class EventTapMonitor: @unchecked Sendable {
     private var waitEndsAt: TimeInterval?
     /// Counts the stops. What a listener that has stopped since left for the main thread to do is dropped.
     private var run = 0
+    /// Counts the recordings of a shortcut, over or not. A Peek made before one started is dropped.
+    private var recordings = 0
     let caretReads = DispatchQueue(label: "CmdIME caret reads", qos: .userInitiated, attributes: .concurrent)
 
     #if DEBUG
@@ -191,7 +193,10 @@ public final class EventTapMonitor: @unchecked Sendable {
             turn.withLock {
                 arbiter.setCapturing(newValue)
                 // Also retire what was queued just before the recorder opened.
-                if newValue { switcher.retireSwitches() }
+                if newValue {
+                    switcher.retireSwitches()
+                    recordings += 1
+                }
                 waitEndsAt = nil
             }
             pointer.update()
@@ -319,14 +324,14 @@ public final class EventTapMonitor: @unchecked Sendable {
             waitEndsAt = verdict.deadline
             alarm?.set(in: verdict.deadline.map { max(0, $0 - now()) })
         }
-        let run = run
+        let run = run, recordings = recordings
         turn.unlock()
 
         pointer.update()
         remaps.forEach(postOwn)
         for _ in 0 ..< peeks {
-            // Like a switch, a Peek does not cross the start of a recording.
-            onMain(in: run) { if !$0.isCapturing { $0.onPeek?() } }
+            // Like a switch, a Peek does not cross the start of a recording, be it over by now.
+            onMain(in: run) { if $0.recordings == recordings { $0.onPeek?() } }
         }
         if let isOn = verdict.capsLock {
             onMain(in: run) { $0.onCapsLockChange?(isOn) }
