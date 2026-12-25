@@ -63,12 +63,15 @@ public enum LabStop: Error, Equatable, Sendable {
     case focusMoved
     case focusUnreadable
     case draftNotEmptied
+    /// The process started to select `source` did not do it.
+    case notSelected(source: String, reason: String)
 
     public var exitCode: Int32 {
         switch self {
         case .draftNotConfirmed: 7
         case .focusMoved, .focusUnreadable: 8
         case .draftNotEmptied: 10
+        case .notSelected: 11
         }
     }
 
@@ -82,6 +85,8 @@ public enum LabStop: Error, Equatable, Sendable {
             "the lab could not read what has the keyboard focus in \(client), so the run stopped."
         case .draftNotEmptied:
             "the lab's own draft in \(client) could not be emptied, so the run stopped."
+        case let .notSelected(source, reason):
+            "the lab could not select \(source), so the run stopped: \(reason)"
         }
     }
 }
@@ -166,7 +171,7 @@ public final class LabTypist {
         _ target: InputSourceInfo,
         current: InputSourceInfo?,
         userRecipes: [ActivationRecipe],
-        select: () -> Void
+        select: () throws -> Void
     ) throws {
         if SwitchActivationPolicy.needsKanaPrelude(target: target, current: current, userRecipes: userRecipes) {
             _ = try focusedDraft()
@@ -176,7 +181,7 @@ public final class LabTypist {
             let delay = SwitchActivationPolicy.kanaToSelectDelay(for: target, userRecipes: userRecipes)
             desktop.wait(milliseconds: Int((delay * 1000).rounded()))
         }
-        select()
+        try select()
     }
 
     /// Empties the draft by writing to its element. Command+A and Delete would do the same to

@@ -2,8 +2,9 @@ import Foundation
 
 /// What an attempt needs from the machine besides the focus and the keys, which are LabTypist's.
 public protocol LabStage {
-    /// Selects from another process and sends no key.
-    func select(_ sourceID: String)
+    /// Selects from another process and sends no key. Throws `LabStop.notSelected` when that failed: an attempt
+    /// made anyway would judge a source nobody selected.
+    func select(_ sourceID: String) throws
     func currentSource() -> InputSourceInfo?
     func recipes() -> [ActivationRecipe]
     /// Activates an app and waits for it. False when it did not come to the front.
@@ -168,7 +169,7 @@ public struct LabSession {
         if let away = options.awayBundleID {
             guard stage.bringToFront(away) else { return void("\(away) did not come to the front") }
             // What the user does in the other app: type in another source. No key is sent there.
-            stage.select(plan.start.source.id)
+            try stage.select(plan.start.source.id)
             stage.settle(milliseconds: longSettleMs)
             guard stage.bringToFront(options.clientBundleID) else {
                 return void("\(options.clientName) did not come back to the front")
@@ -215,7 +216,7 @@ public struct LabSession {
 
     private func enter(_ source: InputSourceInfo) throws {
         try typist.enter(
-            source, current: stage.currentSource(), userRecipes: stage.recipes(), select: { stage.select(source.id) }
+            source, current: stage.currentSource(), userRecipes: stage.recipes(), select: { try stage.select(source.id) }
         )
     }
 

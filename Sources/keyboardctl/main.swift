@@ -75,6 +75,16 @@ struct CLI {
             try diagnose(json: args.contains("--json"))
         case "lab":
             try runLab()
+        #if DEBUG && os(macOS)
+        // What the lab does to select a source, for a test: without a draft, a key or Accessibility.
+        case "lab-child":
+            let source = try argument(at: 1, name: "input source id")
+            do {
+                try MacLabStage(clientBundleID: "").select(source)
+            } catch let stop as LabStop {
+                LabRunner.end(on: stop, client: "")
+            }
+        #endif
         case "listen":
             try listen()
         case "slots":
