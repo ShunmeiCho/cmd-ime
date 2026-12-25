@@ -54,11 +54,12 @@ public final class FileChangeSource {
         }
 
         var folders: Set<String> {
-            [(steps[0] as NSString).deletingLastPathComponent]
+            Set(steps.map { ($0 as NSString).deletingLastPathComponent })
         }
 
         static func == (one: State, other: State) -> Bool {
-            one.steps[0] == other.steps[0]
+            one.steps == other.steps && one.device == other.device && one.inode == other.inode && one.size == other.size
+                && one.modified.tv_sec == other.modified.tv_sec && one.modified.tv_nsec == other.modified.tv_nsec
         }
     }
 
@@ -88,6 +89,7 @@ public final class FileChangeSource {
         }
         // Nil while there is no file; its folder tells when there is one.
         let file = Self.source(for: path, events: [.write, .extend, .delete, .rename]) { [weak self] in
+            self?.watch()
             self?.onChange()
         }
         return (folders + [file]).compactMap { $0 }

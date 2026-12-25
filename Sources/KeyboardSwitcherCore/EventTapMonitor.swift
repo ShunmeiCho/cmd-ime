@@ -108,7 +108,7 @@ public final class EventTapMonitor: @unchecked Sendable {
         guard access.isPermitted() else {
             throw EventTapError.missingPermissions
         }
-        switcher.listSourcesAnew()
+        switcher.refreshResolvedSources()
         arbiter.seedCapsLock(isOn: access.isCapsLockOn())
         let keys = access.makeTap(Self.keyEvents, false) { [weak self] type, event in
             guard let self else { return Unmanaged.passUnretained(event) }
@@ -234,23 +234,9 @@ public final class EventTapMonitor: @unchecked Sendable {
     /// macOS turned the tap off, and keys went by unseen.
     private func resume(_ event: CGEvent) -> Unmanaged<CGEvent> {
         keys?.enable(true)
+        arbiter.interrupted()
+        pointer.update()
         return Unmanaged.passUnretained(event)
-    }
-
-    /// The modifier keys whose press was seen and whose release was not.
-    private var seenDown: Set<Int64> = []
-
-    /// The flags with the moving key as its last event left it, turned over.
-    private func flagsAsSeen(_ event: CGEvent) -> UInt64 {
-        let key = event.getIntegerValueField(.keyboardEventKeycode)
-        let masks: [Int64: CGEventFlags] = [
-            54: .maskCommand, 55: .maskCommand, 56: .maskShift, 60: .maskShift,
-            58: .maskAlternate, 61: .maskAlternate, 59: .maskControl, 62: .maskControl,
-        ]
-        guard let mask = masks[key] else { return event.flags.rawValue }
-        if seenDown.remove(key) != nil { return event.flags.subtracting(mask).rawValue }
-        seenDown.insert(key)
-        return event.flags.union(mask).rawValue
     }
 
     private func handleKey(_ kind: KeyEvent.Kind, _ event: CGEvent) -> Unmanaged<CGEvent>? {
@@ -259,11 +245,11 @@ public final class EventTapMonitor: @unchecked Sendable {
         let key = KeyEvent(
             kind: kind,
             keyCode: event.getIntegerValueField(.keyboardEventKeycode),
-            flags: kind == .flagsChanged ? flagsAsSeen(event) : event.flags.rawValue,
+            flags: event.flags.rawValue,
             isRepeat: event.getIntegerValueField(.keyboardEventAutorepeat) != 0,
             isOwn: isOwn,
             typed: kind == .keyDown && arbiter.wantsText ? Self.character(of: event) : nil,
-            happenedAt: arrivedAt,
+            happenedAt: Self.uptime(ofStamp: event.timestamp, arrivedAt: arrivedAt),
             arrivedAt: arrivedAt
         )
         switch carryOut({ arbiter.handle(key) }) {
@@ -429,7 +415,6 @@ public final class EventTapMonitor: @unchecked Sendable {
 
     public static func postKanaKeyEvent() {
         for event in ownEvents(for: PostedKey(keyCode: SwitchActivationPolicy.kanaKeyCode, flags: 0)) {
-            event.setIntegerValueField(.eventSourceUserData, value: syntheticEventMarker)
             event.post(tap: .cghidEventTap)
         }
     }
@@ -442,6 +427,7 @@ public final class EventTapMonitor: @unchecked Sendable {
         [true, false].compactMap { isDown in
             let event = CGEvent(keyboardEventSource: nil, virtualKey: CGKeyCode(key.keyCode), keyDown: isDown)
             event?.flags = CGEventFlags(rawValue: key.flags)
+            event?.setIntegerValueField(.eventSourceUserData, value: syntheticEventMarker)
             return event
         }
     }
@@ -484,9 +470,9 @@ final class PointerWatch: @unchecked Sendable {
     /// The arbiter's state may have changed.
     func update() {
         lock.withLock {
-            guard let tap, !isOn else { return }
-            isOn = true
-            tap.enable(true)
+            guard let tap, arbiter.watchesPointer != isOn else { return }
+            isOn.toggle()
+            tap.enable(isOn)
         }
     }
 
