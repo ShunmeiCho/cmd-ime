@@ -320,11 +320,14 @@ final class GestureRun {
     // MARK: The main queue and the flush timer
 
     private func drain() {
+        // Counted turns alone run out on a busy machine, where a timer fires late; a switch in flight ends within
+        // EventTapMonitor.pendingSwitchBudget either way, so the wait is bounded by time as well.
         var rounds = 0
+        let deadline = Date(timeIntervalSinceNow: 3)
         repeat {
             turn()
             rounds += 1
-            precondition(rounds < 2000, "the main queue never settled")
+            precondition(rounds < 2000 || Date() < deadline, "the main queue never settled")
         } while monitor.isSwitchPending || (isReading && !plan.holdsRead)
         turn()
     }
