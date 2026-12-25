@@ -29,7 +29,7 @@ ShortcutParser.swift	快捷键
 SlotMatchExplanation.swift	槽
 SlotSourceAssignment.swift	槽
 SlotTriggerCategory.swift	触发键冲突
-SourceCommandPolicy.swift	V3
+SourceCommandPolicy.swift	Lab
 SwitchSlots.swift	槽
 ToggleBinding.swift	触发键冲突
 WebsiteContext.swift	应用记忆

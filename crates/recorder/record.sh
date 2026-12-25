@@ -69,7 +69,7 @@ CMD_IME_EVIDENCE_DIR="$evidence" \
 # constants.tsv: every recorded table entry, class by class.
 {
     printf '类\t基线文件:行号\t值\t向量\n'
-    for prefix in shortcut slots triggers rules memory recipe gesture; do
+    for prefix in shortcut slots triggers rules memory recipe gesture lab layout; do
         if [[ -f "$parts/$prefix.constants.tsv" ]]; then
             cat "$parts/$prefix.constants.tsv"
         fi
