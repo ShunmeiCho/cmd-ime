@@ -11,6 +11,11 @@ description = "Measures whether switching the input source on Windows changes wh
 name = "lab"
 path = "src/main.rs"
 
+# Draws the conclusions from the archives of several runs. No part of the exe that types.
+[[bin]]
+name = "conclude"
+path = "conclude/main.rs"
+
 [lib]
 name = "lab"
 path = "src/lib.rs"

@@ -62,14 +62,13 @@ jobs:
       - name: Test
         run: cargo test --locked --manifest-path windows/lab/Cargo.toml
 
-      - name: Test what draws the conclusions
-        run: python windows/lab/tests/conclude_test.py
-
       - name: Keep the exe
         uses: actions/upload-artifact@v7
         with:
           name: lab
-          path: windows/lab/target/release/lab.exe
+          path: |
+            windows/lab/target/release/lab.exe
+            windows/lab/target/release/conclude.exe
           if-no-files-found: error
           retention-days: 90
 
@@ -526,7 +525,7 @@ jobs:
           $null = New-Item -ItemType Directory -Force "$env:FOLDER/attempts"
           $counts = $env:WHAT -ceq 'measurement'
           $version = (((Get-Content $env:PROTOCOL -Raw) -split '(?m)^```(?:json)?\r?$')[1] | ConvertFrom-Json).version
-          # Whoever draws the conclusions needs the archive of every one of these; conclude.py asks for it.
+          # Whoever draws the conclusions needs the archive of every one of these; conclude asks for it.
           $list = gh run list --repo $env:GITHUB_REPOSITORY --workflow windows.yml --event workflow_dispatch --limit 200 --json databaseId,displayTitle,status,conclusion
           if ($LASTEXITCODE -ne 0) { 'REFUSED: the runs before this one cannot be listed'; exit 1 }
           $earlier = @($list | ConvertFrom-Json | Where-Object { $_.displayTitle -clike 'MEASUREMENT *' -and "$($_.databaseId)" -ne $env:GITHUB_RUN_ID } |
@@ -538,7 +537,7 @@ jobs:
             if ($counts -and $env:COMMIT -cne $env:GITHUB_SHA) { "the registered commit is '$env:COMMIT', and this is $env:GITHUB_SHA" }
           )
           [ordered]@{
-            what = $env:WHAT; number = $env:NUMBER; registered = $env:COMMIT; commit = $env:GITHUB_SHA; protocol = $version
+            what = $env:WHAT; number = "$env:NUMBER"; registered = "$env:COMMIT"; commit = $env:GITHUB_SHA; protocol = $version
             run = $env:GITHUB_RUN_ID; attempt = $env:GITHUB_RUN_ATTEMPT; machine = $env:MACHINE; refused = $wrong; earlier = $earlier
           } | ConvertTo-Json -Depth 4 | Tee-Object "$env:FOLDER/run.json"
           if ($wrong) { "REFUSED: $($wrong -join '; ')"; exit 1 }
@@ -550,7 +549,8 @@ jobs:
       - *terminal
       - *sources
 
-      # An input method can be reported as not enabled for some seconds after its language was added.
+      # An input method can be reported as not enabled for some seconds after its language was added. One that is not
+      # there after two minutes keeps the run from beginning, and then it takes no number.
       - name: Look at the machine once its input methods are ready
         run: |
           $sources = (((Get-Content $env:PROTOCOL -Raw) -split '(?m)^```(?:json)?\r?$')[1] | ConvertFrom-Json).sources
@@ -561,10 +561,10 @@ jobs:
             $enabled = ((Get-Content "$env:FOLDER/env.json" -Raw | ConvertFrom-Json).sources | Where-Object enabled).id
             $lacking = @($wanted | Where-Object { $_ -notin $enabled })
             "look $($n): not enabled: $(if ($lacking) { $lacking -join ', ' } else { 'none' })"
-            if (-not $lacking -or $n -eq 24) { break }
+            if (-not $lacking) { exit 0 }
+            if ($n -eq 24) { 'REFUSED: not every input source of the protocol is enabled'; exit 1 }
             Start-Sleep 5
           }
-          exit 0
 
       - name: Which editor and which terminal were installed
         run: *versions
@@ -695,24 +695,31 @@ jobs:
           NEXT: Report
         run: *rescue
 
+      # Also when the run is cancelled or its time is up: it counts all the same, and without its archive nothing can be
+      # concluded any more.
       - name: Report
-        if: ${{ !cancelled() && steps.begin.outcome == 'success' }}
+        if: ${{ always() && steps.begin.outcome == 'success' }}
         timeout-minutes: 5
         run: |
+          $failed = @()
           ./lab.exe env --out "$env:FOLDER/env-after.json"
+          if ($LASTEXITCODE -ne 0) { $failed += 'the look at the machine' }
           Get-Content "$env:FOLDER/rescued.jsonl" -ErrorAction Ignore | ForEach-Object { "put back in between: $_" }
           ./lab.exe report "$env:FOLDER/attempts" $env:PROTOCOL $env:FOLDER
+          if ($LASTEXITCODE -ne 0) { $failed += 'the report' }
           ./lab.exe report --json --out "$env:FOLDER/summary.json" "$env:FOLDER/attempts" $env:PROTOCOL $env:FOLDER
-          if ($LASTEXITCODE -ne 0) { exit 1 }
-          # This run by itself. The conclusions over all runs that count are drawn by the same script from their archives.
-          python windows/lab/conclude.py --one --out "$env:FOLDER/conclusions.json" $env:FOLDER
-          exit $LASTEXITCODE
+          if ($LASTEXITCODE -ne 0) { $failed += 'the report with every number' }
+          # This run by itself, and whether attempts are missing. The conclusions over all runs that count are drawn by
+          # the same program from their archives.
+          ./conclude.exe --one --out "$env:FOLDER/conclusions.json" $env:PROTOCOL $env:FOLDER
+          if ($LASTEXITCODE -ne 0) { $failed += 'the conclusions, or attempts are missing' }
+          if ($failed) { "NOT PASSED: $($failed -join '; ')"; exit 1 }
 
       - name: Keep the measurement
-        if: ${{ !cancelled() }}
+        if: ${{ always() }}
         uses: actions/upload-artifact@v7
         with:
-          name: measure
+          name: measure-${{ github.run_attempt }}
           path: measure
           if-no-files-found: ignore
           retention-days: 90
