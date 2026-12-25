@@ -1,0 +1,12 @@
+diff --git a/Sources/KeyboardSwitcherCore/EventTapMonitor.swift b/Sources/KeyboardSwitcherCore/EventTapMonitor.swift
+index a7f1306..e6720a6 100644
+--- a/Sources/KeyboardSwitcherCore/EventTapMonitor.swift
++++ b/Sources/KeyboardSwitcherCore/EventTapMonitor.swift
+@@ -116,7 +116,6 @@ public final class EventTapMonitor: @unchecked Sendable {
+             throw EventTapError.missingPermissions
+         }
+         // The first ones come before anybody listens to `onMessage`, and without them no trigger does anything.
+-        if let bindingsFault { throw bindingsFault }
+         switcher.refreshResolvedSources()
+         arbiter.seedCapsLock(isOn: access.isCapsLockOn())
+         let keys = access.makeTap(Self.keyEvents, false) { [weak self] type, event in

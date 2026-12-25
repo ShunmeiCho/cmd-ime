@@ -1,0 +1,12 @@
+diff --git a/Sources/KeyboardSwitcherCore/LabAttempt.swift b/Sources/KeyboardSwitcherCore/LabAttempt.swift
+index 40b69dd..8926873 100644
+--- a/Sources/KeyboardSwitcherCore/LabAttempt.swift
++++ b/Sources/KeyboardSwitcherCore/LabAttempt.swift
+@@ -312,7 +312,6 @@ public struct LabReport {
+         do {
+             try run(&self)
+         } catch {
+-            line(LabRunLine(report: self, stopped: (error as? LabStop)?.message(client: client) ?? error.localizedDescription))
+             throw error
+         }
+         line(LabRunLine(report: self, stopped: nil))

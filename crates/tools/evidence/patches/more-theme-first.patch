@@ -1,0 +1,12 @@
+diff --git a/Sources/KeyboardSwitcherCore/Indicator/IndicatorThemeStore.swift b/Sources/KeyboardSwitcherCore/Indicator/IndicatorThemeStore.swift
+index 5ddbdd0..c2aeb00 100644
+--- a/Sources/KeyboardSwitcherCore/Indicator/IndicatorThemeStore.swift
++++ b/Sources/KeyboardSwitcherCore/Indicator/IndicatorThemeStore.swift
+@@ -92,7 +92,6 @@ public struct IndicatorThemeStore {
+     /// and a file nobody uses would stay behind.
+     @discardableResult
+     public func savingToSelect(_ theme: IndicatorTheme) throws -> URL {
+-        try configStore.refuseOnceTheCoreFailed()
+         return try saving(theme)
+     }
+ 

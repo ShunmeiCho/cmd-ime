@@ -1,0 +1,13 @@
+diff --git a/Sources/KeyboardSwitcherCore/EventTapMonitor.swift b/Sources/KeyboardSwitcherCore/EventTapMonitor.swift
+index 9172ab2..6fb6f51 100644
+--- a/Sources/KeyboardSwitcherCore/EventTapMonitor.swift
++++ b/Sources/KeyboardSwitcherCore/EventTapMonitor.swift
+@@ -496,7 +496,7 @@ final class PointerWatch: @unchecked Sendable {
+         lock.withLock {
+             guard let tap else { return }
+             let time = now()
+-            let next = arbiter.watchesPointer(from: time)
++            let next: TimeInterval? = .infinity
+             // An alarm that came early has to go off again.
+             guard next != until || isDue else { return }
+             if (next == nil) != (until == nil) { tap.enable(next != nil) }
