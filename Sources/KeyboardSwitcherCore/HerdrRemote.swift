@@ -4,7 +4,7 @@ import Foundation
 public struct HerdrMachine: Equatable, Encodable, Sendable {
     public let id: String
     public let label: String
-    /// The ssh target as saved: `venus`, `user@venus.lan`, `venus:2222`.
+    /// The ssh target as saved: `maple`, `user@maple.lan`, `maple:2222`.
     public let target: String
     public let isEnabled: Bool
     public let isSelected: Bool

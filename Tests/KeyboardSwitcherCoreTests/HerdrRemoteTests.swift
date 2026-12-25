@@ -12,12 +12,12 @@ struct HerdrRemoteTests {
         let machines = try #require(HerdrReplyParser.machines(from: Data(remoteMachineList.utf8)))
 
         #expect(machines == [
-            HerdrMachine(id: "1ab3", label: "venus", target: "venus", isEnabled: true, isSelected: true),
+            HerdrMachine(id: "1ab3", label: "maple", target: "maple", isEnabled: true, isSelected: true),
             HerdrMachine(id: "2cd4", label: "lab", target: "me@gpu01.lab.example:2222", isEnabled: false, isSelected: false),
         ])
     }
 
-    @Test("a malformed machine list is nil", arguments: ["", "{}", "null", #"[{"label":"venus"}]"#])
+    @Test("a malformed machine list is nil", arguments: ["", "{}", "null", #"[{"label":"maple"}]"#])
     func malformedMachineList(reply: String) {
         #expect(HerdrReplyParser.machines(from: Data(reply.utf8)) == nil)
     }
@@ -29,41 +29,41 @@ struct HerdrRemoteTests {
 
     @Test("the title names a machine by its label or by the host of its ssh target")
     func titleMatchesLabelOrHost() {
-        let machines = [Self.machine("venus"), Self.machine("box", target: "me@gpu01.lab.example:2222")]
+        let machines = [Self.machine("maple"), Self.machine("box", target: "me@gpu01.lab.example:2222")]
 
-        #expect(HerdrRemote.machine(titleMachine: "venus", localMachine: "junming", machines: machines)?.label == "venus")
-        #expect(HerdrRemote.machine(titleMachine: "gpu01", localMachine: "junming", machines: machines)?.label == "box")
+        #expect(HerdrRemote.machine(titleMachine: "maple", localMachine: "cedar", machines: machines)?.label == "maple")
+        #expect(HerdrRemote.machine(titleMachine: "gpu01", localMachine: "cedar", machines: machines)?.label == "box")
     }
 
     @Test("this Mac's own title is never a remote machine")
     func localTitleIsNotRemote() {
-        let machines = [Self.machine("junming", selected: true)]
+        let machines = [Self.machine("cedar", selected: true)]
 
-        #expect(HerdrRemote.machine(titleMachine: "junming", localMachine: "junming", machines: machines) == nil)
+        #expect(HerdrRemote.machine(titleMachine: "cedar", localMachine: "cedar", machines: machines) == nil)
     }
 
     @Test("a host name no machine is saved under falls back to the one selected machine")
     func unnamedHostUsesSelection() {
-        let selected = [Self.machine("venus"), Self.machine("lab", selected: true)]
-        let none = [Self.machine("venus"), Self.machine("lab")]
+        let selected = [Self.machine("maple"), Self.machine("lab", selected: true)]
+        let none = [Self.machine("maple"), Self.machine("lab")]
 
-        #expect(HerdrRemote.machine(titleMachine: "node-7", localMachine: "junming", machines: selected)?.label == "lab")
-        #expect(HerdrRemote.machine(titleMachine: "node-7", localMachine: "junming", machines: none) == nil)
+        #expect(HerdrRemote.machine(titleMachine: "node-7", localMachine: "cedar", machines: selected)?.label == "lab")
+        #expect(HerdrRemote.machine(titleMachine: "node-7", localMachine: "cedar", machines: none) == nil)
     }
 
     @Test("a disabled machine is never asked, even when named or selected")
     func disabledMachineIsSkipped() {
-        let machines = [Self.machine("venus", enabled: false, selected: true)]
+        let machines = [Self.machine("maple", enabled: false, selected: true)]
 
-        #expect(HerdrRemote.machine(titleMachine: "venus", localMachine: "junming", machines: machines) == nil)
-        #expect(HerdrRemote.machine(titleMachine: "other", localMachine: "junming", machines: machines) == nil)
+        #expect(HerdrRemote.machine(titleMachine: "maple", localMachine: "cedar", machines: machines) == nil)
+        #expect(HerdrRemote.machine(titleMachine: "other", localMachine: "cedar", machines: machines) == nil)
     }
 
     @Test("two machines answering to one name are not guessed between")
     func ambiguousNameIsNil() {
-        let machines = [Self.machine("venus", selected: true), Self.machine("venus2", target: "venus")]
+        let machines = [Self.machine("maple", selected: true), Self.machine("maple2", target: "maple")]
 
-        #expect(HerdrRemote.machine(titleMachine: "venus", localMachine: "junming", machines: machines) == nil)
+        #expect(HerdrRemote.machine(titleMachine: "maple", localMachine: "cedar", machines: machines) == nil)
     }
 
     @Test("of two machines saved under one id the one the title names is found")
@@ -150,10 +150,10 @@ private func remotePaneList(agent: String?) -> String {
         + agentField + #"}],"type":"pane_list"}}"#
 }
 
-// Reduced from `herdr machine list --json` and `herdr --machine venus pane process-info` (2026-10-04).
+// Reduced from `herdr machine list --json` and `herdr --machine maple pane process-info` (2026-10-04).
 private let remoteMachineList = #"""
 [
-  {"id":"1ab3","label":"venus","target":"venus","session":"default","enabled":true,"selected":true},
+  {"id":"1ab3","label":"maple","target":"maple","session":"default","enabled":true,"selected":true},
   {"id":"2cd4","label":"lab","target":"me@gpu01.lab.example:2222","session":"default","enabled":false,"selected":false}
 ]
 """#
