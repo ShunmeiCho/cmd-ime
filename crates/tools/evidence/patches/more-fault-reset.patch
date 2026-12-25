@@ -1,0 +1,12 @@
+diff --git a/Sources/KeyboardSwitcherCore/ConfigStore.swift b/Sources/KeyboardSwitcherCore/ConfigStore.swift
+index 7e0a1bc..e572293 100644
+--- a/Sources/KeyboardSwitcherCore/ConfigStore.swift
++++ b/Sources/KeyboardSwitcherCore/ConfigStore.swift
+@@ -156,7 +156,6 @@ public struct ConfigStore: Sendable {
+     /// Returns the replacement only after both backup and persistence succeed.
+     public func resettingSlots(in config: SwitcherConfig, from sources: [InputSourceInfo]) throws -> SwitcherConfig {
+         let replacement = config.rebuildingSlots(from: sources)
+-        try refuseOnceTheCoreFailed()
+         _ = try backUpBeforeReset()
+         try save(replacement)
+         return replacement
