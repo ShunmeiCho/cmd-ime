@@ -2,6 +2,8 @@
 //! the ones EXCEPTIONS.tsv lists, and those have to differ the way it says. tests/vectors/README.md has
 //! the format.
 
+mod decimal;
+
 use serde_json::{Number, Value};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
@@ -69,28 +71,20 @@ fn drop_nulls(value: &mut Value) {
     }
 }
 
-/// Numbers compare as numbers, however they are written; layout numbers may differ by rounding.
+/// Numbers compare to the last digit, however they are written; layout numbers may differ by rounding.
 fn same(expected: &Value, actual: &Value, tolerance: f64) -> bool {
     match (expected, actual) {
         (Value::Object(a), Value::Object(b)) => {
             a.len() == b.len() && a.iter().all(|(k, v)| b.get(k).is_some_and(|w| same(v, w, tolerance)))
         }
         (Value::Array(a), Value::Array(b)) => a.len() == b.len() && a.iter().zip(b).all(|(a, b)| same(a, b, tolerance)),
-        (Value::Number(a), Value::Number(b)) => same_number(a, b, tolerance),
+        (Value::Number(a), Value::Number(b)) => decimal::same(a, b) || is_close(a, b, tolerance),
         _ => expected == actual,
     }
 }
 
-/// Without a tolerance to the last digit: 38 is 38.0, and no whole number is another one that rounds to
-/// the same double.
-fn same_number(a: &Number, b: &Number, tolerance: f64) -> bool {
-    let whole = |n: &Number| n.as_i128().or_else(|| n.as_f64().filter(|f| f.fract() == 0.0 && f.abs() < 1e30).map(|f| f as i128));
-    match (whole(a), whole(b), a.as_f64(), b.as_f64()) {
-        (Some(a), Some(b), _, _) if a == b => true,
-        (None, None, Some(a), Some(b)) if a == b => true,
-        (_, _, Some(a), Some(b)) => tolerance > 0.0 && (a - b).abs() <= tolerance,
-        _ => false,
-    }
+fn is_close(a: &Number, b: &Number, tolerance: f64) -> bool {
+    tolerance > 0.0 && a.as_f64().zip(b.as_f64()).is_some_and(|(a, b)| (a - b).abs() <= tolerance)
 }
 
 fn holds_null(value: &Value) -> bool {

@@ -4,10 +4,12 @@
 //! cases.tsv lists the samples and the Swift result of each (a file here, or error), UNKNOWN.tsv what each sample holds that this build does not know, and coverage.tsv where
 //! the samples come from.
 
+mod decimal;
+
 use cmdime_core::json::{self, Json};
 use cmdime_core::model::Config;
 use cmdime_core::store;
-use serde_json::{Map, Number, Value, json};
+use serde_json::{Map, Value, json};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
@@ -100,22 +102,13 @@ fn without(mut document: Value, unknown: &[(String, Value)]) -> Value {
     document
 }
 
-/// Numbers compare as numbers, however they are written.
+/// Numbers compare to the last digit, however they are written.
 fn same(a: &Value, b: &Value) -> bool {
     match (a, b) {
         (Value::Object(a), Value::Object(b)) => a.len() == b.len() && a.iter().all(|(k, v)| b.get(k).is_some_and(|w| same(v, w))),
         (Value::Array(a), Value::Array(b)) => a.len() == b.len() && a.iter().zip(b).all(|(a, b)| same(a, b)),
-        (Value::Number(a), Value::Number(b)) => same_number(a, b),
+        (Value::Number(a), Value::Number(b)) => decimal::same(a, b),
         _ => a == b,
-    }
-}
-
-/// To the last digit: 38 is 38.0, and no whole number is another one that rounds to the same double.
-fn same_number(a: &Number, b: &Number) -> bool {
-    let whole = |n: &Number| n.as_i128().or_else(|| n.as_f64().filter(|f| f.fract() == 0.0 && f.abs() < 1e30).map(|f| f as i128));
-    match (whole(a), whole(b)) {
-        (None, None) => a.as_f64() == b.as_f64(),
-        (a, b) => a == b,
     }
 }
 
@@ -321,11 +314,21 @@ fn a_save_that_keeps_what_does_not_read_is_no_change_from_outside() {
 #[test]
 fn numbers_compare_to_the_last_digit() {
     let same = |a: &str, b: &str| same(&serde_json::from_str(a).unwrap(), &serde_json::from_str(b).unwrap());
-    assert!(same("38", "38.0"));
-    assert!(same("0.25", "0.250"));
-    assert!(!same("9007199254740993", "9007199254740992.0"));
-    assert!(!same("9007199254740993", "9007199254740992"));
-    assert!(!same("1", "1.5"));
+    for (a, b) in [("38", "38.0"), ("0.25", "0.250"), ("-0.0012e5", "-120"), ("0", "-0.0"), ("1e21", "1000000000000000000000")] {
+        assert!(same(a, b), "{a} {b}");
+    }
+    for (a, b) in [
+        ("1", "1.5"),
+        ("1", "-1"),
+        ("1", "10"),
+        ("1", "1.0000000000000001"),
+        ("0.25", "0.25000000000000001"),
+        ("9007199254740993", "9007199254740992"),
+        ("9007199254740993", "9007199254740992.0"),
+        ("9007199254740992", "9007199254740993.0"),
+    ] {
+        assert!(!same(a, b), "{a} {b}");
+    }
 }
 
 #[test]
