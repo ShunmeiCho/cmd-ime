@@ -117,6 +117,36 @@ final class ConfigSurvivesUnknownBindingTests: XCTestCase {
         XCTAssertTrue(FileManager.default.fileExists(atPath: url.path), "the file must stay where it is")
     }
 
+    /// The app changes one setting and saves: what a newer version wrote stays in the file.
+    func testASaveKeepsWhatThisBuildDoesNotKnow() throws {
+        let (store, url) = try makeStore()
+        defer { try? FileManager.default.removeItem(at: url.deletingLastPathComponent()) }
+        let unknown = #"{"type":"summonADragon","colour":"green"}"#
+        try write(
+            """
+            {"version":2,"fromTheFuture":{"level":3},"bindings":[
+              {"trigger":{"kind":"oneShotModifier","keyCode":55,"keyName":"left-command","modifiers":[],"gesture":"tap"},
+               "action":{"type":"switchInputSource","role":"english"},"enabled":true,"note":"mine"},
+              {"trigger":{"kind":"oneShotModifier","keyCode":60,"keyName":"right-shift","modifiers":[],"gesture":"tap"},
+               "action":\(unknown),"enabled":true}
+            ],"slots":[{"id":"english","name":"English","tintHex":"#4D8CFF"}],"inputSources":{}}
+            """,
+            to: url
+        )
+
+        var config = try store.loadOrRecover().config
+        config.showSwitchIndicator.toggle()
+        try store.save(config)
+
+        let saved = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(contentsOf: url)) as? [String: Any])
+        XCTAssertEqual(saved["showSwitchIndicator"] as? Bool, config.showSwitchIndicator)
+        XCTAssertEqual((saved["fromTheFuture"] as? [String: Int])?["level"], 3)
+        let bindings = try XCTUnwrap(saved["bindings"] as? [[String: Any]])
+        XCTAssertEqual(bindings.map { $0["note"] as? String }, ["mine", nil])
+        XCTAssertEqual((bindings.last?["action"] as? [String: String])?["type"], "summonADragon")
+        XCTAssertEqual((bindings.last?["action"] as? [String: String])?["colour"], "green")
+    }
+
     func testAConfigThisBuildFullyUnderstandsIsUntouched() throws {
         let (store, url) = try makeStore()
         defer { try? FileManager.default.removeItem(at: url.deletingLastPathComponent()) }
