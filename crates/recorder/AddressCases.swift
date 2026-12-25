@@ -105,6 +105,21 @@ enum AddressCases {
         ["user@host: ~/work", "user@host: vim", "me@box.local: ~", "box: editor"].forEach { title(recording, $0) }
     }
 
+    /// café written two ways in a title and in a target or this Mac's name. Added after the second recording, so
+    /// these go last and no earlier case changes its id.
+    static func twoSpellingMachines(_ recording: Recording) {
+        let machines = [HerdrMachine(id: "m9", label: "x", target: "me@caf\u{00E9}.local", isEnabled: true, isSelected: false)]
+        let cases: [(String, String, String?)] = [
+            ("no label matches, the target's host composed, the title decomposed", "cafe\u{0301}", nil),
+            ("this Mac's name composed, the title decomposed", "cafe\u{0301}", "caf\u{00E9}"),
+        ]
+        for (name, title, local) in cases {
+            let input = obj(["name": .string(title), "local": str(local), "machines": .array(machines.map(machineJSON))])
+            let answer = HerdrRemote.machine(titleMachine: title, localMachine: local, machines: machines)?.id
+            recording.add("manual", "herdr.machine", input, ok(str(answer)), extra: ["case": .string(name)])
+        }
+    }
+
     private static func machineJSON(_ machine: HerdrMachine) -> J {
         obj(["id": .string(machine.id), "label": .string(machine.label), "target": .string(machine.target),
              "isEnabled": .bool(machine.isEnabled), "isSelected": .bool(machine.isSelected)])
