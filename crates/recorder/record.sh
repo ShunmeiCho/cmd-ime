@@ -64,15 +64,17 @@ CMD_IME_NEW_TREE="$new_tree" \
 CMD_IME_OLD_TREE="$old_tree" \
 CMD_IME_OLD_COMMIT="$commit" \
 CMD_IME_EVIDENCE_DIR="$evidence" \
-    swift test --package-path "$old_tree" --filter "^KeyboardSwitcherCoreTests\\.Record($filter)/"
+    swift test --jobs 6 --package-path "$old_tree" --filter "^KeyboardSwitcherCoreTests\\.Record($filter)/"
 
-# constants.tsv: every recorded table entry, class by class.
-{
+# Every recorded table entry, class by class. The Lab's and the layout's have a file of their own.
+constants_of() {
     printf '类\t基线文件:行号\t值\t向量\n'
-    for prefix in shortcut slots triggers rules memory recipe gesture; do
+    for prefix in "$@"; do
         if [[ -f "$parts/$prefix.constants.tsv" ]]; then
             cat "$parts/$prefix.constants.tsv"
         fi
     done
-} > "$vectors/constants.tsv"
+}
+constants_of shortcut slots triggers rules memory recipe gesture > "$vectors/constants.tsv"
+constants_of lab layout > "$vectors/constants-lab-layout.tsv"
 cat "$parts"/*.summary.tsv

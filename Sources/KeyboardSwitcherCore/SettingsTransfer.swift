@@ -36,7 +36,10 @@ public enum SettingsTransferError: Error, Equatable, LocalizedError {
 
 /// What an exported folder holds, read before anything is changed.
 public struct SettingsImportPlan: Equatable, Sendable {
+    /// The settings as the import leaves them: brought up to this version, the setup guide done.
     public let config: SwitcherConfig
+    /// The config.json to write for them, with what this build does not know still in it.
+    let configText: String
     public let themeFileNames: [String]
     public let fontFileNames: [String]
     public let includesActivationRecipes: Bool
@@ -115,19 +118,19 @@ public struct SettingsTransfer: Sendable {
         } catch {
             throw SettingsTransferError.unreadableConfig(error.localizedDescription)
         }
-        // Checked before decoding: a newer file can decode here and lose what this build cannot read.
-        if let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-           let version = object["version"] as? Int, version > SwitcherConfig.currentVersion {
-            throw SettingsTransferError.newerVersion(found: version, supported: SwitcherConfig.currentVersion)
-        }
         let config: SwitcherConfig
-        do {
-            config = try JSONDecoder().decode(SwitcherConfig.self, from: data)
-        } catch {
-            throw SettingsTransferError.unreadableConfig(error.localizedDescription)
+        let configText: String
+        switch try SettingsFile.importing(data) {
+        case let .tooNew(version):
+            throw SettingsTransferError.newerVersion(found: version, supported: SwitcherConfig.currentVersion)
+        case let .unreadable(why):
+            throw SettingsTransferError.unreadableConfig(why.localizedDescription)
+        case let .ready(imported, text):
+            (config, configText) = (imported, text)
         }
         return SettingsImportPlan(
             config: config,
+            configText: configText,
             themeFileNames: Self.themeFiles(in: folder.appendingPathComponent(Self.themesFolderName))
                 .map(\.lastPathComponent),
             fontFileNames: Self.fontFiles(in: folder.appendingPathComponent(Self.fontsFolderName))
@@ -141,11 +144,10 @@ public struct SettingsTransfer: Sendable {
     /// writes the imported ones.
     public func importSettings(from folder: URL, now: Date = Date()) throws -> SettingsImportResult {
         let plan = try inspect(folder)
+        try store.refuseOnceTheCoreFailed()
         let backupURL = try backUpBeforeImport(plan, now: now)
         do {
-            // The same in-memory migration a launch applies, and never the setup guide again.
-            let config = plan.config.migrated().completingSetup()
-            try store.save(config)
+            try store.save(plan.config, as: plan.configText)
             try replaceFiles(plan.themeFileNames, from: folder.appendingPathComponent(Self.themesFolderName),
                              into: store.themesDirectoryURL)
             try replaceFiles(plan.fontFileNames, from: folder.appendingPathComponent(Self.fontsFolderName),
@@ -154,7 +156,7 @@ public struct SettingsTransfer: Sendable {
                 try Data(contentsOf: folder.appendingPathComponent(Self.recipesFileName))
                     .write(to: recipesURL, options: .atomic)
             }
-            return SettingsImportResult(config: config, backupURL: backupURL, plan: plan)
+            return SettingsImportResult(config: plan.config, backupURL: backupURL, plan: plan)
         } catch {
             throw SettingsTransferError.importFailed(backup: backupURL?.path, reason: error.localizedDescription)
         }

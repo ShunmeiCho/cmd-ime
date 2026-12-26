@@ -11,16 +11,16 @@ extension CLI {
     private static let shellIntegrationUsage = "Usage: keyboardctl shell-integration install | uninstall [--file <rc file>]"
     private static let fileFlag = "--file"
 
-    func printShellHook() throws {
+    func printShellHook(executable: String? = Bundle.main.executablePath) throws {
         guard args.count == 2, args[1] == ShellIntegration.zshName else {
             throw CLIError.invalidArgument(Self.shellInitUsage + " (zsh is the only shell so far)")
         }
-        print(ShellIntegration.zshHook(keyboardctlPath: Self.ownPath), terminator: "")
+        print(ShellIntegration.zshHook(keyboardctlPath: try Self.hookPath(executable)), terminator: "")
     }
 
     /// Adds the one line to the rc file, or removes it. The file is copied first; nothing else in
     /// it changes. Run only when the user asks: CmdIME never edits an rc file on its own.
-    func manageShellIntegration() throws {
+    func manageShellIntegration(executable: String? = Bundle.main.executablePath) throws {
         let operation = try argument(at: 1, name: "install or uninstall")
         let rest = Array(args.dropFirst(2))
         guard rest.isEmpty || (rest.count == 2 && rest[0] == Self.fileFlag) else {
@@ -31,11 +31,12 @@ extension CLI {
             : ShellIntegrationInstaller.defaultRCFile(environment: ProcessInfo.processInfo.environment, home: NSHomeDirectory())
         switch operation {
         case "install":
-            switch try ShellIntegrationInstaller.install(keyboardctlPath: Self.ownPath, rcFile: url) {
+            let path = try Self.hookPath(executable)
+            switch try ShellIntegrationInstaller.install(keyboardctlPath: path, rcFile: url) {
             case .unchanged:
                 print("Shell integration is already in \(url.path)")
             case .changed(let backup):
-                print("Added to \(url.path):\n\(ShellIntegration.rcLine(keyboardctlPath: Self.ownPath))")
+                print("Added to \(url.path):\n\(ShellIntegration.rcLine(keyboardctlPath: path))")
                 if let backup { print("The file as it was: \(backup.path)") }
                 print("Open a new terminal window to use it.")
             }
@@ -72,9 +73,11 @@ extension CLI {
         #endif
     }
 
-    /// This executable, with links resolved, so the hook keeps pointing at the app it came from.
-    private static var ownPath: String {
-        let path = Bundle.main.executablePath ?? CommandLine.arguments[0]
-        return URL(fileURLWithPath: path).resolvingSymlinksInPath().path
+    /// This executable, with links resolved, so the hook keeps pointing at the app it came from. What was typed to
+    /// start it is no stand-in: found through PATH it has no folder, and the hook would run whatever has that name
+    /// in the folder a shell happens to open in.
+    private static func hookPath(_ executable: String?) throws -> String {
+        guard let executable else { throw CLIError.ownFileUnknown }
+        return URL(fileURLWithPath: executable).resolvingSymlinksInPath().path
     }
 }

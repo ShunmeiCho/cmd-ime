@@ -21,6 +21,7 @@ final class RecordSlots: XCTestCase {
         recordRandomEdits(recording, &random)
         recordTwoSpellings(recording)
         recordMoreSpellings(recording)
+        recordComposedIDs(recording)
         precondition(recording.count(of: "random") >= 500)
         recording.save()
         if let folder = Place.env("CMD_IME_EVIDENCE_DIR") {
@@ -55,7 +56,7 @@ final class RecordSlots: XCTestCase {
         }
     }
 
-    private func edit(_ body: () throws -> SwitcherConfig) -> J {
+    func edit(_ body: () throws -> SwitcherConfig) -> J {
         attempt { ok(obj(["config": J.encoded(try body())])) }
     }
 
@@ -74,7 +75,7 @@ final class RecordSlots: XCTestCase {
         obj(["offset": .int(entry.offset), "binding": J.encoded(entry.binding)])
     }
 
-    private func ids(_ sources: [InputSourceInfo]) -> J { list(sources.map(\.id)) }
+    func ids(_ sources: [InputSourceInfo]) -> J { list(sources.map(\.id)) }
 
     // MARK: The symbols the lead asked for, each on both sides of the limit of two
 
@@ -237,7 +238,7 @@ final class RecordSlots: XCTestCase {
     }
 
     /// Code points as U+ hex, to name a case by what it holds.
-    private func points(_ text: String) -> String {
+    func points(_ text: String) -> String {
         text.unicodeScalars.map { String(format: "U+%04X", $0.value) }.joined(separator: " ")
     }
 
@@ -323,13 +324,14 @@ final class RecordSlots: XCTestCase {
         recording.add(kind, "slots.remove", obj(["config": input, "slot": .string(slot)]), answer)
     }
 
-    private func recordRestore(_ recording: Recording, _ kind: String, _ config: SwitcherConfig, _ removed: RemovedSlot) {
+    func recordRestore(_ recording: Recording, _ kind: String, _ config: SwitcherConfig, _ removed: RemovedSlot,
+                       extra: [String: J] = [:]) {
         let (config, input) = MadeUp.trip(config)
         let answer = attempt {
             let (result, skipped) = try config.restoringSlot(removed)
             return ok(obj(["config": J.encoded(result), "skipped": .array(skipped.map(entryJSON))]))
         }
-        recording.add(kind, "slots.restore", obj(["config": input, "removed": removedJSON(removed)]), answer)
+        recording.add(kind, "slots.restore", obj(["config": input, "removed": removedJSON(removed)]), answer, extra: extra)
     }
 
     // MARK: Random matching
@@ -406,7 +408,7 @@ final class RecordSlots: XCTestCase {
 
     // MARK: Random edits
 
-    private func usageJSON(_ usage: SlotSourceUsage) -> J {
+    func usageJSON(_ usage: SlotSourceUsage) -> J {
         switch usage {
         case .available: return obj(["kind": "available"])
         case let .owned(by): return obj(["kind": "owned", "slot": .string(by.rawValue)])
@@ -414,7 +416,7 @@ final class RecordSlots: XCTestCase {
         }
     }
 
-    private func selectionJSON(_ selection: SlotSourceSelection) -> J {
+    func selectionJSON(_ selection: SlotSourceSelection) -> J {
         switch selection {
         case .unchanged: return obj(["kind": "unchanged"])
         case .assign: return obj(["kind": "assign"])

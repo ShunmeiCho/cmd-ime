@@ -63,12 +63,15 @@ public enum LabStop: Error, Equatable, Sendable {
     case focusMoved
     case focusUnreadable
     case draftNotEmptied
+    /// The process started to select `source` did not do it.
+    case notSelected(source: String, reason: String)
 
     public var exitCode: Int32 {
         switch self {
         case .draftNotConfirmed: 7
         case .focusMoved, .focusUnreadable: 8
         case .draftNotEmptied: 10
+        case .notSelected: 11
         }
     }
 
@@ -82,6 +85,8 @@ public enum LabStop: Error, Equatable, Sendable {
             "the lab could not read what has the keyboard focus in \(client), so the run stopped."
         case .draftNotEmptied:
             "the lab's own draft in \(client) could not be emptied, so the run stopped."
+        case let .notSelected(source, reason):
+            "the lab could not select \(source), so the run stopped: \(reason)"
         }
     }
 }
@@ -115,8 +120,10 @@ public final class LabTypist {
         return document.resolvingSymlinksInPath().path == draft.resolvingSymlinksInPath().path
     }
 
-    /// The draft's element, provided it has the focus right now.
+    /// The draft's element, provided it has the focus right now. Every key and every look at the draft comes through
+    /// here first, so none follows once the core has failed: what is left to do may rest on an answer it never gave.
     private func focusedDraft() throws -> AnyObject {
+        if let fault = CoreFault.first { throw fault }
         guard let focus = desktop.focus() else { throw LabStop.focusUnreadable }
         guard focus.processID == processID, Self.shows(draft, focus) else { throw LabStop.focusMoved }
         return focus.element
@@ -139,13 +146,34 @@ public final class LabTypist {
         desktop.post(LabKeyEvent(keyCode: keyCode, isDown: false, kind: .modifier))
     }
 
+    /// Sends a gesture. Every key that went down comes up again, wherever the focus went in between, and
+    /// nothing more goes down once it left.
+    public func play(_ strokes: [LabStroke]) throws {
+        var held: Set<Int> = []
+        var stop: (any Error)?
+        for stroke in strokes {
+            if stroke.isDown {
+                if stop == nil {
+                    do { _ = try focusedDraft() } catch { stop = error }
+                }
+                guard stop == nil else { continue }
+                held.insert(stroke.keyCode)
+            } else if held.remove(stroke.keyCode) == nil {
+                continue
+            }
+            desktop.post(stroke.event)
+            desktop.wait(milliseconds: stroke.waitMs)
+        }
+        if let stop { throw stop }
+    }
+
     /// Moves to `target`, with the Kana key first when its input method needs one. `select` only
     /// selects: a key sent from there would miss the check made here.
     public func enter(
         _ target: InputSourceInfo,
         current: InputSourceInfo?,
         userRecipes: [ActivationRecipe],
-        select: () -> Void
+        select: () throws -> Void
     ) throws {
         if SwitchActivationPolicy.needsKanaPrelude(target: target, current: current, userRecipes: userRecipes) {
             _ = try focusedDraft()
@@ -155,7 +183,7 @@ public final class LabTypist {
             let delay = SwitchActivationPolicy.kanaToSelectDelay(for: target, userRecipes: userRecipes)
             desktop.wait(milliseconds: Int((delay * 1000).rounded()))
         }
-        select()
+        try select()
     }
 
     /// Empties the draft by writing to its element. Command+A and Delete would do the same to

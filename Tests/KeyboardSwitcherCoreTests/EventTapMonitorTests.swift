@@ -2,51 +2,247 @@ import XCTest
 @testable import KeyboardSwitcherCore
 
 #if os(macOS)
+/// Values a callback on another thread may report.
+final class Recorded<Value>: @unchecked Sendable {
+    var values: [Value] = []
+}
+
+/// An event CmdIME posted; one without our mark is recorded as such, since the tap would take it for a key.
+struct PostedEvent: Equatable {
+    var keyCode: Int64
+    var isDown: Bool
+    var flags: UInt64 = 0
+    var isMarked = true
+}
+
+/// Events go in here the way the tap hands them over, on the main run loop and without a tap, and the
+/// switches are watched at the switcher behind the listener.
+private extension EventTapMonitor {
+    convenience init(
+        config: SwitcherConfig,
+        inputSources: InputSourceService,
+        now: @escaping () -> TimeInterval = { ProcessInfo.processInfo.systemUptime }
+    ) {
+        let switcher = InputSourceSwitcher(config: config, inputSources: inputSources, postKana: nil)
+        self.init(switcher: switcher, access: FakeTaps().access, loop: TapLoop(CFRunLoopGetMain()), now: now)
+    }
+
+    var onSwitch: ((InputRole, InputSourceInfo) -> Void)? {
+        get { switcher.onSwitch }
+        set { switcher.onSwitch = newValue }
+    }
+
+    var onTriggeredSwitch: ((InputRole, InputSourceInfo, KeyTrigger) -> Void)? {
+        get { switcher.onTriggeredSwitch }
+        set { switcher.onTriggeredSwitch = newValue }
+    }
+
+    var onSilentSwitch: ((InputSourceInfo) -> Void)? {
+        get { switcher.onSilentSwitch }
+        set { switcher.onSilentSwitch = newValue }
+    }
+
+    var onSwitchOutcome: ((SwitchOutcome) -> Void)? {
+        get { switcher.onSwitchOutcome }
+        set { switcher.onSwitchOutcome = newValue }
+    }
+
+    var isSwitchPending: Bool { switcher.isSwitchPending }
+    var isSourceSwitchPending: Bool { switcher.isSourceSwitchPending }
+    var pendingTriggerAt: TimeInterval? { switcher.pendingTriggerAt }
+
+    func updateConfig(_ config: SwitcherConfig) {
+        switcher.updateConfig(config)
+    }
+
+    func updateConfig(_ config: SwitcherConfig, sources: [InputSourceInfo]) {
+        switcher.updateConfig(config, scan: InputSourceRefreshResult(sources: sources, listedBefore: nil, fallbackReason: nil))
+    }
+
+    func requestSwitch(to source: InputSourceInfo, reportingAs role: InputRole?) {
+        switcher.requestSwitch(to: source, reportingAs: role)
+    }
+
+    @discardableResult
+    func handleFlagsChangedForTesting(_ event: CGEvent) -> Unmanaged<CGEvent>? {
+        handle(.flagsChanged, event)
+    }
+
+    @discardableResult
+    func handleKeyDownForTesting(_ event: CGEvent) -> Unmanaged<CGEvent>? {
+        handle(.keyDown, event)
+    }
+
+    @discardableResult
+    func handleKeyUpForTesting(_ event: CGEvent) -> Unmanaged<CGEvent>? {
+        handle(.keyUp, event)
+    }
+
+    /// True until the wait for a second tap has ended or been cancelled.
+    #if DEBUG
+    var hasPendingSingleTapForTesting: Bool {
+        remainingWaitForTesting != nil
+    }
+    #endif
+
+    func waitForCaretReads() {
+        caretReads.sync(flags: .barrier) {}
+    }
+
+    /// Records what the listener posts instead of posting it.
+    func recordPosts() -> Recorded<PostedEvent> {
+        let posted = Recorded<PostedEvent>()
+        post = {
+            posted.values.append(PostedEvent(
+                keyCode: $0.getIntegerValueField(.keyboardEventKeycode), isDown: $0.type == .keyDown,
+                flags: $0.flags.rawValue, isMarked: EventTapMonitor.isOwnSyntheticEvent($0)
+            ))
+        }
+        return posted
+    }
+}
+
 final class EventTapMonitorTests: XCTestCase {
     func testActiveEventTapMaskIncludesKeyboardAndExcludesMouseEvents() {
-        let mask = EventTapMonitor.eventTapEventMask
+        XCTAssertEqual(Set(EventTapMonitor.keyEvents), [.keyDown, .keyUp, .flagsChanged])
+        XCTAssertEqual(Set(EventTapMonitor.pointerEvents), [.leftMouseDown, .rightMouseDown, .otherMouseDown, .scrollWheel])
+    }
 
-        for keyboardType in [CGEventType.keyDown, .keyUp, .flagsChanged] {
-            XCTAssertNotEqual(mask & CGEventMask(1 << keyboardType.rawValue), 0)
+    func testStopRemovesMouseDownMonitors() throws {
+        let (monitor, taps) = try startedMonitor(StubInputSourceService())
+        let first = taps.all
+        try monitor.start()
+        XCTAssertEqual(taps.all.map(\.events), [EventTapMonitor.keyEvents, EventTapMonitor.pointerEvents])
+        XCTAssertEqual(taps.all.map(\.isListenOnly), [false, true])
+        XCTAssertTrue(zip(taps.all, first).allSatisfy { $0 === $1 }, "a second start makes no second set")
+        XCTAssertEqual(taps.all.map(\.isRemoved), [false, false])
+        let click = makeClick(.leftMouseDown)
+        XCTAssertTrue(whatGoesOn(from: taps, .leftMouseDown, click) === click)
+        monitor.stop()
+
+        XCTAssertEqual(taps.all.map(\.isRemoved), [true, true])
+        XCTAssertFalse(monitor.isRunning)
+    }
+
+    #if DEBUG
+    /// Nobody listens to its messages yet when it is made, so the start has to say it.
+    func testAListenerWhoseBindingsTheCoreDoesNotTakeSaysSoWhenItIsStarted() throws {
+        try inAProcessOfItsOwn {
+            let taps = FakeTaps()
+            let switcher = InputSourceSwitcher(config: .default, inputSources: StubInputSourceService(), postKana: nil)
+            let monitor = whileTheCoreCrashes(on: "arbiter.setBindings") {
+                EventTapMonitor(switcher: switcher, access: taps.access, loop: TapLoop(CFRunLoopGetMain()))
+            }
+            var messages: [String] = []
+            monitor.onMessage = { messages.append($0) }
+
+            XCTAssertEqual(CoreFault.first?.cause, "arbiter.setBindings: refused")
+            XCTAssertThrowsError(try monitor.start()) { XCTAssertTrue($0 is CoreFault, "\($0)") }
+            XCTAssertTrue(taps.all.isEmpty)
+
+            monitor.updateConfig(.default)
+            try monitor.start()
+            XCTAssertEqual(messages.count, 1)
+            whileTheCoreCrashes(on: "arbiter.setBindings") { monitor.updateConfig(.default) }
+            XCTAssertEqual(messages.last, CoreFault.first?.localizedDescription)
+            XCTAssertTrue(monitor.isRunning, "it goes on with the bindings it has")
+            monitor.stop()
         }
-        for mouseType in [CGEventType.leftMouseDown, .rightMouseDown, .otherMouseDown] {
-            XCTAssertEqual(mask & CGEventMask(1 << mouseType.rawValue), 0)
+    }
+    #endif
+
+    /// The same listener started again owes nothing to what was read or queued before.
+    func testASpaceThatWasToComeEndsWithTheListener() throws {
+        var config = SwitcherConfig.default
+        config.autoSpaceBetweenChineseAndEnglish = true
+        for isStopped in [false, true] {
+            let sources = RememberingSources()
+            try sources.selectInputSource(id: RememberingSources.pinyin.id)
+            let taps = FakeTaps()
+            let switcher = InputSourceSwitcher(config: config, inputSources: sources, postKana: nil)
+            let monitor = EventTapMonitor(switcher: switcher, access: taps.access, loop: TapLoop(CFRunLoopGetMain()))
+            let posted = monitor.recordPosts()
+            // The app in front takes its time to say what is before the caret.
+            let isAnswered = DispatchSemaphore(value: 0)
+            monitor.characterBeforeCaret = {
+                isAnswered.wait()
+                return "中"
+            }
+            try monitor.start()
+            for flags in [CGEventFlags.leftCommand, []] {
+                _ = monitor.handle(.flagsChanged, makeKeyboardEvent(keyCode: 55, flags: flags))
+            }
+            runMainLoop { sources.selectedIDs.count == 2 }
+            XCTAssertEqual(sources.selectedIDs.last, RememberingSources.abc.id)
+
+            if isStopped {
+                monitor.stop()
+                try monitor.start()
+            }
+            isAnswered.signal()
+            monitor.waitForCaretReads()
+            XCTAssertEqual(taps.pointer.isOn, !isStopped, "a click would cancel the space that is to come")
+            let letter = makeTypedEvent(keyCode: 0, character: "a")
+            _ = withExtendedLifetime(letter) { monitor.handle(.keyDown, letter) }
+
+            XCTAssertEqual(posted.values.isEmpty, isStopped)
+            monitor.stop()
         }
     }
 
-    func testStopRemovesMouseDownMonitors() {
-        let globalToken = NSObject()
-        let localToken = NSObject()
-        var installedMasks: [NSEvent.EventTypeMask] = []
-        var localHandler: ((NSEvent) -> NSEvent?)?
-        var removedTokens: [AnyObject] = []
-        let monitor = EventTapMonitor(
-            config: .default,
-            inputSources: StubInputSourceService(),
-            addGlobalMouseDownMonitor: { mask, _ in
-                installedMasks.append(mask)
-                return globalToken
-            },
-            addLocalMouseDownMonitor: { mask, handler in
-                installedMasks.append(mask)
-                localHandler = handler
-                return localToken
-            },
-            removeMouseDownMonitor: { monitor in
-                removedTokens.append(monitor as AnyObject)
-            }
-        )
+    /// What was reported on the main thread's queue is dropped when the listener has stopped since, and a
+    /// Peek also when a recording has begun since.
+    func testAPeekDoesNotOutliveTheListenerNorCrossTheStartOfARecording() throws {
+        let config = try SwitcherConfig.default.replacingPeekBinding(with: ShortcutParser.parse("right-option"))
+        let taps = FakeTaps()
+        let switcher = InputSourceSwitcher(config: config, inputSources: RememberingSources(), postKana: nil)
+        let monitor = EventTapMonitor(switcher: switcher, access: taps.access, loop: TapLoop(CFRunLoopGetMain()))
+        var peeks = 0
+        var locks: [Bool] = []
+        monitor.onPeek = { peeks += 1 }
+        monitor.onCapsLockChange = { locks.append($0) }
+        func tapRightOptionAndCapsLock(_ lock: CGEventFlags) {
+            _ = monitor.handle(.flagsChanged, makeKeyboardEvent(keyCode: 61, flags: [.maskAlternate]))
+            _ = monitor.handle(.flagsChanged, makeKeyboardEvent(keyCode: 61))
+            _ = monitor.handle(.flagsChanged, makeKeyboardEvent(keyCode: 57, flags: lock))
+        }
 
-        monitor.installMouseDownMonitor()
-        monitor.installMouseDownMonitor()
-        let event = makeLeftMouseDownEvent()
-        XCTAssertTrue(localHandler?(event) === event)
+        try monitor.start()
+        tapRightOptionAndCapsLock(.maskAlphaShift)
         monitor.stop()
+        try monitor.start()
+        RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.05))
+        XCTAssertEqual(peeks, 0)
+        XCTAssertEqual(locks, [])
 
-        XCTAssertEqual(installedMasks, [EventTapMonitor.oneShotCancelEventMask, EventTapMonitor.oneShotCancelEventMask])
-        XCTAssertEqual(removedTokens.count, 2)
-        XCTAssertTrue(removedTokens[0] === globalToken)
-        XCTAssertTrue(removedTokens[1] === localToken)
+        tapRightOptionAndCapsLock(.maskAlphaShift)
+        monitor.isCapturingShortcut = true
+        RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.05))
+        XCTAssertEqual(peeks, 0)
+        XCTAssertEqual(locks, [true], "what the lock is at is no gesture")
+        monitor.isCapturingShortcut = false
+
+        // A recording that is over before the main thread gets to the Peek has started since all the same.
+        tapRightOptionAndCapsLock([])
+        monitor.isCapturingShortcut = true
+        monitor.isCapturingShortcut = false
+        RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.05))
+        XCTAssertEqual(peeks, 0)
+        XCTAssertEqual(locks, [true, false])
+
+        tapRightOptionAndCapsLock(.maskAlphaShift)
+        RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.05))
+        XCTAssertEqual(peeks, 1)
+        XCTAssertEqual(locks, [true, false, true])
+        monitor.stop()
+    }
+
+    /// Runs the main thread's work until `isDone`, for at most five seconds.
+    private func runMainLoop(until isDone: () -> Bool) {
+        let end = Date(timeIntervalSinceNow: 5)
+        while !isDone(), Date() < end {
+            RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.005))
+        }
     }
 
     #if DEBUG
@@ -59,7 +255,7 @@ final class EventTapMonitorTests: XCTestCase {
 
     private func sidedChord(_ modifier: String, side: String) throws -> KeyTrigger {
         let json = """
-        {"kind":"keyPress","keyCode":38,"keyName":"j","modifiers":["\(modifier)"],"modifierSides":{"\(modifier)":"\(side)"}}
+        {"kind":"keyPress","gesture":"tap","keyCode":38,"keyName":"j","modifiers":["\(modifier)"],"modifierSides":{"\(modifier)":"\(side)"}}
         """
         return try JSONDecoder().decode(KeyTrigger.self, from: Data(json.utf8))
     }
@@ -281,18 +477,16 @@ final class EventTapMonitorTests: XCTestCase {
     }
 
     func testAHeldRemappedKeyKeepsRepeating() throws {
-        let escape = try ShortcutParser.parse("escape")
-        let binding = KeyBinding(trigger: try ShortcutParser.parse("option+j"), action: .sendKey(escape))
+        let binding = KeyBinding(trigger: try ShortcutParser.parse("option+j"), action: .sendKey(try ShortcutParser.parse("escape")))
         let monitor = EventTapMonitor(config: SwitcherConfig(bindings: [binding], inputSources: [:]), inputSources: StubInputSourceService())
-        var sent: [KeyTrigger] = []
-        monitor.remappedKeyPoster = { sent.append($0) }
+        let sent = monitor.recordPosts()
 
         XCTAssertNil(monitor.handleKeyDownForTesting(makeKeyboardEvent(keyCode: 38, flags: .maskAlternate)))
         for _ in 0..<5 {
             XCTAssertNil(monitor.handleKeyDownForTesting(makeRepeat(keyCode: 38, flags: .maskAlternate)))
         }
 
-        XCTAssertEqual(sent, Array(repeating: escape, count: 6))
+        XCTAssertEqual(sent.values, Array(repeating: [PostedEvent(keyCode: 53, isDown: true), PostedEvent(keyCode: 53, isDown: false)], count: 6).flatMap { $0 })
         XCTAssertNil(monitor.handleKeyUpForTesting(makeKeyboardEvent(keyCode: 38, keyDown: false)))
     }
 
@@ -313,13 +507,36 @@ final class EventTapMonitorTests: XCTestCase {
     }
 
     func testRemapOutputCarriesTheDeviceBitOfItsSide() throws {
-        let monitor = EventTapMonitor(config: SwitcherConfig(bindings: [], inputSources: [:]), inputSources: StubInputSourceService())
+        for (output, flags) in [("right-option+k", CGEventFlags.maskAlternate.rawValue | 0x40), ("option+k", CGEventFlags.maskAlternate.rawValue)] {
+            let binding = KeyBinding(trigger: try ShortcutParser.parse("f5"), action: .sendKey(try ShortcutParser.parse(output)))
+            let monitor = EventTapMonitor(config: SwitcherConfig(bindings: [binding], inputSources: [:]), inputSources: StubInputSourceService())
+            let sent = monitor.recordPosts()
 
-        let sided = monitor.outputFlags(for: try ShortcutParser.parse("right-option+k"))
-        let either = monitor.outputFlags(for: try ShortcutParser.parse("option+k"))
+            XCTAssertNil(monitor.handleKeyDownForTesting(makeKeyboardEvent(keyCode: 96)))
 
-        XCTAssertEqual(sided.rawValue, CGEventFlags.maskAlternate.rawValue | 0x40)
-        XCTAssertEqual(either, .maskAlternate)
+            XCTAssertEqual(sent.values, [
+                PostedEvent(keyCode: 40, isDown: true, flags: flags), PostedEvent(keyCode: 40, isDown: false, flags: flags),
+            ])
+        }
+    }
+
+    /// Two remaps that stand for each other would otherwise go round for ever, and the key a remap
+    /// posts would set off the trigger bound to it.
+    func testAKeyARemapPostedIsNoTrigger() throws {
+        let bindings = [("f5", "f6"), ("f6", "f5")].map { from, to in
+            KeyBinding(trigger: try! ShortcutParser.parse(from), action: .sendKey(try! ShortcutParser.parse(to)))
+        }
+        let monitor = EventTapMonitor(config: SwitcherConfig(bindings: bindings, inputSources: [:]), inputSources: StubInputSourceService())
+        var posted: [CGEvent] = []
+        monitor.post = { posted.append($0) }
+
+        XCTAssertNil(monitor.handleKeyDownForTesting(makeKeyboardEvent(keyCode: 96)))
+        XCTAssertEqual(posted.count, 2)
+
+        for event in posted {
+            XCTAssertTrue(isPassedOn(event) { monitor.handle($0.type, $0) })
+        }
+        XCTAssertEqual(posted.count, 2, "nothing more is posted for them")
     }
 
     func testDisabledSidedBindingDoesNotBeatEitherSide() throws {
@@ -513,7 +730,6 @@ final class EventTapMonitorTests: XCTestCase {
         monitor.isCapturingShortcut = false
         drainMainQueue()
         XCTAssertEqual(service.selectedIDs, [])
-        XCTAssertEqual(monitor.pressedModifierKeyCodesForTesting, [])
         tapLeftCommand(monitor)
         drainMainQueue()
         XCTAssertEqual(service.selectedIDs, ["com.apple.keylayout.ABC"])
@@ -524,12 +740,10 @@ final class EventTapMonitorTests: XCTestCase {
         let monitor = EventTapMonitor(config: .default, inputSources: service)
         monitor.isCapturingShortcut = true
         monitor.handleFlagsChangedForTesting(makeKeyboardEvent(keyCode: 55, flags: [.maskCommand]))
-        XCTAssertEqual(monitor.pressedModifierKeyCodesForTesting, [55])
         monitor.isCapturingShortcut = false
         monitor.handleFlagsChangedForTesting(makeKeyboardEvent(keyCode: 55))
         drainMainQueue()
         XCTAssertEqual(service.selectedIDs, [])
-        XCTAssertEqual(monitor.pressedModifierKeyCodesForTesting, [])
         tapLeftCommand(monitor)
         drainMainQueue()
         XCTAssertEqual(service.selectedIDs, ["com.apple.keylayout.ABC"])
@@ -574,7 +788,6 @@ final class EventTapMonitorTests: XCTestCase {
         monitor.handleFlagsChangedForTesting(makeKeyboardEvent(keyCode: 54, flags: [.maskCommand]))
         monitor.isCapturingShortcut = false
         monitor.handleFlagsChangedForTesting(makeKeyboardEvent(keyCode: 54, flags: [.maskCommand]))
-        XCTAssertEqual(monitor.pressedModifierKeyCodesForTesting, [55])
         monitor.handleFlagsChangedForTesting(makeKeyboardEvent(keyCode: 55))
         drainMainQueue()
         XCTAssertEqual(service.selectedIDs, [])
@@ -591,7 +804,7 @@ final class EventTapMonitorTests: XCTestCase {
         let service = StubInputSourceService(sources: sources)
         let monitor = EventTapMonitor(config: config, inputSources: service)
         var order: [String] = []
-        monitor.kanaKeyPoster = { order.append("kana") }
+        monitor.switcher.postKana = { order.append("kana") }
         monitor.onSwitch = { _, source in order.append(source.id) }
         tapLeftCommand(monitor)
         drainMainQueue()
@@ -610,7 +823,7 @@ final class EventTapMonitorTests: XCTestCase {
         config.inputSources[InputRole.japanese.rawValue] = RoleInputSourcePreference(preferredIDs: [sources[1].id], fallbackLanguage: "ja")
         let service = StubInputSourceService(sources: sources)
         let monitor = EventTapMonitor(config: config, inputSources: service)
-        monitor.kanaKeyPoster = {}
+        monitor.switcher.postKana = {}
 
         XCTAssertNil(monitor.handleKeyDownForTesting(makeKeyboardEvent(keyCode: 38, flags: [.maskAlternate])))
         drainMainQueue()
@@ -623,13 +836,20 @@ final class EventTapMonitorTests: XCTestCase {
 
     func testOwnSyntheticKanaKeyPassesThroughTheTapUntouched() {
         let monitor = EventTapMonitor(config: .default, inputSources: StubInputSourceService(sources: makeSwitchSources()))
-        let kana = makeKeyboardEvent(keyCode: SwitchActivationPolicy.kanaKeyCode)
-        kana.setIntegerValueField(.eventSourceUserData, value: EventTapMonitor.syntheticEventMarker)
-        monitor.setOneShotModifierDownForTesting(KeyTrigger(kind: .oneShotModifier, keyCode: 55, keyName: "left-command"))
-        XCTAssertTrue(monitor.handleKeyDownForTesting(kana)?.takeUnretainedValue() === kana)
-        // An ordinary key would have cancelled the pending Command tap.
-        let leftCommand = KeyTrigger(kind: .oneShotModifier, keyCode: 55, keyName: "left-command")
-        XCTAssertEqual(monitor.releaseOneShotModifierForTesting(leftCommand), .trigger(leftCommand))
+        var roles: [InputRole] = []
+        monitor.onSwitch = { role, _ in roles.append(role) }
+        for (marker, expected) in [(EventTapMonitor.syntheticEventMarker, [InputRole.english]), (0, [])] {
+            roles = []
+            let kana = makeKeyboardEvent(keyCode: SwitchActivationPolicy.kanaKeyCode)
+            kana.setIntegerValueField(.eventSourceUserData, value: marker)
+
+            monitor.handleFlagsChangedForTesting(makeKeyboardEvent(keyCode: 55, flags: [.maskCommand]))
+            XCTAssertTrue(monitor.handleKeyDownForTesting(kana)?.takeUnretainedValue() === kana)
+            monitor.handleFlagsChangedForTesting(makeKeyboardEvent(keyCode: 55))
+            drainMainQueue()
+
+            XCTAssertEqual(roles, expected, "somebody else's key ends the Command tap, ours does not")
+        }
     }
 
     private func tapLeftCommand(_ monitor: EventTapMonitor) {
@@ -811,104 +1031,54 @@ final class EventTapMonitorTests: XCTestCase {
         XCTAssertEqual(roles, [added.slot.id])
     }
 
-    func testMouseDownMonitorsCancelPendingOneShotModifier() {
-        var globalHandler: ((NSEvent) -> Void)?
-        var localHandler: ((NSEvent) -> NSEvent?)?
-        let monitor = EventTapMonitor(
-            config: .default,
-            inputSources: StubInputSourceService(),
-            addGlobalMouseDownMonitor: { _, handler in
-                globalHandler = handler
-                return NSObject()
-            },
-            addLocalMouseDownMonitor: { _, handler in
-                localHandler = handler
-                return NSObject()
-            },
-            removeMouseDownMonitor: { _ in }
-        )
-        let trigger = KeyTrigger(kind: .oneShotModifier, keyCode: 55, keyName: "left-command")
-        let event = makeLeftMouseDownEvent()
-
-        monitor.installMouseDownMonitor()
-        monitor.setOneShotModifierDownForTesting(trigger)
-        globalHandler?(event)
-
-        XCTAssertEqual(monitor.releaseOneShotModifierForTesting(trigger), .wait)
-
-        monitor.setOneShotModifierDownForTesting(trigger)
-        XCTAssertTrue(localHandler?(event) === event)
-
-        XCTAssertEqual(monitor.releaseOneShotModifierForTesting(trigger), .wait)
+    /// What a tap of left Command switches to when these come in while it is held.
+    private func rolesOfATap(with events: [(CGEventType, CGEvent)]) throws -> [InputRole] {
+        let (monitor, taps) = try startedMonitor(StubInputSourceService(sources: makeSwitchSources()))
+        defer { monitor.stop() }
+        var roles: [InputRole] = []
+        monitor.onSwitch = { role, _ in roles.append(role) }
+        monitor.handleFlagsChangedForTesting(makeKeyboardEvent(keyCode: 55, flags: [.maskCommand]))
+        for (type, event) in events {
+            XCTAssertTrue(taps.pointer.isOn)
+            XCTAssertTrue(whatGoesOn(from: taps, type, event) === event)
+        }
+        monitor.handleFlagsChangedForTesting(makeKeyboardEvent(keyCode: 55))
+        drainMainQueue()
+        return roles
     }
 
-    func testScrollCancelsPendingOneShotModifier() {
-        var globalHandler: ((NSEvent) -> Void)?
-        var localHandler: ((NSEvent) -> NSEvent?)?
-        let monitor = EventTapMonitor(
-            config: .default,
-            inputSources: StubInputSourceService(),
-            addGlobalMouseDownMonitor: { _, handler in
-                globalHandler = handler
-                return NSObject()
-            },
-            addLocalMouseDownMonitor: { _, handler in
-                localHandler = handler
-                return NSObject()
-            },
-            removeMouseDownMonitor: { _ in }
-        )
-        let trigger = KeyTrigger(kind: .oneShotModifier, keyCode: 55, keyName: "left-command")
-        let scroll = makeScrollEvent(deltaY: 4)
-
-        monitor.installMouseDownMonitor()
-        monitor.setOneShotModifierDownForTesting(trigger)
-        globalHandler?(scroll)
-        XCTAssertEqual(monitor.releaseOneShotModifierForTesting(trigger), .wait)
-
-        monitor.setOneShotModifierDownForTesting(trigger)
-        XCTAssertTrue(localHandler?(scroll) === scroll)
-        XCTAssertEqual(monitor.releaseOneShotModifierForTesting(trigger), .wait)
+    func testMouseDownMonitorsCancelPendingOneShotModifier() throws {
+        for type in [CGEventType.leftMouseDown, .rightMouseDown, .otherMouseDown] {
+            XCTAssertEqual(try rolesOfATap(with: [(type, makeClick(type))]), [])
+        }
     }
 
-    func testScrollMomentumAndMotionlessTouchesDoNotCancelOneShotModifier() {
-        var globalHandler: ((NSEvent) -> Void)?
-        let monitor = EventTapMonitor(
-            config: .default,
-            inputSources: StubInputSourceService(),
-            addGlobalMouseDownMonitor: { _, handler in
-                globalHandler = handler
-                return NSObject()
-            },
-            addLocalMouseDownMonitor: { _, _ in NSObject() },
-            removeMouseDownMonitor: { _ in }
-        )
-        let trigger = KeyTrigger(kind: .oneShotModifier, keyCode: 55, keyName: "left-command")
+    func testScrollCancelsPendingOneShotModifier() throws {
+        XCTAssertEqual(try rolesOfATap(with: [(.scrollWheel, makeScrollEvent(deltaY: 4))]), [])
+    }
 
-        monitor.installMouseDownMonitor()
-        monitor.setOneShotModifierDownForTesting(trigger)
-        globalHandler?(makeScrollEvent(deltaY: 4, momentumPhase: .continuous))
-        globalHandler?(makeScrollEvent(deltaY: 0))
+    func testScrollMomentumAndMotionlessTouchesDoNotCancelOneShotModifier() throws {
+        let roles = try rolesOfATap(with: [
+            (.scrollWheel, makeScrollEvent(deltaY: 4, momentumPhase: .continuous)),
+            (.scrollWheel, makeScrollEvent(deltaY: 0)),
+        ])
+        XCTAssertEqual(roles, [.english])
+    }
 
-        XCTAssertEqual(monitor.releaseOneShotModifierForTesting(trigger), .trigger(trigger))
+    /// macOS can turn the tap for clicks off by itself, and then one may have gone by.
+    func testATapThatClicksMayHaveBeenMissedInDoesNotCount() throws {
+        XCTAssertEqual(try rolesOfATap(with: [(.tapDisabledByTimeout, makeClick(.leftMouseDown))]), [])
     }
 
     func testModifierHeldPastTheHoldCapDoesNotSwitch() {
         var clock: TimeInterval = 100
         let inputSources = StubInputSourceService(sources: makeSwitchSources())
-        let monitor = EventTapMonitor(
-            config: .default,
-            inputSources: inputSources,
-            addGlobalMouseDownMonitor: { _, _ in NSObject() },
-            addLocalMouseDownMonitor: { _, _ in NSObject() },
-            removeMouseDownMonitor: { _ in },
-            now: { clock }
-        )
+        let monitor = EventTapMonitor(config: .default, inputSources: inputSources, now: { clock })
         var switchedRoles: [InputRole] = []
         monitor.onSwitch = { role, _ in switchedRoles.append(role) }
 
         _ = monitor.handleFlagsChangedForTesting(makeKeyboardEvent(keyCode: 55, flags: [.maskCommand]))
-        clock += OneShotModifierState.maximumTapHold + 0.1
+        clock += TapTiming.maximumTapHold + 0.1
         _ = monitor.handleFlagsChangedForTesting(makeKeyboardEvent(keyCode: 55))
         drainMainQueue()
         XCTAssertEqual(switchedRoles, [])
@@ -923,14 +1093,7 @@ final class EventTapMonitorTests: XCTestCase {
     func testATriggersSwitchSaysWhenItWasPressedAndARestoreDoesNot() {
         var clock: TimeInterval = 100
         let sources = makeSwitchSources()
-        let monitor = EventTapMonitor(
-            config: .default,
-            inputSources: StubInputSourceService(sources: sources),
-            addGlobalMouseDownMonitor: { _, _ in NSObject() },
-            addLocalMouseDownMonitor: { _, _ in NSObject() },
-            removeMouseDownMonitor: { _ in },
-            now: { clock }
-        )
+        let monitor = EventTapMonitor(config: .default, inputSources: StubInputSourceService(sources: sources), now: { clock })
         var pressedAt: [TimeInterval?] = []
         monitor.onSwitch = { [unowned monitor] _, _ in pressedAt.append(monitor.pendingTriggerAt) }
 
@@ -953,17 +1116,10 @@ final class EventTapMonitorTests: XCTestCase {
             KeyBinding(trigger: try ShortcutParser.parse("double-left-command"), action: .switchInputSource(.japanese))
         )
         var clock: TimeInterval = 100
-        let monitor = EventTapMonitor(
-            config: config,
-            inputSources: StubInputSourceService(sources: makeSwitchSources()),
-            addGlobalMouseDownMonitor: { _, _ in NSObject() },
-            addLocalMouseDownMonitor: { _, _ in NSObject() },
-            removeMouseDownMonitor: { _ in },
-            now: { clock }
-        )
-        var lookedAt: [TimeInterval] = []
+        let monitor = EventTapMonitor(config: config, inputSources: StubInputSourceService(sources: makeSwitchSources()), now: { clock })
+        let lookedAt = Recorded<TimeInterval>()
         var pressedAt: [TimeInterval?] = []
-        monitor.onTriggerPress = { lookedAt.append(clock) }
+        monitor.onTriggerPress = { lookedAt.values.append($0) }
         monitor.onSwitch = { [unowned monitor] _, _ in pressedAt.append(monitor.pendingTriggerAt) }
 
         // Right Command has no double tap: its switch is asked for at the press.
@@ -971,14 +1127,13 @@ final class EventTapMonitorTests: XCTestCase {
             _ = monitor.handleFlagsChangedForTesting(makeKeyboardEvent(keyCode: keyCode, flags: [.maskCommand]))
             clock = time
             _ = monitor.handleFlagsChangedForTesting(makeKeyboardEvent(keyCode: keyCode))
-            XCTAssertEqual(lookedAt.last, time)
+            XCTAssertEqual(lookedAt.values.last, time)
             clock = time + 0.4
-            RunLoop.current.run(until: Date().addingTimeInterval(OneShotModifierState.doubleTapWindow + 0.05))
-            drainMainQueue()
+            waitOutASecondTap(until: { pressedAt.count == lookedAt.values.count })
             clock = 200
         }
 
-        XCTAssertEqual(lookedAt, [100.1, 200.1])
+        XCTAssertEqual(lookedAt.values, [100.1, 200.1])
         XCTAssertEqual(pressedAt, [100.1, 200.1])
     }
 
@@ -990,14 +1145,7 @@ final class EventTapMonitorTests: XCTestCase {
         )
         for (openedAfter, closedAfter, isDropped) in [(99.9, 100.2, true), (99.9, 100.1, false), (100.2, 100.3, false)] {
             var clock: TimeInterval = 100
-            let monitor = EventTapMonitor(
-                config: config,
-                inputSources: StubInputSourceService(sources: makeSwitchSources()),
-                addGlobalMouseDownMonitor: { _, _ in NSObject() },
-                addLocalMouseDownMonitor: { _, _ in NSObject() },
-                removeMouseDownMonitor: { _ in },
-                now: { clock }
-            )
+            let monitor = EventTapMonitor(config: config, inputSources: StubInputSourceService(sources: makeSwitchSources()), now: { clock })
             var switchedRoles: [InputRole] = []
             monitor.onSwitch = { role, _ in switchedRoles.append(role) }
 
@@ -1005,39 +1153,39 @@ final class EventTapMonitorTests: XCTestCase {
             clock = 100.1
             _ = monitor.handleFlagsChangedForTesting(makeKeyboardEvent(keyCode: 55))
             monitor.dropWaitingTap(madeSince: openedAfter, before: closedAfter)
-            RunLoop.current.run(until: Date().addingTimeInterval(OneShotModifierState.doubleTapWindow + 0.05))
-            drainMainQueue()
+            waitOutASecondTap(until: { isDropped || !switchedRoles.isEmpty })
 
             XCTAssertEqual(switchedRoles, isDropped ? [] : [.english], "\(openedAfter) to \(closedAfter)")
         }
     }
 
-    /// Only the tap made in the panel goes when the panel closes. A modifier pressed since then belongs
-    /// to the app underneath, and acts when it is released.
+    /// Left Command, tapped in the panel, may still be the first of two taps when Right Command goes down in
+    /// the app underneath. That says at once that it was a single tap (B3): it switches first, for the
+    /// panel, and Right Command after it, once, for the app. The closing finds nothing left to drop.
     func testAModifierHeldAsAWaitingTapIsDroppedStillActsOnce() throws {
-        XCTAssertEqual(try switchedRoles(holdingAsTheWaitingTapIsDropped: 54), [.chinese])
+        let result = try holding(54, asTheWaitingTapIsDropped: 100.2)
+        XCTAssertEqual(result.roles, [.english, .chinese])
+        XCTAssertEqual(result.roles.filter { $0 == .chinese }.count, 1)
+        XCTAssertFalse(result.waitedBeforeTheDrop)
     }
 
     func testTheKeyOfADroppedTapStartsOverWithASingleTap() throws {
-        XCTAssertEqual(try switchedRoles(holdingAsTheWaitingTapIsDropped: 55), [.english])
+        let result = try holding(55, asTheWaitingTapIsDropped: 100.2)
+        XCTAssertEqual(result.roles, [.english])
+        XCTAssertTrue(result.waitedBeforeTheDrop)
     }
 
     /// Left Command, which has a single and a double tap, is tapped in a launcher panel. The panel closes,
     /// `keyCode` goes down in the app underneath, and only then does the panel's closing drop the tap.
-    private func switchedRoles(holdingAsTheWaitingTapIsDropped keyCode: Int) throws -> [InputRole] {
+    private func holding(
+        _ keyCode: Int, asTheWaitingTapIsDropped droppedAt: TimeInterval
+    ) throws -> (roles: [InputRole], waitedBeforeTheDrop: Bool) {
         var config = SwitcherConfig.default
         config.bindings.append(
             KeyBinding(trigger: try ShortcutParser.parse("double-left-command"), action: .switchInputSource(.japanese))
         )
         var clock: TimeInterval = 99.95
-        let monitor = EventTapMonitor(
-            config: config,
-            inputSources: StubInputSourceService(sources: makeSwitchSources()),
-            addGlobalMouseDownMonitor: { _, _ in NSObject() },
-            addLocalMouseDownMonitor: { _, _ in NSObject() },
-            removeMouseDownMonitor: { _ in },
-            now: { clock }
-        )
+        let monitor = EventTapMonitor(config: config, inputSources: StubInputSourceService(sources: makeSwitchSources()), now: { clock })
         var switchedRoles: [InputRole] = []
         monitor.onSwitch = { role, _ in switchedRoles.append(role) }
 
@@ -1046,13 +1194,87 @@ final class EventTapMonitorTests: XCTestCase {
         _ = monitor.handleFlagsChangedForTesting(makeKeyboardEvent(keyCode: 55))
         clock = 100.13
         _ = monitor.handleFlagsChangedForTesting(makeKeyboardEvent(keyCode: keyCode, flags: [.maskCommand]))
-        clock = 100.2
-        monitor.dropWaitingTap(madeSince: 99.9, before: 100.12)
-        clock = 100.21
-        _ = monitor.handleFlagsChangedForTesting(makeKeyboardEvent(keyCode: keyCode))
-        RunLoop.current.run(until: Date().addingTimeInterval(OneShotModifierState.doubleTapWindow + 0.05))
         drainMainQueue()
-        return switchedRoles
+        clock = droppedAt
+        let waited = monitor.hasPendingSingleTapForTesting
+        monitor.dropWaitingTap(madeSince: 99.9, before: 100.12)
+        clock = droppedAt + 0.01
+        _ = monitor.handleFlagsChangedForTesting(makeKeyboardEvent(keyCode: keyCode))
+        waitOutASecondTap(until: { !switchedRoles.isEmpty })
+        return (switchedRoles, waited)
+    }
+
+    /// The same moments, up to what App Memory makes of them: the panel's English must not be taken for the
+    /// app underneath, whether it lands before the app hears that the panel has closed or after.
+    func testAPanelsWaitingTapStaysInThePanelWhenAnotherTriggerFollowsInTheApp() throws {
+        for isLateToLand in [false, true] {
+            let sources = makeSwitchSources()
+            let (abc, kana, pinyin) = (sources[0].id, sources[1].id, sources[2].id)
+            let slots: [String: InputRole] = [abc: .english, kana: .japanese, pinyin: .chinese]
+            func source(_ id: String) -> InputSourceInfo { sources.first { $0.id == id }! }
+            var config = SwitcherConfig.default
+            config.bindings.append(
+                KeyBinding(trigger: try ShortcutParser.parse("double-left-command"), action: .switchInputSource(.japanese))
+            )
+            var clock: TimeInterval = 99
+            let service = StubInputSourceService(sources: sources)
+            let monitor = EventTapMonitor(config: config, inputSources: service, now: { clock })
+            let settings = AppActivationSettings(remembersPerApp: true, slotIDs: Set(slots.values), launcherSlot: .chinese)
+            let (app, panel) = ("com.tencent.xinWeChat", "com.raycast.macos")
+            var front = app
+            var tracker = AppMemoryTracker(ownAppID: "com.shunmei.cmd-ime", frontmostAppID: app, settings: settings)
+            func context() -> AppMemoryContext {
+                AppMemoryContext(
+                    isOwnSwitchPending: monitor.isSwitchPending, isRestorePending: monitor.isSourceSwitchPending,
+                    triggerPressedAt: monitor.pendingTriggerAt
+                )
+            }
+            // What AppMemoryController does with a confirmed switch and with a panel that opens or closes.
+            monitor.onSwitch = { _, source in
+                if context().isTriggerPending {
+                    tracker.triggerConfirmed(sourceID: source.id, actualFrontmostAppID: front, context: context())
+                } else {
+                    tracker.switchConfirmed(sourceID: source.id, context: context())
+                }
+            }
+            func panelChanged(front now: String, changedAfter: TimeInterval) {
+                front = now
+                let restore = tracker.appActivated(
+                    now, currentSourceID: try? service.currentInputSource()?.id, context: context(), panelChangedAfter: changedAfter,
+                    slotOfSource: { slots[$0] }
+                )
+                switch restore {
+                case .none: break
+                case .select(let id): monitor.requestSwitch(to: source(id), reportingAs: slots[id])
+                case .putBack(let id): monitor.requestSwitch(to: source(id), reportingAs: nil)
+                case .selectSlot(let slot): monitor.requestSwitch(to: source(slots.first { $0.value == slot }!.key), reportingAs: slot)
+                }
+            }
+
+            try service.selectInputSource(id: kana)
+            tracker.sourceChanged(to: kana, context: AppMemoryContext())
+            clock = 99.93
+            panelChanged(front: panel, changedAfter: 99.9)
+            drainMainQueue()
+            clock = 99.95
+            _ = monitor.handleFlagsChangedForTesting(makeKeyboardEvent(keyCode: 55, flags: [.maskCommand]))
+            clock = 100
+            _ = monitor.handleFlagsChangedForTesting(makeKeyboardEvent(keyCode: 55))
+            clock = 100.13
+            _ = monitor.handleFlagsChangedForTesting(makeKeyboardEvent(keyCode: 54, flags: [.maskCommand]))
+            if !isLateToLand { drainMainQueue() }
+            clock = 100.2
+            if let openedAfter = tracker.panelOpenedAfter { monitor.dropWaitingTap(madeSince: openedAfter, before: 100.12) }
+            panelChanged(front: app, changedAfter: 100.12)
+            drainMainQueue()
+            XCTAssertNotEqual(tracker.rememberedSources[app], abc, "the English was the panel's")
+            clock = 100.21
+            _ = monitor.handleFlagsChangedForTesting(makeKeyboardEvent(keyCode: 54))
+            drainMainQueue()
+
+            XCTAssertEqual(service.selectedIDs.last, pinyin)
+            XCTAssertEqual(tracker.rememberedSources[app], pinyin, "late to land: \(isLateToLand)")
+        }
     }
 
     func testDoubleTapOnlyKeyWaitsLongerForTheSecondTapThanASharedKey() throws {
@@ -1064,14 +1286,14 @@ final class EventTapMonitorTests: XCTestCase {
         shared.bindings.append(KeyBinding(trigger: doubleTap, action: .switchInputSource(.japanese)))
 
         for (config, window) in [
-            (doubleTapOnly, OneShotModifierState.doubleTapOnlyWindow),
-            (shared, OneShotModifierState.doubleTapWindow),
+            (doubleTapOnly, TapTiming.doubleTapOnlyWindow),
+            (shared, TapTiming.doubleTapWindow),
         ] {
             let monitor = EventTapMonitor(config: config, inputSources: StubInputSourceService(sources: makeSwitchSources()))
             _ = monitor.handleFlagsChangedForTesting(makeKeyboardEvent(keyCode: 55, flags: [.maskCommand]))
             _ = monitor.handleFlagsChangedForTesting(makeKeyboardEvent(keyCode: 55))
 
-            let remaining = try XCTUnwrap(monitor.pendingSingleTapRemainingForTesting)
+            let remaining = try XCTUnwrap(monitor.remainingWaitForTesting)
             XCTAssertEqual(remaining, window, accuracy: 0.05)
             monitor.stop()
         }
@@ -1081,13 +1303,15 @@ final class EventTapMonitorTests: XCTestCase {
         var config = SwitcherConfig.default
         config.bindings.removeAll { $0.trigger.kind == .oneShotModifier && $0.trigger.keyCode == 55 }
         config.bindings.append(KeyBinding(trigger: try ShortcutParser.parse("double-left-command"), action: .switchInputSource(.japanese)))
-        let monitor = EventTapMonitor(config: config, inputSources: StubInputSourceService(sources: makeSwitchSources()))
+        var clock: TimeInterval = 100
+        let monitor = EventTapMonitor(config: config, inputSources: StubInputSourceService(sources: makeSwitchSources()), now: { clock })
         var switchedRoles: [InputRole] = []
         monitor.onSwitch = { role, _ in switchedRoles.append(role) }
 
         _ = monitor.handleFlagsChangedForTesting(makeKeyboardEvent(keyCode: 55, flags: [.maskCommand]))
         _ = monitor.handleFlagsChangedForTesting(makeKeyboardEvent(keyCode: 55))
-        RunLoop.current.run(until: Date().addingTimeInterval(OneShotModifierState.doubleTapWindow + 0.05))
+        // Only the clock moves: on a busy machine the wait itself would run out meanwhile.
+        clock += TapTiming.doubleTapWindow + 0.05
         _ = monitor.handleFlagsChangedForTesting(makeKeyboardEvent(keyCode: 55, flags: [.maskCommand]))
         _ = monitor.handleFlagsChangedForTesting(makeKeyboardEvent(keyCode: 55))
         drainMainQueue()
@@ -1184,14 +1408,11 @@ final class EventTapMonitorTests: XCTestCase {
 
         _ = monitor.handleFlagsChangedForTesting(makeKeyboardEvent(keyCode: 55, flags: [.maskCommand]))
         _ = monitor.handleFlagsChangedForTesting(makeKeyboardEvent(keyCode: 54, flags: [.maskCommand]))
-        XCTAssertEqual(monitor.pressedModifierKeyCodesForTesting, [54, 55])
 
         // Aggregate .maskCommand stays set because left-command is still held.
         _ = monitor.handleFlagsChangedForTesting(makeKeyboardEvent(keyCode: 54, flags: [.maskCommand]))
-        XCTAssertEqual(monitor.pressedModifierKeyCodesForTesting, [55])
 
         _ = monitor.handleFlagsChangedForTesting(makeKeyboardEvent(keyCode: 55))
-        XCTAssertEqual(monitor.pressedModifierKeyCodesForTesting, [])
         XCTAssertEqual(switchedRoles, [])
 
         _ = monitor.handleFlagsChangedForTesting(makeKeyboardEvent(keyCode: 54, flags: [.maskCommand]))
@@ -1202,29 +1423,20 @@ final class EventTapMonitorTests: XCTestCase {
         XCTAssertEqual(inputSources.selectedIDs, ["com.apple.inputmethod.SCIM.ITABC"])
     }
 
-    func testTapWhileOppositeCommandPhysicallyHeldIsChord() {
-        var globalHandler: ((NSEvent) -> Void)?
+    func testTapWhileOppositeCommandPhysicallyHeldIsChord() throws {
         let inputSources = StubInputSourceService(sources: makeSwitchSources())
-        let monitor = EventTapMonitor(
-            config: .default,
-            inputSources: inputSources,
-            addGlobalMouseDownMonitor: { _, handler in
-                globalHandler = handler
-                return NSObject()
-            },
-            addLocalMouseDownMonitor: { _, _ in NSObject() },
-            removeMouseDownMonitor: { _ in }
-        )
+        let (monitor, taps) = try startedMonitor(inputSources)
+        defer { monitor.stop() }
         var switchedRoles: [InputRole] = []
         monitor.onSwitch = { role, _ in
             switchedRoles.append(role)
         }
-        monitor.installMouseDownMonitor()
 
         // Right-command held, a click cancels the pending one-shot, then left-command
         // is tapped while right-command is still physically down.
         _ = monitor.handleFlagsChangedForTesting(makeKeyboardEvent(keyCode: 54, flags: [.maskCommand]))
-        globalHandler?(makeLeftMouseDownEvent())
+        let click = makeClick(.leftMouseDown)
+        XCTAssertTrue(whatGoesOn(from: taps, .leftMouseDown, click) === click)
         _ = monitor.handleFlagsChangedForTesting(makeKeyboardEvent(keyCode: 55, flags: [.maskCommand]))
         _ = monitor.handleFlagsChangedForTesting(makeKeyboardEvent(keyCode: 55, flags: [.maskCommand]))
         _ = monitor.handleFlagsChangedForTesting(makeKeyboardEvent(keyCode: 54))
@@ -1232,19 +1444,6 @@ final class EventTapMonitorTests: XCTestCase {
 
         XCTAssertEqual(switchedRoles, [])
         XCTAssertEqual(inputSources.selectedIDs, [])
-        XCTAssertEqual(monitor.pressedModifierKeyCodesForTesting, [])
-    }
-
-    func testClearedAggregateFlagResyncsBothSidesOfModifier() {
-        let monitor = EventTapMonitor(config: .default, inputSources: StubInputSourceService())
-
-        _ = monitor.handleFlagsChangedForTesting(makeKeyboardEvent(keyCode: 55, flags: [.maskCommand]))
-        _ = monitor.handleFlagsChangedForTesting(makeKeyboardEvent(keyCode: 54, flags: [.maskCommand]))
-        _ = monitor.handleFlagsChangedForTesting(makeKeyboardEvent(keyCode: 58, flags: [.maskCommand, .maskAlternate]))
-        // A missed left-command release: the next command event arrives with the flag cleared.
-        _ = monitor.handleFlagsChangedForTesting(makeKeyboardEvent(keyCode: 54, flags: [.maskAlternate]))
-
-        XCTAssertEqual(monitor.pressedModifierKeyCodesForTesting, [58])
     }
 
     func testSwitchLeavesTapCallbackAndReportsOnlyAfterConfirmation() {
@@ -1376,7 +1575,7 @@ final class EventTapMonitorTests: XCTestCase {
         let service = StubInputSourceService(sources: makeSwitchSources() + [japanese])
         let monitor = EventTapMonitor(config: .default, inputSources: service)
         var kanaPosted = false
-        monitor.kanaKeyPoster = { kanaPosted = true }
+        monitor.switcher.postKana = { kanaPosted = true }
 
         monitor.requestSwitch(to: japanese, reportingAs: nil)
         drainMainQueue()
@@ -1405,7 +1604,7 @@ final class EventTapMonitorTests: XCTestCase {
     func testSwitchWithNoMatchingSourceIsNoLongerPending() {
         let monitor = EventTapMonitor(config: .default, inputSources: StubInputSourceService(sources: []))
         var messages: [String] = []
-        monitor.onMessage = { messages.append($0) }
+        monitor.switcher.onMessage = { messages.append($0) }
 
         tapLeftCommand(monitor)
         drainMainQueue()
@@ -1420,7 +1619,7 @@ final class EventTapMonitorTests: XCTestCase {
         service.failingSelectIDs = [sources[2].id]
         let monitor = EventTapMonitor(config: .default, inputSources: service)
         var messages: [String] = []
-        monitor.onMessage = { messages.append($0) }
+        monitor.switcher.onMessage = { messages.append($0) }
 
         monitor.requestSwitch(to: sources[2], reportingAs: .chinese)
         drainMainQueue()
@@ -1434,10 +1633,9 @@ final class EventTapMonitorTests: XCTestCase {
         let japanese = InputSourceInfo(id: "com.google.inputmethod.Japanese.base", localizedName: "Hiragana (Google)", languages: ["ja"], isSelectCapable: true)
         let service = StubInputSourceService(sources: makeSwitchSources() + [japanese])
         let monitor = EventTapMonitor(config: .default, inputSources: service)
-        // Setting the poster lets a stopped monitor take the Kana path; the stub's nil current
-        // source stands in for a non-Japanese layout.
+        // The stub's nil current source stands in for a non-Japanese layout.
         var kanaPosted = false
-        monitor.kanaKeyPoster = { kanaPosted = true }
+        monitor.switcher.postKana = { kanaPosted = true }
 
         monitor.requestSwitch(to: japanese, reportingAs: nil)
         drainMainQueue()
@@ -1527,18 +1725,18 @@ final class EventTapMonitorTests: XCTestCase {
         try? service.selectInputSource(id: "com.apple.inputmethod.SCIM.ITABC")  // the switch leaves another kind of source
         let monitor = EventTapMonitor(config: config, inputSources: service)
         monitor.characterBeforeCaret = { "中" }
-        var posted: [(keyCode: Int64, down: Bool)] = []
-        monitor.autoSpaceKeyPoster = { posted.append(($0.getIntegerValueField(.keyboardEventKeycode), $0.type == .keyDown)) }
+        let posted = monitor.recordPosts()
 
         tapLeftCommand(monitor)
         drainMainQueue()
-        waitForAutoSpaceRead(monitor)
+        monitor.waitForCaretReads()
         let first = makeTypedEvent(keyCode: 0, character: "a")
         XCTAssertNil(monitor.handleKeyDownForTesting(first), "the original key is swallowed and posted again after the space")
         let second = makeTypedEvent(keyCode: 0, character: "a")
 
-        XCTAssertEqual(posted.map(\.keyCode), [49, 49, 0])
-        XCTAssertEqual(posted.map(\.down), [true, false, true])
+        XCTAssertEqual(posted.values, [
+            PostedEvent(keyCode: 49, isDown: true), PostedEvent(keyCode: 49, isDown: false), PostedEvent(keyCode: 0, isDown: true),
+        ])
         XCTAssertTrue(monitor.handleKeyDownForTesting(second)?.takeUnretainedValue() === second, "only the first key gets a space")
     }
 
@@ -1549,17 +1747,16 @@ final class EventTapMonitorTests: XCTestCase {
         try? service.selectInputSource(id: "com.apple.keylayout.ABC")  // the switch leaves another kind of source
         let monitor = EventTapMonitor(config: config, inputSources: service)
         monitor.characterBeforeCaret = { "s" }
-        var posted: [Int64] = []
-        monitor.autoSpaceKeyPoster = { posted.append($0.getIntegerValueField(.keyboardEventKeycode)) }
+        let posted = monitor.recordPosts()
 
         // Right Command is the Chinese slot (Pinyin) in the legacy defaults.
         monitor.handleFlagsChangedForTesting(makeKeyboardEvent(keyCode: 54, flags: [.maskCommand]))
         monitor.handleFlagsChangedForTesting(makeKeyboardEvent(keyCode: 54))
         drainMainQueue()
-        waitForAutoSpaceRead(monitor)
+        monitor.waitForCaretReads()
 
         XCTAssertNil(monitor.handleKeyDownForTesting(makeTypedEvent(keyCode: 45, character: "n")))
-        XCTAssertEqual(posted, [49, 49, 45])
+        XCTAssertEqual(posted.values.map(\.keyCode), [49, 49, 45])
     }
 
     func testAutoSpaceStaysOffWhenTheSettingIsOffOrTheCaretFollowsNoHan() {
@@ -1571,11 +1768,11 @@ final class EventTapMonitorTests: XCTestCase {
         let monitor = EventTapMonitor(config: config, inputSources: service)
             monitor.characterBeforeCaret = { before }
             var posted = 0
-            monitor.autoSpaceKeyPoster = { _ in posted += 1 }
+            monitor.post = { _ in posted += 1 }
 
             tapLeftCommand(monitor)
             drainMainQueue()
-            waitForAutoSpaceRead(monitor)
+            monitor.waitForCaretReads()
             let key = makeTypedEvent(keyCode: 0, character: "a")
 
             XCTAssertTrue(monitor.handleKeyDownForTesting(key)?.takeUnretainedValue() === key)
@@ -1591,11 +1788,11 @@ final class EventTapMonitorTests: XCTestCase {
         let monitor = EventTapMonitor(config: config, inputSources: service)
         monitor.characterBeforeCaret = { "中" }
         var posted = 0
-        monitor.autoSpaceKeyPoster = { _ in posted += 1 }
+        monitor.post = { _ in posted += 1 }
 
         tapLeftCommand(monitor)
         drainMainQueue()
-        waitForAutoSpaceRead(monitor)
+        monitor.waitForCaretReads()
         monitor.cancelAutoSpace()
         let key = makeTypedEvent(keyCode: 0, character: "a")
 
@@ -1612,11 +1809,11 @@ final class EventTapMonitorTests: XCTestCase {
         let monitor = EventTapMonitor(config: config, inputSources: service)
         monitor.characterBeforeCaret = { "中" }
         var posted = 0
-        monitor.autoSpaceKeyPoster = { _ in posted += 1 }
+        monitor.post = { _ in posted += 1 }
 
         tapLeftCommand(monitor)
         drainMainQueue()
-        waitForAutoSpaceRead(monitor)
+        monitor.waitForCaretReads()
         let shiftA = makeTypedEvent(keyCode: 0, character: "A")
         shiftA.flags = [.maskShift]
         XCTAssertNil(monitor.handleKeyDownForTesting(shiftA), "the trigger is consumed")
@@ -1624,8 +1821,10 @@ final class EventTapMonitorTests: XCTestCase {
 
         XCTAssertEqual(posted, 0)
         XCTAssertEqual(service.selectedIDs.last, "com.apple.inputmethod.SCIM.ITABC")
-        // The English switch's space is gone; the Chinese switch the binding made arms its own side.
-        XCTAssertNotEqual(monitor.autoSpace.phase, .spaceBeforeNextKey(.intoLatin))
+        // The English switch's space is gone, and the Chinese switch the binding made asks for none after Han.
+        monitor.waitForCaretReads()
+        XCTAssertTrue(isPassedOn(makeTypedEvent(keyCode: 0, character: "a"), by: monitor.handleKeyDownForTesting))
+        XCTAssertEqual(posted, 0)
     }
 
     func testAutoSpaceEndsWhenTheSettingTurnsOffRecordingStartsOrAnotherSwitchIsRequested() {
@@ -1638,8 +1837,8 @@ final class EventTapMonitorTests: XCTestCase {
             monitor.characterBeforeCaret = { "中" }
             tapLeftCommand(monitor)
             drainMainQueue()
-            waitForAutoSpaceRead(monitor)
-            XCTAssertEqual(monitor.autoSpace.phase, .spaceBeforeNextKey(.intoLatin))
+            monitor.waitForCaretReads()
+            XCTAssertNotNil(monitor.arbiter.watchesPointer(from: 0), "a space is to come, which a click would cancel")
 
             switch interruption {
             case 0:
@@ -1652,7 +1851,9 @@ final class EventTapMonitorTests: XCTestCase {
                 monitor.requestSwitch(to: makeSwitchSources()[1], reportingAs: nil)
             }
 
-            XCTAssertEqual(monitor.autoSpace.phase, .idle, "interruption \(interruption)")
+            XCTAssertNil(monitor.arbiter.watchesPointer(from: 0), "interruption \(interruption)")
+            monitor.isCapturingShortcut = false
+            XCTAssertTrue(isPassedOn(makeTypedEvent(keyCode: 0, character: "a"), by: monitor.handleKeyDownForTesting))
         }
     }
 
@@ -1666,24 +1867,16 @@ final class EventTapMonitorTests: XCTestCase {
         let monitor = EventTapMonitor(config: config, inputSources: service)
         monitor.characterBeforeCaret = { "i" }
         var posted = 0
-        monitor.autoSpaceKeyPoster = { _ in posted += 1 }
+        monitor.post = { _ in posted += 1 }
 
         monitor.handleFlagsChangedForTesting(makeKeyboardEvent(keyCode: 54, flags: [.maskCommand]))
         monitor.handleFlagsChangedForTesting(makeKeyboardEvent(keyCode: 54))
         drainMainQueue()
-        waitForAutoSpaceRead(monitor)
+        monitor.waitForCaretReads()
         let key = makeTypedEvent(keyCode: 4, character: "h")
 
         XCTAssertTrue(monitor.handleKeyDownForTesting(key)?.takeUnretainedValue() === key)
         XCTAssertEqual(posted, 0)
-    }
-
-    /// The read runs on a global queue and reports on the main queue.
-    private func waitForAutoSpaceRead(_ monitor: EventTapMonitor) {
-        let deadline = Date(timeIntervalSinceNow: 2)
-        while Date() < deadline, case .reading = monitor.autoSpace.phase {
-            RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.01))
-        }
     }
 
     func testPeekOnAOneShotModifierFiresOnTheTap() throws {
@@ -1715,6 +1908,17 @@ final class EventTapMonitorTests: XCTestCase {
         XCTAssertEqual(reports, [false, true], "the first reading only seeds; an unchanged lock reports nothing")
     }
 
+    /// Lets the wait for a second tap end. A busy machine ends it late, so this goes on until `isDone`,
+    /// for at most five seconds more.
+    private func waitOutASecondTap(until isDone: () -> Bool) {
+        RunLoop.current.run(until: Date().addingTimeInterval(TapTiming.doubleTapWindow + 0.05))
+        let end = Date(timeIntervalSinceNow: 5)
+        while !isDone(), Date() < end {
+            RunLoop.current.run(until: Date(timeIntervalSinceNow: 0.01))
+        }
+        drainMainQueue()
+    }
+
     private func drainMainQueue() {
         let drained = expectation(description: "main queue drained")
         DispatchQueue.main.async {
@@ -1724,38 +1928,28 @@ final class EventTapMonitorTests: XCTestCase {
     }
     #endif
 
-    func testKeyPressFlagsIgnoreUnexpectedCapsLockAndFn() {
-        let monitor = EventTapMonitor(config: .default)
-
-        XCTAssertTrue(monitor.eventFlags([.maskAlternate, .maskAlphaShift], contain: [.option]))
-        XCTAssertTrue(monitor.eventFlags([.maskAlternate, .maskSecondaryFn], contain: [.option]))
-        XCTAssertFalse(monitor.eventFlags([.maskAlternate, .maskCommand], contain: [.option]))
+    /// A listener that runs on the main run loop, and the taps it asked for.
+    private func startedMonitor(_ inputSources: InputSourceService) throws -> (EventTapMonitor, FakeTaps) {
+        let taps = FakeTaps()
+        let switcher = InputSourceSwitcher(config: .default, inputSources: inputSources, postKana: nil)
+        let monitor = EventTapMonitor(switcher: switcher, access: taps.access, loop: TapLoop(CFRunLoopGetMain()))
+        try monitor.start()
+        return (monitor, taps)
     }
 
-    func testKeyPressFlagsCanRequireCapsLockOrFnWhenConfigured() {
-        let monitor = EventTapMonitor(config: .default)
-
-        XCTAssertTrue(monitor.eventFlags([.maskAlternate, .maskAlphaShift], contain: [.option, .capsLock]))
-        XCTAssertTrue(monitor.eventFlags([.maskAlternate, .maskSecondaryFn], contain: [.option, .fn]))
-        XCTAssertFalse(monitor.eventFlags([.maskAlternate], contain: [.option, .fn]))
+    /// Hands a click or a scroll to what the listener registered for them, as macOS does, and says what goes on to the app.
+    private func whatGoesOn(from taps: FakeTaps, _ type: CGEventType, _ event: CGEvent) -> CGEvent? {
+        let reply = taps.pointer.send(type, event)
+        RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.01))
+        return reply.event()
     }
 }
 
-private func makeLeftMouseDownEvent() -> NSEvent {
-    NSEvent.mouseEvent(
-        with: .leftMouseDown,
-        location: .zero,
-        modifierFlags: [],
-        timestamp: 0,
-        windowNumber: 0,
-        context: nil,
-        eventNumber: 0,
-        clickCount: 1,
-        pressure: 0
-    )!
+private func makeClick(_ type: CGEventType) -> CGEvent {
+    CGEvent(mouseEventSource: nil, mouseType: type, mouseCursorPosition: .zero, mouseButton: .left)!
 }
 
-private func makeScrollEvent(deltaY: Int32, momentumPhase: CGMomentumScrollPhase = .none) -> NSEvent {
+private func makeScrollEvent(deltaY: Int32, momentumPhase: CGMomentumScrollPhase = .none) -> CGEvent {
     let event = CGEvent(
         scrollWheelEvent2Source: nil,
         units: .pixel,
@@ -1765,7 +1959,7 @@ private func makeScrollEvent(deltaY: Int32, momentumPhase: CGMomentumScrollPhase
         wheel3: 0
     )!
     event.setIntegerValueField(.scrollWheelEventMomentumPhase, value: Int64(momentumPhase.rawValue))
-    return NSEvent(cgEvent: event)!
+    return event
 }
 
 private func makeKeyboardEvent(keyCode: Int, flags: CGEventFlags = [], keyDown: Bool = true) -> CGEvent {

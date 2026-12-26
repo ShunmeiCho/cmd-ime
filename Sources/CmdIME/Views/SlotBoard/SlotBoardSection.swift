@@ -312,11 +312,11 @@ struct SlotBoardSection: View {
         switch payload {
         case let .slot(id):
             guard let source = model.config.slots.firstIndex(where: { $0.id == id }) else { return false }
-            let expected = model.config.movingSlot(from: source, to: index).slots
             model.moveSlot(id, toFinalIndex: index)
-            guard model.config.slots == expected else { return false }
+            guard model.config.hasSlot(id, at: index) else { return false }
+            let count = model.config.slots.count
             if source != index {
-                announce(String(localized: "\(model.config.displayName(for: id)) moved to position \(min(index + 1, expected.count)) of \(expected.count)."))
+                announce(String(localized: "\(model.config.displayName(for: id)) moved to position \(min(index + 1, count)) of \(count)."))
             }
             return true
         case let .source(id):

@@ -1,8 +1,11 @@
 //! The browsers, launchers and terminals CmdIME knows, by bundle id. These lists are macOS data; a
 //! Windows build matches executable names with lists of its own.
 
+use crate::clock;
+use crate::json::{Fields, Json, ReadError, ReadResult, Writer};
 use crate::json_choice;
 use crate::text;
+use serde_json::Value;
 
 json_choice! {
     pub enum BrowserEngine {
@@ -101,33 +104,104 @@ pub enum LauncherRead {
 }
 
 /// Which launcher panel has the keyboard, from repeated reads of the focused application. One failed
-/// read does not end a panel that is showing; a second in a row does.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
+/// read does not end a panel that is showing; a second in a row does. Times are seconds on the
+/// platform's monotonic clock.
+#[derive(Debug, Clone, Default, PartialEq)]
 pub struct LauncherPresence {
     pub launcher: Option<i64>,
-    pub failed_in_a_row: i64,
+    /// The last change of the launcher came after this read, the last one to find things as they were
+    /// before it; none when no read had.
+    pub changed_after: Option<f64>,
+    last_read_at: Option<f64>,
+    failed_in_a_row: i64,
+}
+
+/// A read that takes longer cannot say when what it found was so, and a look made for a trigger tells
+/// which side of a change the press was on only when it comes right after the press.
+pub const MAXIMUM_LOOK_DELAY: f64 = 0.02;
+
+/// Whether something took longer than that, or nobody can say how long it took.
+fn is_slow(from: f64, to: f64) -> bool {
+    clock::known(to - from).is_none_or(|took| took > MAXIMUM_LOOK_DELAY)
 }
 
 impl LauncherPresence {
-    /// Takes one read; true when the launcher changed.
-    pub fn record(&mut self, read: LauncherRead) -> bool {
-        let before = self.launcher;
-        match read {
-            LauncherRead::Launcher(pid) => {
-                self.failed_in_a_row = 0;
-                self.launcher = Some(pid);
-            }
-            LauncherRead::Other => {
-                self.failed_in_a_row = 0;
-                self.launcher = None;
-            }
-            LauncherRead::Failed => {
-                self.failed_in_a_row += 1;
-                if self.failed_in_a_row >= 2 {
-                    self.launcher = None;
-                }
-            }
+    /// Takes the extra read made for a trigger pressed at that time. After a failed or late one nobody can
+    /// say whether the press came before the next change or after it, so that change gets no
+    /// changed_after. A failed one does not count towards hiding a panel: enough of those in a row stand
+    /// for a time only between timed reads.
+    pub fn record_look(&mut self, read: LauncherRead, pressed_at: f64, begun_at: f64, ended_at: f64) -> bool {
+        if read == LauncherRead::Failed || is_slow(pressed_at, ended_at) {
+            self.last_read_at = None;
         }
-        self.launcher != before
+        read != LauncherRead::Failed && self.record(read, begun_at, None)
+    }
+
+    /// Takes one read, begun at that time; true when the launcher changed.
+    pub fn record(&mut self, read: LauncherRead, at: f64, ended_at: Option<f64>) -> bool {
+        if ended_at.is_some_and(|ended_at| is_slow(at, ended_at)) {
+            self.last_read_at = None;
+        }
+        let before = self.launcher;
+        if read == LauncherRead::Failed {
+            self.failed_in_a_row += 1;
+        } else {
+            self.failed_in_a_row = 0;
+        }
+        match read {
+            LauncherRead::Launcher(pid) => self.launcher = Some(pid),
+            LauncherRead::Other => self.launcher = None,
+            LauncherRead::Failed if self.failed_in_a_row >= 2 => self.launcher = None,
+            LauncherRead::Failed => {}
+        }
+        let has_changed = self.launcher != before;
+        if has_changed {
+            self.changed_after = self.last_read_at;
+        }
+        if read != LauncherRead::Failed {
+            self.last_read_at = clock::known(at);
+        }
+        has_changed
+    }
+}
+
+impl Json for LauncherRead {
+    fn read(value: &Value) -> ReadResult<Self> {
+        let f = Fields::of(value)?;
+        let kind: String = f.need("kind")?;
+        match kind.as_str() {
+            "launcher" => Ok(LauncherRead::Launcher(f.need("pid")?)),
+            "other" => Ok(LauncherRead::Other),
+            "failed" => Ok(LauncherRead::Failed),
+            _ => Err(ReadError::unknown().within("kind")),
+        }
+    }
+    fn write(&self) -> Value {
+        let (kind, pid) = match self {
+            LauncherRead::Launcher(pid) => ("launcher", Some(*pid)),
+            LauncherRead::Other => ("other", None),
+            LauncherRead::Failed => ("failed", None),
+        };
+        Writer::default().put("kind", &kind.to_owned()).put_some("pid", &pid).done()
+    }
+}
+
+impl Json for LauncherPresence {
+    fn read(value: &Value) -> ReadResult<Self> {
+        let f = Fields::of(value)?;
+        Ok(LauncherPresence {
+            launcher: f.maybe("launcher")?,
+            changed_after: f.maybe("changedAfter")?,
+            last_read_at: f.maybe("lastReadAt")?,
+            failed_in_a_row: f.or("failedInARow", 0)?,
+        })
+    }
+    fn write(&self) -> Value {
+        Writer::default()
+            .put_some("launcher", &self.launcher)
+            .put_some("changedAfter", &self.changed_after)
+            .put_some("lastReadAt", &self.last_read_at)
+            .put("failedInARow", &self.failed_in_a_row)
+            .done()
     }
 }

@@ -117,6 +117,9 @@ MIN_MACOS="13.0"
 SDK_VERSION="$(xcrun --sdk macosx --show-sdk-version)"
 LINK_FLAGS=(-Xlinker -platform_version -Xlinker macos -Xlinker "$MIN_MACOS" -Xlinker "$SDK_VERSION")
 
+# The app links the Rust core; crates/BUILDING.md says what that needs.
+"$ROOT_DIR/script/build_rust_core.sh"
+
 swift build -c release --product "$APP_NAME" "${LINK_FLAGS[@]}"
 swift build -c release --product keyboardctl "${LINK_FLAGS[@]}"
 BUILD_BIN_DIR="$(swift build -c release --show-bin-path)"
@@ -129,11 +132,15 @@ fi
 
 cp "$BUILD_BIN_DIR/$APP_NAME" "$APP_MACOS/$APP_NAME"
 cp "$BUILD_BIN_DIR/keyboardctl" "$APP_MACOS/keyboardctl"
+# What goes out has the core in it that was built above.
+"$ROOT_DIR/script/check_linked_core.sh" "$APP_MACOS/$APP_NAME" "$APP_MACOS/keyboardctl" >&2
 ln -s "../MacOS/keyboardctl" "$APP_RESOURCES/keyboardctl"
 chmod +x "$APP_MACOS/$APP_NAME" "$APP_MACOS/keyboardctl"
 if [[ -f "$ICON_SOURCE" ]]; then
   cp "$ICON_SOURCE" "$APP_RESOURCES/AppIcon.icns"
 fi
+# The licenses of the libraries in the Rust core ask to go with every copy.
+cp "$ROOT_DIR/crates/THIRD-PARTY-LICENSES" "$APP_RESOURCES/THIRD-PARTY-LICENSES"
 
 # SwiftUI's default localization lookup uses Bundle.main, not Bundle.module.
 # Compile catalogs into the assembled app before signing (also works with SwiftPM

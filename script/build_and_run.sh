@@ -36,6 +36,8 @@ pkill -x "$APP_NAME" >/dev/null 2>&1 || true
 # macOS 13 compatibility appearance. MIN_MACOS must match the platform in Package.swift.
 MIN_MACOS="13.0"
 SDK_VERSION="$(xcrun --sdk macosx --show-sdk-version)"
+# The app links the Rust core; crates/BUILDING.md says what that needs.
+"$ROOT_DIR/script/build_rust_core.sh"
 swift build --product "$APP_NAME" \
   -Xlinker -platform_version -Xlinker macos -Xlinker "$MIN_MACOS" -Xlinker "$SDK_VERSION"
 swift build --product keyboardctl \

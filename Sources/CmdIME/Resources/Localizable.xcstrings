@@ -4273,6 +4273,30 @@
         }
       }
     },
+    "CmdIME ran into an internal error (%@). Nothing was changed, and no settings are saved until you quit CmdIME and open it again.": {
+      "extractionState": "manual",
+      "generatesSymbol": false,
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "CmdIME ran into an internal error (%@). Nothing was changed, and no settings are saved until you quit CmdIME and open it again."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "CmdIME 内部出错（%@），没有做任何更改。退出 CmdIME 并重新打开之前，设置不会保存。"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "CmdIME の内部でエラーが起きました（%@）。何も変更していません。CmdIME を終了して開き直すまで、設定は保存されません。"
+          }
+        }
+      }
+    },
     "CmdIME Settings %@": {
       "extractionState": "manual",
       "generatesSymbol": false,

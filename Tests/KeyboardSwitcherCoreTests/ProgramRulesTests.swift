@@ -196,6 +196,7 @@ struct ProgramNameTests {
     func trimsAndKeepsCase() {
         #expect(ProgramName.normalized(userInput: " \tClaude\n") == "Claude")
         #expect(ProgramName.normalized(userInput: "zsh") == "zsh")
+        #expect(ProgramName.normalized(userInput: "a/\u{301}b") == "a/\u{301}b", "a slash with a mark is another letter")
     }
 
     @Test("empty names, paths and embedded whitespace are refused", arguments: [

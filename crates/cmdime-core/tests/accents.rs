@@ -224,20 +224,36 @@ fn a_rule_is_looked_up_whichever_way_it_is_written() {
     }
 }
 
-/// What App Memory restores after each step, with one kind of rule set.
-fn restores(list: &str, rules: Value, mut steps: Vec<Value>) -> Vec<Value> {
+/// App Memory after each step, with these settings: what it restores and what it says of itself.
+fn replays(changed: Value, mut steps: Vec<Value>) -> Value {
     let mut settings = json!({
         "programRules": [], "programRulesPaused": false, "readsHerdrMachinesOverSSH": false, "remembersPerApp": true,
         "restoresAfterPasswordField": true, "rules": [], "slotIDs": ["chinese", "english"], "websiteRules": [],
     });
-    settings[list] = rules;
+    settings.as_object_mut().unwrap().extend(changed.as_object().unwrap().clone());
     for step in &mut steps {
-        step["moment"] = json!({ "isOwnSwitchPending": false, "isRestorePending": false, "isSecureInputInFrontmostApp": false });
+        if step["moment"].is_null() {
+            step["moment"] = json!({ "isOwnSwitchPending": false, "isRestorePending": false, "isSecureInputInFrontmostApp": false });
+        }
         step["slotOfSource"] = json!({});
     }
     let input =
         json!({ "front": "com.example.before", "generation": 0, "ownApp": "dev.example.own", "settings": settings, "steps": steps });
-    ok("memory.replay", input).as_array_mut().unwrap().iter_mut().map(|answer| answer["restore"].take()).collect()
+    ok("memory.replay", input)
+}
+
+/// What App Memory restores after each step, with one kind of rule set.
+fn restores(list: &str, rules: Value, steps: Vec<Value>) -> Vec<Value> {
+    replays(json!({ list: rules }), steps).as_array_mut().unwrap().iter_mut().map(|answer| answer["restore"].take()).collect()
+}
+
+fn in_a_password_field(mut step: Value) -> Value {
+    step["moment"] = json!({ "isOwnSwitchPending": false, "isRestorePending": false, "isSecureInputInFrontmostApp": true });
+    step
+}
+
+fn the_password_field_ends(current: &str) -> Value {
+    json!({ "event": "secureInputEnded", "current": current })
 }
 
 fn comes_to_front(app: &str, current: &str) -> Value {
@@ -396,6 +412,276 @@ fn a_word_with_a_mark_on_its_last_letter_is_another_word() {
     let named = |name: &str| json!({ "id": "com.example.made", "localizedName": name, "languages": ["en"], "isSelectCapable": true });
     assert_eq!(ok("match.selectable", json!({ "sources": [named("Emoji\u{301}")] })), json!(["com.example.made"]));
     assert_eq!(ok("match.selectable", json!({ "sources": [named("Emoji")] })), json!([]));
+}
+
+fn source(id: &str, name: &str, language: &str) -> Value {
+    json!({ "id": id, "localizedName": name, "languages": [language], "isSelectCapable": true })
+}
+
+#[test]
+fn a_source_listed_both_ways_is_one_source() {
+    for (first, second) in apps() {
+        let (one, other) = (source(&first, "First", "fr"), source(&second, "Second", "fr"));
+        // slots-m-0227
+        assert_eq!(ok("match.onePerID", json!({ "sources": [one, other] })), json!([one]));
+        // slots-m-0228
+        assert_eq!(ok("match.added", json!({ "previous": [one], "sources": [other] })), json!([]));
+    }
+}
+
+#[test]
+fn a_word_in_an_id_with_a_mark_on_its_last_letter_is_another_word() {
+    // slots-m-0231, slots-m-0232, slots-m-0233
+    for word in ["palette", "pressandhold", "dictation"] {
+        for (id, is_left_out) in [(format!("com.example.{word}"), true), (format!("com.example.{word}\u{301}"), false)] {
+            let expected = if is_left_out { json!([]) } else { json!([id]) };
+            assert_eq!(ok("match.selectable", json!({ "sources": [source(&id, "Plain", "en")] })), expected, "{id}");
+        }
+    }
+}
+
+#[test]
+fn a_language_with_a_mark_on_its_last_letter_is_another_language() {
+    // slots-m-0235
+    let config = settings("/inputSources/chinese", json!({ "preferredIDs": [], "languagePrefixes": ["zh"], "nameContains": [] }));
+    for (language, tier) in [("zh-Hans", "languagePrefix"), ("zh\u{301}", "none")] {
+        let sources = [source("com.example.spoken", "Spoken", language)];
+        assert_eq!(ok("match.find", json!({ "config": config, "slot": "chinese", "sources": sources }))["tier"], tier);
+    }
+}
+
+#[test]
+fn a_source_another_slot_has_chosen_is_taken_whichever_way_it_is_written() {
+    for (chosen, listed) in apps() {
+        let config = settings("/inputSources/chinese", json!({ "preferredIDs": [chosen], "languagePrefixes": [], "nameContains": [] }));
+        let picked = source(&listed, "Cafe", "fr");
+        let sources = json!([source("com.apple.keylayout.ABC", "ABC", "en"), picked]);
+        let input = json!({ "config": config, "slot": "japanese", "source": picked, "sources": sources });
+        // slots-m-0237, slots-m-0238
+        for name in ["slots.assign", "slots.select"] {
+            assert_eq!(call(name, &input, None)["error"], "sourceAlreadyUsed", "{name}");
+        }
+        // slots-m-0240, slots-m-0241
+        assert_eq!(ok("slots.usage", input.clone()), json!({ "kind": "owned", "slot": "chinese" }));
+        assert_eq!(ok("slots.selection", input), json!({ "kind": "usedBy", "slot": "chinese" }));
+    }
+}
+
+#[test]
+fn a_slot_has_the_source_it_chose_whichever_way_it_is_written() {
+    // slots-m-0243
+    for (chosen, listed) in apps() {
+        let config = settings("/inputSources/chinese", json!({ "preferredIDs": [chosen], "languagePrefixes": [], "nameContains": [] }));
+        let sources = [source("com.apple.keylayout.ABC", "ABC", "en"), source(&listed, "Cafe", "fr")];
+        assert_eq!(ok("slots.status", json!({ "config": config, "slot": "chinese", "sources": sources })), "ok");
+    }
+}
+
+#[test]
+fn this_app_is_left_out_of_app_memory_whichever_way_it_is_written() {
+    // memory-m-0286
+    for (own, front) in apps() {
+        let moment = json!({ "isOwnSwitchPending": false, "isRestorePending": false, "isSecureInputInFrontmostApp": false });
+        let mut steps = [
+            is_changed_by_hand("com.example.other", 0.0),
+            comes_to_front(&front, "com.example.other"),
+            is_changed_by_hand("com.example.layout", 0.0),
+            comes_to_front("com.example.editor", "com.example.layout"),
+        ];
+        for step in &mut steps {
+            (step["moment"], step["slotOfSource"]) = (moment.clone(), json!({}));
+        }
+        let settings = json!({
+            "programRules": [], "programRulesPaused": false, "readsHerdrMachinesOverSSH": false, "remembersPerApp": true,
+            "restoresAfterPasswordField": true, "rules": [], "slotIDs": ["chinese", "english"], "websiteRules": [],
+        });
+        let input = json!({ "front": "com.example.editor", "generation": 0, "ownApp": own, "settings": settings, "steps": steps });
+        let views = ok("memory.replay", input);
+        assert_eq!(views[2]["view"]["remembered"], json!({ "com.example.editor": "com.example.other" }));
+        assert_eq!(views[3]["restore"], json!({ "kind": "select", "sourceID": "com.example.other" }));
+    }
+}
+
+#[test]
+fn what_is_read_in_a_browser_counts_whichever_way_the_browser_is_written() {
+    // memory-m-0290
+    for (front, seen) in apps() {
+        let mut read = is_read("browser", "example.com", 1, 1);
+        (read["seenApp"], read["seenPID"]) = (json!(seen), json!(7));
+        let rule = json!({ "match": "domain", "domain": "example.com", "subdomains": true, "kind": "slot", "slot": "chinese" });
+        let steps = vec![has_surface(comes_to_front(&front, "com.example.layout"), "browser"), read];
+        assert_eq!(restores("websiteRules", json!([rule]), steps)[1], json!({ "kind": "selectSlot", "slot": "chinese" }));
+    }
+}
+
+#[test]
+fn an_app_under_a_launcher_panel_gets_its_source_back_whichever_way_it_is_written() {
+    // memory-m-0291
+    for (under, back) in apps() {
+        let mut panel = comes_to_front("com.raycast.macos", "com.example.other");
+        panel["panelChangedAfter"] = json!(1);
+        let steps = vec![
+            comes_to_front(&under, "com.example.layout"),
+            is_changed_by_hand("com.example.other", 0.0),
+            panel,
+            json!({ "event": "switchConfirmed", "source": "com.example.layout" }),
+            comes_to_front(&back, "com.example.layout"),
+        ];
+        let answers = replays(json!({ "remembersPerApp": false, "launcherSlot": "english" }), steps);
+        assert_eq!(answers[4]["restore"], json!({ "kind": "select", "sourceID": "com.example.other" }));
+    }
+}
+
+#[test]
+fn an_app_noticed_again_is_the_one_in_front_whichever_way_it_is_written() {
+    // memory-m-0292
+    for (first, again) in apps() {
+        let rule = json!({ "app": first, "kind": "slot", "slot": "english", "rememberInstead": false });
+        let steps = vec![
+            comes_to_front(&first, "com.example.layout"),
+            is_changed_by_hand("com.example.other", 0.0),
+            comes_to_front(&again, "com.example.other"),
+        ];
+        let answers = replays(json!({ "rules": [rule] }), steps);
+        assert_eq!(answers[0]["restore"], json!({ "kind": "selectSlot", "slot": "english" }));
+        assert_eq!(answers[2]["restore"], json!({ "kind": "none" }));
+        assert_eq!(answers[2]["view"], answers[1]["view"]);
+    }
+}
+
+#[test]
+fn what_a_password_field_put_in_is_known_whichever_way_it_is_written() {
+    for (first, second) in apps() {
+        // memory-m-0293
+        let steps = vec![
+            is_changed_by_hand("com.example.layout", 0.0),
+            in_a_password_field(is_changed_by_hand(&first, 0.0)),
+            the_password_field_ends(&second),
+        ];
+        assert_eq!(replays(json!({}), steps)[2]["restore"], json!({ "kind": "select", "sourceID": "com.example.layout" }));
+        // Back on the user's own source by itself: there is nothing left to give back.
+        let steps = vec![
+            is_changed_by_hand(&first, 0.0),
+            in_a_password_field(is_changed_by_hand("com.example.layout", 0.0)),
+            in_a_password_field(is_changed_by_hand(&second, 0.0)),
+            the_password_field_ends(&second),
+        ];
+        assert_eq!(replays(json!({}), steps)[3]["restore"], json!({ "kind": "none" }));
+    }
+}
+
+#[test]
+fn a_password_field_that_leaves_the_source_as_it_was_takes_nothing_whichever_way_it_is_written() {
+    // memory-m-0294
+    for (own, reported) in apps() {
+        let steps = vec![
+            is_changed_by_hand(&own, 0.0),
+            in_a_password_field(is_changed_by_hand(&reported, 0.0)),
+            the_password_field_ends(&reported),
+        ];
+        let answers = replays(json!({}), steps);
+        assert_eq!(answers[1]["view"]["awaitsSecureInputEnd"], false);
+        assert_eq!(answers[2]["restore"], json!({ "kind": "none" }));
+    }
+}
+
+#[test]
+fn an_app_that_arrives_with_its_source_keeps_it_whichever_way_it_is_written() {
+    // memory-m-0295
+    for (used, current) in apps() {
+        let steps = vec![
+            is_changed_by_hand(&used, 0.0),
+            comes_to_front("com.example.chat", &used),
+            is_changed_by_hand(&current, 0.0),
+            comes_to_front("com.example.before", &current),
+        ];
+        assert_eq!(replays(json!({}), steps)[3]["restore"], json!({ "kind": "none" }));
+    }
+}
+
+#[test]
+fn a_source_reported_again_is_no_new_choice_whichever_way_it_is_written() {
+    // memory-m-0296: in a browser waiting for its first look, a choice starts a new count.
+    for (chosen, again) in apps() {
+        let rule = json!({ "match": "domain", "domain": "example.com", "subdomains": true, "kind": "slot", "slot": "chinese" });
+        let steps = vec![
+            has_surface(comes_to_front("com.google.Chrome", "com.example.layout"), "browser"),
+            is_changed_by_hand(&chosen, 0.0),
+            is_changed_by_hand(&again, 0.0),
+        ];
+        let answers = replays(json!({ "websiteRules": [rule] }), steps);
+        assert_eq!([&answers[1]["view"]["generation"], &answers[2]["view"]["generation"]], [2, 2]);
+        assert_eq!(answers[2]["view"]["remembered"]["com.google.Chrome"], again);
+    }
+}
+
+/// The default settings with what these slots go by set.
+fn slots_going_by(preferences: Value) -> Value {
+    let mut config = ok("config.default", json!({}));
+    for (slot, preference) in preferences.as_object().unwrap() {
+        let mut whole = json!({ "preferredIDs": [], "languagePrefixes": [], "nameContains": [] });
+        whole.as_object_mut().unwrap().extend(preference.as_object().unwrap().clone());
+        config["inputSources"][slot] = whole;
+    }
+    config
+}
+
+#[test]
+fn a_source_asked_about_is_the_listed_one_whichever_way_it_is_written() {
+    for (asked, listed) in apps() {
+        let sources = json!([source("com.apple.keylayout.ABC", "ABC", "en"), source(&listed, "Cafe", "fr")]);
+        let asked = source(&asked, "Cafe", "fr");
+        // slots-m-0244
+        let config = slots_going_by(json!({ "japanese": { "nameContains": ["Cafe"] } }));
+        let usage = ok("slots.usage", json!({ "config": config, "source": asked, "sources": sources }));
+        assert_eq!(usage, json!({ "kind": "resolved", "slot": "japanese", "tier": "nameContains" }));
+        // slots-m-0245
+        let input = json!({ "config": slots_going_by(json!({})), "source": asked, "slot": "japanese", "sources": sources });
+        assert_eq!(ok("slots.selection", input), json!({ "kind": "assign" }));
+    }
+}
+
+#[test]
+fn slots_that_chose_the_same_source_do_not_swap_it_whichever_way_it_is_written() {
+    // slots-m-0246
+    for (one, other) in apps() {
+        let config = slots_going_by(json!({ "chinese": { "preferredIDs": [one] }, "japanese": { "preferredIDs": [other] } }));
+        let sources = [source("com.apple.keylayout.ABC", "ABC", "en"), source(&other, "Cafe", "fr")];
+        let input = json!({ "config": config, "first": "chinese", "second": "japanese", "sources": sources });
+        assert_eq!(call("slots.swap", &input, None)["error"], "sourceAlreadyUsed");
+    }
+}
+
+#[test]
+fn a_chosen_source_that_fits_another_slot_is_dropped_whichever_way_it_is_written() {
+    // slots-m-0250
+    for (chosen, listed) in apps() {
+        let going_by =
+            json!({ "chinese": { "preferredIDs": [chosen], "languagePrefixes": ["zh"] }, "japanese": { "nameContains": ["Cafe"] } });
+        let cleaned = ok("match.sanitize", json!({ "config": slots_going_by(going_by), "sources": [source(&listed, "Cafe", "fr")] }));
+        assert_eq!(cleaned["config"]["inputSources"]["chinese"]["preferredIDs"], json!([]));
+    }
+}
+
+#[test]
+fn two_slots_on_one_source_are_on_the_same_one_whichever_way_it_is_written() {
+    for (one, other) in apps() {
+        // slots-m-0251
+        let going_by = json!({ "chinese": { "preferredIDs": [one] }, "japanese": { "fallbackLanguage": "de" } });
+        let sources = json!([source(&one, "Cafe", "fr"), source(&other, "Cafe", "de")]);
+        let input = json!({ "config": slots_going_by(going_by), "slot": "chinese", "sources": sources });
+        assert_eq!(ok("slots.duplicates", input), json!(["japanese"]));
+        // slots-m-0252
+        let config = slots_going_by(json!({ "chinese": { "preferredIDs": [one] } }));
+        assert_eq!(ok("slots.unassigned", json!({ "config": config, "sources": sources })), json!([]));
+    }
+}
+
+#[test]
+fn a_slash_with_a_mark_on_it_is_not_a_slash() {
+    // No recorded case: the Swift version, run on these two names, gave the same answers.
+    assert_eq!(ok("rules.programName", json!({ "text": "a/\u{301}b" })), "a/\u{301}b");
+    assert_eq!(ok("rules.programName", json!({ "text": "a/b" })), Value::Null);
 }
 
 #[test]

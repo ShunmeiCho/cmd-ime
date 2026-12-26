@@ -6,11 +6,13 @@ import KeyboardSwitcherCore
 /// input source last used in each app, selects what a rule, the memory or the default slot asks
 /// for when an app comes back, and puts back the source a password field replaced. The decisions
 /// live in `AppMemoryTracker`; this class only observes, reads the current state and asks the
-/// monitor to switch, so a restore obeys the same supersession and Kana rules as a trigger.
+/// switcher to switch, so a restore obeys the same supersession and Kana rules as a trigger.
 @MainActor
 final class AppMemoryController {
     private let inputSources: InputSourceService
-    private let monitor: () -> EventTapMonitor?
+    private let switcher: InputSourceSwitcher
+    /// Drops a trigger's tap that waits for a second one, by the times of `EventTapMonitor.dropWaitingTap`.
+    private let dropWaitingTap: (TimeInterval, TimeInterval) -> Void
     private let sources: () -> [InputSourceInfo]
     private let slotForSourceID: (String) -> InputRole?
     private let sourceForSlot: (InputRole) -> InputSourceInfo?
@@ -38,10 +40,9 @@ final class AppMemoryController {
         }
     )
     private var programTarget: ProgramTarget?
-    /// Notices a launcher panel taking the keyboard, on its own thread.
-    private lazy var launchers = LauncherWatcher { [weak self] pid, changedAfter in
-        MainActor.assumeIsolated { self?.launcherDidChange(pid: pid, changedAfter: changedAfter) }
-    }
+    /// Notices a launcher panel taking the keyboard, on its own thread. The listener asks it for a look
+    /// at every press of a trigger.
+    let launchers = LauncherWatcher()
     /// The launcher whose panel has the keyboard, as the watcher last said; it counts as the app in front.
     private var launcherInFront: NSRunningApplication?
     /// The generation whose wait for the page already has its expiry scheduled.
@@ -70,16 +71,19 @@ final class AppMemoryController {
 
     init(
         inputSources: InputSourceService,
-        monitor: @escaping () -> EventTapMonitor?,
+        switcher: InputSourceSwitcher,
+        dropWaitingTap: @escaping (TimeInterval, TimeInterval) -> Void,
         sources: @escaping () -> [InputSourceInfo],
         slotForSourceID: @escaping (String) -> InputRole?,
         sourceForSlot: @escaping (InputRole) -> InputSourceInfo?
     ) {
         self.inputSources = inputSources
-        self.monitor = monitor
+        self.switcher = switcher
+        self.dropWaitingTap = dropWaitingTap
         self.sources = sources
         self.slotForSourceID = slotForSourceID
         self.sourceForSlot = sourceForSlot
+        launchers.onChange = { [weak self] pid, changedAfter in self?.launcherDidChange(pid: pid, changedAfter: changedAfter) }
     }
 
     /// Follows apps only while some per-app setting is on and the listener runs: paused means
@@ -103,12 +107,6 @@ final class AppMemoryController {
         }
     }
 
-    /// A trigger was just pressed; the switch it asks for comes later.
-    func triggerDidPress() {
-        guard isActive else { return }
-        launchers.look()
-    }
-
     /// The selected input source changed, by any route.
     func sourceDidChange() {
         guard isActive, isPermitted, let current = currentSourceID() else { return }
@@ -117,8 +115,8 @@ final class AppMemoryController {
         afterTrackerChange()
     }
 
-    /// The monitor confirmed a switch it made (a trigger or a restore). It reports before it ends
-    /// the switch, so a trigger still reads as pending here; for one, the app really in front is
+    /// The switcher confirmed a switch (a trigger's, the settings window's or a restore). It reports before
+    /// it ends the switch, so a trigger still reads as pending here; for one, the app really in front is
     /// read now rather than waiting for its activation notification, which may come later.
     func switchDidConfirm(sourceID: String) {
         guard isActive else { return }
@@ -231,7 +229,7 @@ final class AppMemoryController {
     private func launcherDidChange(pid: pid_t?, changedAfter: TimeInterval?) {
         guard isActive else { return }
         if pid == nil, let changedAfter, let openedAfter = tracker.panelOpenedAfter {
-            monitor()?.dropWaitingTap(madeSince: openedAfter, before: changedAfter)
+            dropWaitingTap(openedAfter, changedAfter)
         }
         launcherInFront = pid.flatMap { NSRunningApplication(processIdentifier: $0) }
         appDidActivate(actualFrontmostApp(), panelChangedAfter: changedAfter)
@@ -359,22 +357,21 @@ final class AppMemoryController {
     }
 
     private func perform(_ restore: AppMemoryTracker.Restore) {
-        guard let monitor = monitor() else { return }
         switch restore {
         case .none:
             return
         case .select(let sourceID):
             // A source uninstalled since it was remembered is skipped, not an error.
             guard let source = selectableSource(sourceID) else { return }
-            monitor.requestSwitch(to: source, reportingAs: slotForSourceID(source.id))
+            switcher.requestSwitch(to: source, reportingAs: slotForSourceID(source.id))
         case .selectSlot(let slot):
             // Resolved here so the switch is a source switch the tracker can put back if the
             // app is left before it lands; a slot with no matching source is skipped.
             guard let source = sourceForSlot(slot) else { return }
-            monitor.requestSwitch(to: source, reportingAs: slot)
+            switcher.requestSwitch(to: source, reportingAs: slot)
         case .putBack(let sourceID):
             guard let source = selectableSource(sourceID) else { return }
-            monitor.requestSwitch(to: source, reportingAs: nil)
+            switcher.requestSwitch(to: source, reportingAs: nil)
         }
     }
 
@@ -392,7 +389,7 @@ final class AppMemoryController {
     }
 
     /// macOS posts nothing when secure input ends, and leaving a password field does not change
-    /// the source back, so the end is polled for, only while a replaced source waits to return.
+    /// the source back, so the end is polled for, only while the app in front has something waiting for it.
     private func watchSecureInputEnd() {
         guard isActive, tracker.isAwaitingSecureInputEnd else {
             secureInputEndPoll?.invalidate()
@@ -412,6 +409,7 @@ final class AppMemoryController {
         secureInputEndPoll = nil
         guard isActive, isPermitted, Self.appID(of: actualFrontmostApp()) == tracker.frontmostAppID else {
             _ = tracker.secureInputEnded(currentSourceID: nil, context: AppMemoryContext())
+            afterTrackerChange()
             return
         }
         let restore = tracker.secureInputEnded(
@@ -420,6 +418,8 @@ final class AppMemoryController {
             slotOfSource: slotForSourceID
         )
         perform(restore)
+        // The app may have something left to wait for: another password field, or its page.
+        afterTrackerChange()
     }
 
     private static let secureInputPollInterval: TimeInterval = 0.25
@@ -432,12 +432,11 @@ final class AppMemoryController {
     }
 
     private func context(frontmostPID: pid_t?) -> AppMemoryContext {
-        let monitor = monitor()
-        return AppMemoryContext(
-            isOwnSwitchPending: monitor?.isSwitchPending ?? false,
-            isRestorePending: monitor?.isSourceSwitchPending ?? false,
+        AppMemoryContext(
+            isOwnSwitchPending: switcher.isSwitchPending,
+            isRestorePending: switcher.isSourceSwitchPending,
             isSecureInputInFrontmostApp: Self.isSecureInputHeld(byPID: frontmostPID),
-            triggerPressedAt: monitor?.pendingTriggerAt
+            triggerPressedAt: switcher.pendingTriggerAt
         )
     }
 
@@ -512,7 +511,7 @@ final class AppMemoryController {
         if BrowserCatalog.isBrowser(bundleID) { return true }
         if let known = opensWebPages[bundleID] { return known }
         let urlTypes = app.bundleURL.flatMap { Bundle(url: $0) }?.infoDictionary?["CFBundleURLTypes"]
-        let answer = bundleID != ownAppID && BrowserCatalog.declaresWebSchemes(urlTypes: urlTypes)
+        let answer = bundleID != ownAppID && BrowserCatalog.declaresWebSchemes(urlTypes: urlTypes, by: bundleID)
         opensWebPages[bundleID] = answer
         return answer
     }

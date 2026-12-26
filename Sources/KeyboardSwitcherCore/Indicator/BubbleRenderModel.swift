@@ -90,13 +90,7 @@ public enum IndicatorBubbleResolver {
         // Everything below reads the layout this occasion draws, never the adaptive one.
         theme.archetype = AdaptiveBubbleLayout.archetype(for: theme, occasion: occasion)
 
-        var slotSources = Dictionary(
-            config.slots.compactMap { candidate in
-                InputSourceMatcher.bestMatch(for: candidate.id, sources: sources, config: config)
-                    .map { (candidate.id, $0) }
-            },
-            uniquingKeysWith: { first, _ in first }
-        )
+        var slotSources = InputSourceMatcher.bestMatches(sources: sources, config: config)
         if let source { slotSources[slotID] = source }
         let symbols = SlotSymbolResolver.symbols(for: config.slots, sources: slotSources)
         let titles = SlotTitleResolver.titles(for: config.slots, sources: slotSources)

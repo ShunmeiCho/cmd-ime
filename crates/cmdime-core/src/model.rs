@@ -138,7 +138,7 @@ impl KeyTrigger {
         self
     }
 
-    fn valid_sides(sides: Sides, kind: TriggerKind, modifiers: &[Modifier]) -> Sides {
+    pub fn valid_sides(sides: Sides, kind: TriggerKind, modifiers: &[Modifier]) -> Sides {
         sides.into_iter().filter(|(m, _)| kind == TriggerKind::KeyPress && modifiers.contains(m) && !m.is_latching()).collect()
     }
 
@@ -602,8 +602,18 @@ pub struct Kept {
     pub app_rules: Unreadable,
     pub website_rules: Unreadable,
     pub program_rules: Unreadable,
-    /// The launcher's setting as written, when this build cannot read it or it has fields of its own.
-    pub launcher: Option<Extra>,
+    pub launcher: KeptLauncher,
+}
+
+/// What the file says of the launcher's setting beyond this build's understanding.
+#[derive(Debug, Clone, Default)]
+pub enum KeptLauncher {
+    #[default]
+    Nothing,
+    /// It reads, and has fields of its own.
+    Fields(Extra),
+    /// It does not read, and this is all of it.
+    Unread(Value),
 }
 
 /// None of it makes other settings, but for how many bindings do not read: the app tells the user of those.
@@ -709,9 +719,18 @@ impl Config {
         result
     }
 
-    /// Reads the settings without migrating them. A binding or rule this build does not know is set
-    /// aside in kept; anything else of the wrong shape fails the whole file.
+    /// Reads the settings of a file without migrating them, and says how many bindings did not read.
+    /// Every slot a binding switches to is in the list afterwards.
     pub fn read_counting(value: &Value) -> ReadResult<(Config, usize)> {
+        let mut config = Self::read_as_given(value)?;
+        config.slots = normalized_slots(config.slots, &config.bindings);
+        let unread = config.kept.bindings.0.len();
+        Ok((config, unread))
+    }
+
+    /// A binding or rule this build does not know is set aside in kept; anything else of the wrong
+    /// shape fails the whole of it.
+    fn read_as_given(value: &Value) -> ReadResult<Config> {
         let f = Fields::of(value)?;
         let version = f.or("version", 1)?;
         let stored_size: Option<f64> = f.maybe("switchIndicatorSizeFactor")?;
@@ -732,29 +751,24 @@ impl Config {
             Unreadable::split::<WebsiteRule>(f.raw("websiteRules")).map_err(|e| e.within("websiteRules"))?;
         let (program_rules, unread_program_rules) =
             Unreadable::split::<ProgramRule>(f.raw("programRules")).map_err(|e| e.within("programRules"))?;
-        let Some(stored_bindings) = f.raw("bindings") else { return Err(ReadError::new("is missing").within("bindings")) };
+        let Some(stored_bindings) = f.raw("bindings") else { return Err(ReadError::missing("bindings")) };
         let (bindings, unread_bindings) = Unreadable::split::<Binding>(Some(stored_bindings)).map_err(|e| e.within("bindings"))?;
-        let unread_count = unread_bindings.0.len();
         let slots = f.maybe("slots")?.unwrap_or_else(Slot::legacy_defaults);
         let (launcher_default, launcher) = match f.raw("launcherDefault") {
-            None => (LauncherDefault::English, None),
+            None => (LauncherDefault::English, KeptLauncher::Nothing),
             Some(stored) => match LauncherDefault::read(stored) {
                 Ok(setting) => {
                     let extra = Fields::of(stored).map(|f| f.rest(&["kind", "slot"])).unwrap_or_default();
-                    (setting, (!extra.is_empty()).then_some(extra))
+                    (setting, if extra.is_empty() { KeptLauncher::Nothing } else { KeptLauncher::Fields(extra) })
                 }
-                Err(_) => {
-                    let mut raw = Object::new();
-                    raw.insert("launcherDefault".into(), stored.clone());
-                    (LauncherDefault::English, Some(Extra(raw)))
-                }
+                Err(_) => (LauncherDefault::English, KeptLauncher::Unread(stored.clone())),
             },
         };
-        let config = Config {
+        Ok(Config {
             version,
             has_completed_setup: f.or("hasCompletedSetup", true)?,
             last_seen_whats_new: f.maybe("lastSeenWhatsNewVersion")?,
-            slots: normalized_slots(slots, &bindings),
+            slots,
             shows_indicator: f.or("showSwitchIndicator", true)?,
             indicator_size,
             indicator_colour_style: f.or("switchIndicatorColorStyle", ColourStyle::Role)?,
@@ -784,8 +798,14 @@ impl Config {
                 program_rules: unread_program_rules,
                 launcher,
             },
-        };
-        Ok((config, unread_count))
+        })
+    }
+
+    /// Without the entries and values this build cannot read, for a platform whose own types have no
+    /// place for them. They are still in the file, and saving with the file at hand keeps them.
+    pub fn known_only(self) -> Config {
+        let nothing = Config { bindings: Vec::new(), ..Config::default() };
+        self.with_unknown_of(nothing)
     }
 }
 
@@ -817,15 +837,16 @@ pub fn normalized_slots(slots: Vec<Slot>, bindings: &[Binding]) -> Vec<Slot> {
 }
 
 impl Json for Config {
+    /// Settings from the program itself, which come as they are.
     fn read(value: &Value) -> ReadResult<Self> {
-        Self::read_counting(value).map(|(config, _)| config)
+        Self::read_as_given(value)
     }
 
     fn write(&self) -> Value {
         let launcher = match (&self.launcher_default, &self.kept.launcher) {
             // Unreadable and never set to anything else here: as it was written.
-            (LauncherDefault::English, Some(kept)) if kept.0.contains_key("launcherDefault") => kept.0.get("launcherDefault").cloned(),
-            (setting, Some(kept)) if !kept.0.contains_key("launcherDefault") => {
+            (LauncherDefault::English, KeptLauncher::Unread(kept)) => Some(kept.clone()),
+            (setting, KeptLauncher::Fields(kept)) => {
                 let mut object = setting.write().as_object().cloned().unwrap_or_default();
                 kept.add_to(&mut object);
                 Some(Value::Object(object))

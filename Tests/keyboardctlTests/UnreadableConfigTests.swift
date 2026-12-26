@@ -72,6 +72,28 @@ final class UnreadableConfigTests: XCTestCase {
         try assertRefuses(["show"], contents: "{\"version\": \"two\"}", reason: "version has the wrong shape")
     }
 
+    /// People paste the line into issues.
+    func testTheReasonGivesNoValueOfTheFile() throws {
+        for contents in [
+            #"{"version": "zq7-private"}"#,
+            #"{"version": 91827364.5}"#,
+            #"{"version": 2, "bindings": [], "inputSources": {}, "switchIndicatorColorStyle": "zq7-private"}"#,
+            #"{"version": 2, "bindings": [], "inputSources": {"one\ntwo": {"nameContains": {"id": "zq7-private"}}}}"#,
+            #"{"version": 2, "note": zq7-private}"#,
+        ] {
+            try Data(contents.utf8).write(to: config)
+
+            let outcome = try run(["show"])
+
+            XCTAssertEqual(outcome.status, 1)
+            XCTAssertEqual(outcome.errorLines.count, 1, "\(outcome.errorLines)")
+            let line = outcome.errorLines.first ?? ""
+            XCTAssertTrue(line.hasPrefix("error: cannot use the settings file \(config.path): "), line)
+            XCTAssertFalse(line.contains("zq7") || line.contains("91827364"), line)
+            XCTAssertLessThan(line.count - config.path.count, 400, line)
+        }
+    }
+
     func testAnEmptyFileIsReportedAndLeftAlone() throws {
         try assertRefuses(["show"], contents: "", reason: "invalid JSON")
     }
@@ -108,6 +130,14 @@ final class UnreadableConfigTests: XCTestCase {
 
     func testACommandThatWouldWriteLeavesABrokenFileAloneToo() throws {
         try assertRefuses(["remap", "right-control", "escape"], contents: "{\"version\": 2,", reason: "invalid JSON")
+    }
+
+    /// Selects nothing either way: there is no source with that id.
+    func testAMistypedCommandIsNotTakenForASourceID() throws {
+        let outcome = try run(["shwo"])
+
+        XCTAssertEqual(outcome.status, 1)
+        XCTAssertEqual(outcome.errorLines, ["error: Unknown command: shwo."])
     }
 
     func testAnAbsentFileMeansTheDefaultsAndIsNotCreated() throws {

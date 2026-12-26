@@ -4,16 +4,17 @@
 //! at that moment, and carries out what it answers.
 
 use crate::catalog;
+use crate::clock::{self, Time};
 use crate::json::{Fields, Json, ReadResult, Writer};
 use crate::json_choice;
 use crate::model::SlotId;
 use crate::rules::{ActivationSettings, ActivationTarget, RuleTarget};
 use crate::text;
 use serde_json::Value;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 /// What was true when something happened.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
 pub struct Moment {
     /// A switch CmdIME asked for is not confirmed or given up yet. Changes seen meanwhile are its
     /// intermediate steps, not the user's choice.
@@ -22,12 +23,19 @@ pub struct Moment {
     pub is_restore_pending: bool,
     /// The app in front holds secure input, so the system may have forced an ASCII source.
     pub is_secure_input: bool,
+    /// When the trigger behind the pending switch was pressed, on the platform's monotonic clock; none
+    /// for a restore.
+    pub trigger_pressed_at: Option<f64>,
 }
 
 impl Moment {
     /// A switch the user asked for with a trigger is in flight. No automatic switch may supersede it.
     pub fn is_trigger_pending(self) -> bool {
         self.is_own_switch_pending && !self.is_restore_pending
+    }
+
+    fn pressed_at(self) -> Option<f64> {
+        self.trigger_pressed_at.and_then(clock::known)
     }
 }
 
@@ -38,6 +46,7 @@ impl Json for Moment {
             is_own_switch_pending: f.or("isOwnSwitchPending", false)?,
             is_restore_pending: f.or("isRestorePending", false)?,
             is_secure_input: f.or("isSecureInputInFrontmostApp", false)?,
+            trigger_pressed_at: f.maybe::<Time>("triggerPressedAt")?.map(|time| time.0),
         })
     }
     fn write(&self) -> Value {
@@ -45,6 +54,7 @@ impl Json for Moment {
             .put("isOwnSwitchPending", &self.is_own_switch_pending)
             .put("isRestorePending", &self.is_restore_pending)
             .put("isSecureInputInFrontmostApp", &self.is_secure_input)
+            .put_some("triggerPressedAt", &self.trigger_pressed_at)
             .done()
     }
 }
@@ -72,7 +82,7 @@ impl Json for Restore {
             "select" => Ok(Restore::Select(f.need("sourceID")?)),
             "selectSlot" => Ok(Restore::SelectSlot(f.need("slot")?)),
             "putBack" => Ok(Restore::PutBack(f.need("sourceID")?)),
-            _ => Err(crate::json::ReadError::new(format!("unknown value \"{kind}\"")).within("kind")),
+            _ => Err(crate::json::ReadError::unknown().within("kind")),
         }
     }
     fn write(&self) -> Value {
@@ -118,7 +128,7 @@ impl Json for PageContext {
             "unknown" => Ok(PageContext::Unknown),
             "noRule" => Ok(PageContext::NoRule),
             "rule" => Ok(PageContext::Rule(f.need("key")?)),
-            _ => Err(crate::json::ReadError::new(format!("unknown value \"{kind}\"")).within("kind")),
+            _ => Err(crate::json::ReadError::unknown().within("kind")),
         }
     }
     fn write(&self) -> Value {
@@ -239,20 +249,52 @@ impl Json for Hold {
 }
 
 /// The app a launcher panel opened over, and the source it had then.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 struct UnderPanel {
     app: String,
     surface: Option<Surface>,
-    source: String,
+    /// None when that is not known.
+    source: Option<String>,
+    /// The last time the panel was seen not to be there yet; none when that is not known.
+    opened_after: Option<f64>,
 }
 
 impl Json for UnderPanel {
     fn read(value: &Value) -> ReadResult<Self> {
         let f = Fields::of(value)?;
-        Ok(UnderPanel { app: f.need("app")?, surface: f.maybe("surface")?, source: f.need("source")? })
+        Ok(UnderPanel {
+            app: f.need("app")?,
+            surface: f.maybe("surface")?,
+            source: f.maybe("source")?,
+            opened_after: f.maybe("openedAfter")?,
+        })
     }
     fn write(&self) -> Value {
-        Writer::default().put("app", &self.app).put_some("surface", &self.surface).put("source", &self.source).done()
+        Writer::default()
+            .put("app", &self.app)
+            .put_some("surface", &self.surface)
+            .put_some("source", &self.source)
+            .put_some("openedAfter", &self.opened_after)
+            .done()
+    }
+}
+
+/// The last trigger confirmed since the app in front came there. A panel is noticed a moment late, so
+/// a trigger pressed in one can be confirmed for the app underneath.
+#[derive(Debug, Clone, PartialEq)]
+struct TriggerPress {
+    at: f64,
+    /// The settled source it replaces.
+    source_before: Option<String>,
+}
+
+impl Json for TriggerPress {
+    fn read(value: &Value) -> ReadResult<Self> {
+        let f = Fields::of(value)?;
+        Ok(TriggerPress { at: f.need("at")?, source_before: f.maybe("sourceBefore")? })
+    }
+    fn write(&self) -> Value {
+        Writer::default().put("at", &self.at).put_some("sourceBefore", &self.source_before).done()
     }
 }
 
@@ -264,8 +306,14 @@ pub struct Seen {
     pub pid: Option<i64>,
 }
 
+impl Seen {
+    fn is_still(&self, app: &str, pid: i64) -> bool {
+        self.app.as_ref().is_none_or(|a| text::same(a, app)) && self.pid.is_none_or(|p| p == pid)
+    }
+}
+
 /// An app coming to the front.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct Activation {
     /// The app the notice names.
     pub app: String,
@@ -273,6 +321,11 @@ pub struct Activation {
     pub is_regular: bool,
     pub actual: Option<String>,
     pub surface: Option<Surface>,
+    /// For a launcher panel that opened or closed: the last time it was seen not to have yet. A trigger
+    /// pressed since then was pressed in this app and not in the one being left, even when it was
+    /// confirmed before this. That holds because the platform looks at the panel as each trigger is
+    /// pressed: whatever changed later has that look before it.
+    pub panel_changed_after: Option<f64>,
 }
 
 /// Names the slot a source belongs to.
@@ -298,6 +351,7 @@ pub struct Tracker {
     /// The last source that was neither a step of a switch on its way nor forced by a password field.
     settled_source: Option<String>,
     under_panel: Option<UnderPanel>,
+    last_trigger: Option<TriggerPress>,
     /// What was current before the restore now pending.
     before_restore: Option<String>,
     /// Counts every change of the app in front, of its rules and of the user's choice, so that a
@@ -355,6 +409,7 @@ impl Tracker {
             last_source: None,
             settled_source: None,
             under_panel: None,
+            last_trigger: None,
             before_restore: None,
             generation,
             page: None,
@@ -391,6 +446,12 @@ impl Tracker {
         &self.remembered
     }
 
+    /// The sources whose slot the next step may ask for, besides the one selected when it comes.
+    pub fn compared_sources(&self) -> BTreeSet<&str> {
+        let arrivals = self.hold.iter().chain(&self.deferred).filter_map(|hold| hold.arrival.as_deref());
+        arrivals.chain(self.before_restore.as_deref()).chain(self.settled_source.as_deref()).collect()
+    }
+
     /// Something is to be selected when secure input ends: the platform watches for the end of it
     /// and calls secure_input_ended for as long as this holds.
     pub fn awaits_secure_input_end(&self) -> bool {
@@ -400,7 +461,7 @@ impl Tracker {
     /// The pid to read now, with the generation to stamp reads with, for this kind of app.
     pub fn watch(&self, kind: SurfaceKind) -> Option<(i64, i64)> {
         let surface = self.surface.filter(|s| s.kind == kind)?;
-        let app = self.front.as_deref().filter(|app| Some(*app) != self.own_app.as_deref())?;
+        let app = self.front.as_deref().filter(|app| !self.is_own_app(app))?;
         let is_read = match kind {
             SurfaceKind::Browser => self.settings.watches_websites(app),
             SurfaceKind::Terminal => self.settings.watches_programs(app),
@@ -410,6 +471,15 @@ impl Tracker {
 
     fn any_watch(&self) -> Option<(i64, i64)> {
         self.watch(SurfaceKind::Browser).or_else(|| self.watch(SurfaceKind::Terminal))
+    }
+
+    /// While a launcher panel is in front: the last time it was seen not to be there yet, if known.
+    pub fn panel_opened_after(&self) -> Option<f64> {
+        self.under_panel.as_ref()?.opened_after
+    }
+
+    fn is_own_app(&self, app: &str) -> bool {
+        self.own_app.as_deref().is_some_and(|own| text::same(own, app))
     }
 
     fn is_terminal(&self) -> bool {
@@ -453,6 +523,7 @@ impl Tracker {
 
     /// The selected source changed while the app in front stayed there.
     pub fn source_changed(&mut self, source: &str, moment: Moment, at: f64) {
+        let at = clock::known_or_long_ago(at);
         let previous = self.last_source.replace(source.to_owned());
         // Before the pending check: a source forced while CmdIME's own restore is on its way must
         // still be marked.
@@ -470,7 +541,7 @@ impl Tracker {
         }
         self.forced = None;
         self.before_forced = None;
-        if previous.as_deref() != Some(source) {
+        if !previous.is_some_and(|p| text::same(&p, source)) {
             self.deferred = None;
             // A multiplexer selects ASCII for its prefix key and puts the source back around a pane
             // switch, which looks like a switch by hand. In a terminal only a trigger is a choice.
@@ -510,20 +581,28 @@ impl Tracker {
         moment: Moment,
         at: f64,
     ) {
+        let at = clock::known_or_long_ago(at);
         if let Some(actual) = actual
             && !self.is_in_front(actual, surface)
-            && (is_regular || self.own_app.as_deref() == Some(actual))
+            && (is_regular || self.is_own_app(actual))
         {
             let settled = self.settled_source.clone();
-            self.panel_moved(actual, surface, settled);
+            self.panel_moved(actual, surface, settled, None);
             self.front_changed(actual, surface);
             self.forced = None;
             self.before_forced = None;
             self.before_restore = None;
         }
+        // Pressed before the panel in front opened: the choice was for the app underneath.
+        if let (Some(pressed_at), Some(under)) = (moment.pressed_at(), &mut self.under_panel)
+            && under.opened_after.is_some_and(|opened_after| pressed_at < opened_after)
+        {
+            under.source = Some(source.to_owned());
+        }
         self.deferred = None;
         self.user_chose(at);
         self.is_rule_switch_in_flight = false;
+        self.last_trigger = moment.pressed_at().map(|at| TriggerPress { at, source_before: self.settled_source.clone() });
         self.switch_confirmed(source, moment);
     }
 
@@ -543,8 +622,8 @@ impl Tracker {
             && !moment.is_own_switch_pending
             && self.front.as_deref() == Some(&before.app)
             && self.front.as_deref() == Some(&forced.app)
-            && current == forced.source
-            && before.source != current;
+            && text::same(current, &forced.source)
+            && !text::same(&before.source, current);
         if !is_due {
             return Restore::None;
         }
@@ -598,7 +677,7 @@ impl Tracker {
     /// An app came to the front.
     pub fn app_activated(&mut self, activation: &Activation, current: Option<&str>, moment: Moment, slot_of: SlotOf<'_>) -> Restore {
         let app = activation.actual.as_deref().unwrap_or(&activation.app);
-        let is_own = self.own_app.as_deref() == Some(app);
+        let is_own = self.is_own_app(app);
         // A second instance of the same browser is an activation like any other, so the pid counts.
         if !(activation.is_regular || is_own) || self.is_in_front(app, activation.surface) {
             return Restore::None;
@@ -606,18 +685,26 @@ impl Tracker {
         if !moment.is_restore_pending {
             self.before_restore = None;
         }
+        let changed_after = activation.panel_changed_after.and_then(clock::known);
+        let retires_trigger = self.is_panel_trigger_in_flight(app, changed_after, moment);
+        if retires_trigger {
+            self.before_restore = self.settled_source.clone().or_else(|| current.map(str::to_owned));
+        }
+        let trigger_here = self.trigger_pressed_after(changed_after, moment);
+        let on_leaving = trigger_here.as_ref().map_or_else(|| current.map(str::to_owned), |t| t.source_before.clone());
         // A change notice can come late or not at all, so the app being left is recorded here too.
         if !moment.is_own_switch_pending
             && !moment.is_secure_input
-            && let Some(current) = current
-            && !self.is_forced(current)
+            && let Some(source) = &on_leaving
+            && !self.is_forced(source)
         {
-            self.remember_in_front(current);
+            self.remember_in_front(source);
         }
         // Under a trigger in flight or a password field the current source is not what the app had.
         let is_settled = !moment.is_trigger_pending() && !moment.is_secure_input;
-        let had = self.before_restore.clone().or_else(|| current.map(str::to_owned)).filter(|_| is_settled);
-        let before_panel = self.panel_moved(app, activation.surface, had);
+        let is_known = is_settled || trigger_here.is_some() && !moment.is_secure_input;
+        let had = self.before_restore.clone().or(on_leaving).filter(|_| is_known);
+        let before_panel = self.panel_moved(app, activation.surface, had, changed_after);
         self.front_changed(app, activation.surface);
         if let Some(current) = current {
             self.last_source = Some(current.to_owned());
@@ -629,18 +716,23 @@ impl Tracker {
         self.forced = current.filter(|_| moment.is_secure_input).map(|c| Placed { app: app.to_owned(), source: c.to_owned() });
         self.is_forced_by_arrival = self.forced.is_some();
         // While a restore is pending the current source is its intermediate step.
-        let pending = self.before_restore.clone().filter(|_| moment.is_restore_pending);
+        let pending = self.before_restore.clone().filter(|_| moment.is_restore_pending || retires_trigger);
         let arrival = pending.clone().or_else(|| current.map(str::to_owned));
-        let can_restore = !is_own && !moment.is_secure_input && !moment.is_trigger_pending();
+        // A trigger in flight, or pressed here, is the user's choice.
+        let is_triggers_choice = moment.is_trigger_pending() && !retires_trigger || trigger_here.is_some();
+        let can_restore = !is_own && !moment.is_secure_input && !is_triggers_choice;
         let is_read = self.any_watch().is_some();
         let mut target = ActivationTarget::None;
         if can_restore && is_read {
             self.hold = Some(Hold { arrival: arrival.clone(), falls_back_to_app: true, gives_back: before_panel });
         } else if can_restore {
             target = self.own_target(app, before_panel);
-        } else if moment.is_trigger_pending() {
+        } else if is_triggers_choice {
             if is_read {
                 self.record_only = Some(self.generation);
+                if let Some(trigger) = trigger_here {
+                    self.chosen_at = trigger.at;
+                }
             }
         } else if !is_own && (is_read || self.own_target(app, before_panel.clone()) != ActivationTarget::None) {
             self.deferred = Some(Hold { arrival: None, falls_back_to_app: true, gives_back: before_panel });
@@ -651,20 +743,49 @@ impl Tracker {
         pending.map_or(Restore::None, Restore::PutBack)
     }
 
-    /// Call before the app in front changes to this one. A launcher opening notes the app underneath
-    /// and the source it had, when that is known; one launcher over another still covers the same
+    /// The trigger in flight, or else the last one confirmed, when it was pressed after this time.
+    fn trigger_pressed_after(&self, time: Option<f64>, moment: Moment) -> Option<TriggerPress> {
+        let latest = if moment.is_trigger_pending() {
+            moment.pressed_at().map(|at| TriggerPress { at, source_before: self.settled_source.clone() })
+        } else {
+            self.last_trigger.clone()
+        };
+        latest.filter(|trigger| time.is_some_and(|time| trigger.at >= time))
+    }
+
+    /// A trigger pressed in a launcher panel is still in flight as the panel closes over this app. It was
+    /// for the panel, so it is retired like a restore meant for an app already left. Where nothing may
+    /// switch it runs on instead: stopping it takes a switch too.
+    fn is_panel_trigger_in_flight(&self, app: &str, closed_after: Option<f64>, moment: Moment) -> bool {
+        let (Some(closed_after), Some(opened_after), Some(pressed_at)) = (closed_after, self.panel_opened_after(), moment.pressed_at())
+        else {
+            return false;
+        };
+        moment.is_trigger_pending()
+            && !moment.is_secure_input
+            && (opened_after..closed_after).contains(&pressed_at)
+            && !catalog::is_launcher(app)
+            && !self.is_own_app(app)
+            && !self.settings.leaves_source_alone(app)
+    }
+
+    /// Call before the app in front changes to this one. A launcher opening notes the app underneath and
+    /// the source it had, none when that is not known; one launcher over another still covers the same
     /// app. Any other app ends the panel, and gets that source back when it is the one underneath.
-    fn panel_moved(&mut self, app: &str, surface: Option<Surface>, had: Option<String>) -> Option<String> {
+    fn panel_moved(&mut self, app: &str, surface: Option<Surface>, had: Option<String>, changed_after: Option<f64>) -> Option<String> {
         if catalog::is_launcher(app) {
             if self.under_panel.is_none()
-                && let (Some(front), Some(source)) = (self.front.clone(), had)
-                && !catalog::is_launcher(&front)
+                && let Some(front) = self.front.clone().filter(|front| !catalog::is_launcher(front))
             {
-                self.under_panel = Some(UnderPanel { app: front, surface: self.surface, source });
+                self.under_panel = Some(UnderPanel { app: front, surface: self.surface, source: had, opened_after: changed_after });
             }
             return None;
         }
-        self.under_panel.take().filter(|under| under.app == app && under.surface == surface).map(|under| under.source)
+        let under = self.under_panel.take().filter(|under| text::same(&under.app, app) && under.surface == surface)?;
+        // Nobody can say whether the last trigger was pressed in the panel or on either side of it: the
+        // source stays as it is rather than being taken back from under the user.
+        let is_dated = under.opened_after.is_some() && changed_after.is_some();
+        under.source.filter(|_| self.last_trigger.is_none() || is_dated)
     }
 
     /// What an app gets as it comes to the front. One without a rule, memory or default slot has no
@@ -687,12 +808,13 @@ impl Tracker {
         self.before_forced = None;
         self.before_restore = None;
         self.under_panel = None;
+        self.last_trigger = None;
     }
 
     /// Selects a target unless the user already arrived with it.
     fn toward(&mut self, target: ActivationTarget, arrival: Option<&str>, current: Option<&str>, slot_of: SlotOf<'_>) -> Option<Restore> {
         let restore = match target {
-            ActivationTarget::Source(source) if arrival != Some(source.as_str()) => Restore::Select(source),
+            ActivationTarget::Source(source) if !arrival.is_some_and(|a| text::same(a, &source)) => Restore::Select(source),
             ActivationTarget::Slot(slot) if arrival.and_then(slot_of).as_ref() != Some(&slot) => Restore::SelectSlot(slot),
             _ => return None,
         };
@@ -711,8 +833,9 @@ impl Tracker {
             self.before_forced = None;
         } else if self.is_forced_by_arrival || self.forced.as_ref().is_none_or(|f| f.app != app) {
             // Only the first forced change in this app knows what the user had.
-            self.is_forced_by_arrival &= previous == Some(source);
-            self.before_forced = previous.filter(|p| *p != source).map(|p| Placed { app: app.clone(), source: p.to_owned() });
+            let is_same = previous.is_some_and(|p| text::same(p, source));
+            self.is_forced_by_arrival &= is_same;
+            self.before_forced = previous.filter(|_| !is_same).map(|p| Placed { app: app.clone(), source: p.to_owned() });
             self.before_forced_at = at;
         }
         self.forced = Some(Placed { app, source: source.to_owned() });
@@ -723,7 +846,7 @@ impl Tracker {
     }
 
     fn is_in_front(&self, app: &str, surface: Option<Surface>) -> bool {
-        self.front.as_deref() == Some(app) && (surface.is_none() || surface == self.surface)
+        self.front.as_deref().is_some_and(|front| text::same(front, app)) && (surface.is_none() || surface == self.surface)
     }
 
     fn front_changed(&mut self, app: &str, surface: Option<Surface>) {
@@ -742,6 +865,7 @@ impl Tracker {
         self.before_retired = None;
         self.unjudged_pane = None;
         self.is_decision_deferred = false;
+        self.last_trigger = None;
         self.last_sequence = None;
     }
 
@@ -767,7 +891,7 @@ impl Tracker {
             return;
         }
         if let Some(app) = &self.front
-            && Some(app) != self.own_app.as_ref()
+            && !self.is_own_app(app)
             && self.settings.uses_memory(app)
         {
             text::set_entry(&mut self.remembered, app.clone(), source.to_owned());
@@ -791,8 +915,7 @@ impl Tracker {
         let is_current = reading.pid == pid
             && reading.generation == generation
             && self.last_sequence.is_none_or(|last| reading.sequence > last)
-            && seen.app.as_ref().is_none_or(|a| *a == app)
-            && seen.pid.is_none_or(|p| p == pid);
+            && seen.is_still(&app, pid);
         if !is_current {
             return Restore::None;
         }
@@ -897,8 +1020,7 @@ impl Tracker {
             return Restore::None;
         }
         let Some(hold) = self.hold.take() else { return Restore::None };
-        let is_still_in_front = seen.app.as_ref().is_none_or(|a| *a == app) && seen.pid.is_none_or(|p| p == surface.pid);
-        if !is_still_in_front || moment.is_trigger_pending() {
+        if !seen.is_still(&app, surface.pid) || moment.is_trigger_pending() {
             return Restore::None;
         }
         self.decide(&PageContext::Unknown, &app, hold, current, moment, slot_of)
@@ -908,10 +1030,10 @@ impl Tracker {
     /// can be well before it is handled. A rule applies again every time a pane comes into focus; a
     /// trigger still waiting for its first read stands only when it was confirmed in the new pane.
     pub fn pane_focused(&mut self, pid: i64, pane: &str, at: f64, seen: &Seen) {
+        let at = clock::known_or_long_ago(at);
         let Some((watched, _)) = self.watch(SurfaceKind::Terminal) else { return };
-        let is_in_front =
-            pid == watched && seen.app.as_ref().is_none_or(|a| Some(a) == self.front.as_ref()) && seen.pid.is_none_or(|p| p == watched);
-        if !is_in_front {
+        let is_in_front = self.front.as_ref().is_some_and(|app| seen.is_still(app, watched));
+        if pid != watched || !is_in_front {
             return;
         }
         if self.pane.as_deref() == Some(pane) {
@@ -1035,6 +1157,7 @@ impl Json for Tracker {
             last_source: f.maybe("lastSource")?,
             settled_source: f.maybe("settledSource")?,
             under_panel: f.maybe("underPanel")?,
+            last_trigger: f.maybe("lastTrigger")?,
             before_restore: f.maybe("beforeRestore")?,
             generation: f.or("generation", 0)?,
             surface: f.maybe("surface")?,
@@ -1068,6 +1191,7 @@ impl Json for Tracker {
             .put_some("lastSource", &self.last_source)
             .put_some("settledSource", &self.settled_source)
             .put_some("underPanel", &self.under_panel)
+            .put_some("lastTrigger", &self.last_trigger)
             .put_some("beforeRestore", &self.before_restore)
             .put("generation", &self.generation)
             .put_some("surface", &self.surface)

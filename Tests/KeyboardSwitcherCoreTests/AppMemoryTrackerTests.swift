@@ -304,8 +304,68 @@ struct AppMemoryTrackerWebsiteTests {
         tracker.appActivated(chrome, currentSourceID: abc, context: context, browserPID: chromePID, slotOfSource: slotOf)
     }
 
-    private func reading(_ tracker: AppMemoryTracker, _ sequence: Int, _ context: WebsiteContext) -> WebsiteReading {
-        WebsiteReading(pid: chromePID, generation: tracker.activationGeneration, sequence: sequence, context: context)
+    private func reading(
+        _ tracker: AppMemoryTracker, _ sequence: Int, _ context: WebsiteContext, isFocusOutsidePage: Bool = false
+    ) -> WebsiteReading {
+        WebsiteReading(
+            pid: chromePID, generation: tracker.activationGeneration, sequence: sequence, context: context, isFocusOutsidePage: isFocusOutsidePage
+        )
+    }
+
+    @Test("a trigger pressed in the address bar does not hold back the rule of the page it leads to; an unread page tells nothing")
+    func triggerInTheAddressBar() {
+        for (isFocusOutsidePage, expected) in [(true, AppMemoryTracker.Restore.selectSlot(.japanese)), (false, .none)] {
+            var tracker = makeTracker()
+            _ = activateChrome(&tracker)
+            _ = tracker.websiteRead(reading(tracker, 1, .noRule), currentSourceID: abc, context: quiet, slotOfSource: slotOf)
+            _ = tracker.websiteRead(
+                reading(tracker, 2, .unknown, isFocusOutsidePage: isFocusOutsidePage), currentSourceID: pinyin, context: quiet, slotOfSource: slotOf
+            )
+            tracker.triggerConfirmed(sourceID: abc, actualFrontmostAppID: chrome, context: ownPending, browserPID: chromePID)
+
+            #expect(tracker.websiteRead(reading(tracker, 3, .rule(jaSite)), currentSourceID: abc, context: quiet, slotOfSource: slotOf)
+                == expected)
+        }
+    }
+
+    @Test("an app that comes forward with a password field in focus gets its own source once the field is left")
+    func passwordFieldInFocusFromTheStart() {
+        var tracker = AppMemoryTracker(ownAppID: own, frontmostAppID: terminal, settings: AppActivationSettings(
+            remembersPerApp: false, rules: [AppRule(appID: wechat, target: .slot(.japanese))], slotIDs: slots
+        ))
+        #expect(tracker.appActivated(wechat, currentSourceID: abc, context: secure, slotOfSource: slotOf) == .none)
+        #expect(tracker.isAwaitingSecureInputEnd)
+
+        #expect(tracker.secureInputEnded(currentSourceID: abc, context: quiet, slotOfSource: slotOf) == .selectSlot(.japanese))
+        #expect(!tracker.isAwaitingSecureInputEnd)
+        #expect(tracker.secureInputEnded(currentSourceID: abc, context: quiet, slotOfSource: slotOf) == .none)
+    }
+
+    @Test("a time that is none is like no time at all", arguments: [Double.nan, .infinity, -.infinity])
+    func timesThatAreNone(time: Double) {
+        var (dated, undated) = (makeTracker(), makeTracker())
+        let badlyPressed = AppMemoryContext(isOwnSwitchPending: true, triggerPressedAt: time)
+        for (sourceID, badContext, context) in [(pinyin, quiet, quiet), (abc, badlyPressed, AppMemoryContext(isOwnSwitchPending: true))] {
+            dated.sourceChanged(to: sourceID, context: badContext, at: time)
+            undated.sourceChanged(to: sourceID, context: context)
+            dated.triggerConfirmed(sourceID: sourceID, actualFrontmostAppID: terminal, context: badContext, at: time)
+            undated.triggerConfirmed(sourceID: sourceID, actualFrontmostAppID: terminal, context: context)
+            let answers = [
+                dated.appActivated(wechat, currentSourceID: sourceID, context: badContext, panelChangedAfter: time),
+                undated.appActivated(wechat, currentSourceID: sourceID, context: context),
+            ]
+            #expect(answers[0] == answers[1])
+            #expect(dated == undated)
+        }
+
+        var presence = LauncherPresence()
+        let changes = [
+            presence.record(.other, at: time, endedAt: time),
+            presence.recordLook(.other, pressedAt: time, begunAt: time, endedAt: time),
+            presence.record(.launcher(1), at: 3),
+        ]
+        #expect(changes == [false, false, true])
+        #expect(presence.changedAfter == nil)
     }
 
     @Test("a browser with website rules waits for its page, then the page's rule decides once")

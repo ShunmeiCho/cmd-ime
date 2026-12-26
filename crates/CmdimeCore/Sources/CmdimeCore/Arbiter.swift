@@ -50,6 +50,8 @@ public struct Verdict: Equatable, Sendable {
         public let binding: Int
         /// The epoch the whole gesture belongs to, nil when the settings changed halfway through it.
         public let epoch: UInt64?
+        /// When the trigger was pressed. A tap that waited for a second one was made before this event.
+        public let pressedAt: TimeInterval
     }
 
     public enum Fate: UInt8, Sendable {
@@ -65,13 +67,17 @@ public struct Verdict: Equatable, Sendable {
     public let capsLock: Bool?
     /// When to call waitOver, nil when nothing waits.
     public let deadline: TimeInterval?
+    /// When a trigger was pressed just now that switches, or may once its wait is over. Look at once
+    /// whether a launcher panel has the keyboard, so that every later change of that has a look before it.
+    public let pressedAt: TimeInterval?
 
     init(_ verdict: CmdimeVerdict) {
         let all = verdict.fired_count == 0 ? [] : [verdict.fired.0, verdict.fired.1].prefix(Int(verdict.fired_count))
-        fired = all.map { Fired(binding: Int($0.binding), epoch: $0.has_epoch ? $0.epoch : nil) }
+        fired = all.map { Fired(binding: Int($0.binding), epoch: $0.has_epoch ? $0.epoch : nil, pressedAt: $0.pressed_at) }
         fate = Fate(rawValue: verdict.fate) ?? .pass
         capsLock = verdict.caps_lock < 0 ? nil : verdict.caps_lock == 1
         deadline = verdict.deadline.isNaN ? nil : verdict.deadline
+        pressedAt = verdict.pressed_at.isNaN ? nil : verdict.pressed_at
     }
 }
 
@@ -90,6 +96,12 @@ public final class Arbiter: Sendable {
     @discardableResult
     public func setBindings(_ json: Data, startsEpoch: Bool = true) -> Bool {
         json.lent { cmdime_arbiter_set_bindings(number, $0, startsEpoch) }
+    }
+
+    /// The epoch a trigger pressed now belongs to. What fired under another one proves nothing about
+    /// the bindings of today.
+    public var epoch: UInt64 {
+        cmdime_arbiter_epoch(number)
     }
 
     public func handle(_ event: KeyEvent) -> Verdict {
@@ -116,9 +128,11 @@ public final class Arbiter: Sendable {
         cmdime_arbiter_wants_text(number)
     }
 
-    /// Whether a click or a scroll would cancel something.
-    public var watchesPointer: Bool {
-        cmdime_arbiter_watches_pointer(number)
+    /// Until when a click or a scroll would cancel something, as things stand at this time: nil when there
+    /// is nothing to cancel, and `infinity` when that has no end of its own.
+    public func watchesPointer(from now: TimeInterval) -> TimeInterval? {
+        let end = cmdime_arbiter_watches_pointer_until(number, now)
+        return end > 0 ? end : nil
     }
 
     /// A mouse button went down, or the user scrolled.
@@ -127,18 +141,22 @@ public final class Arbiter: Sendable {
         Verdict(cmdime_arbiter_pointer_used(number, isClick))
     }
 
+    /// Drops a tap that waits for a second one when it was made in a launcher panel that has closed since:
+    /// seen last without the panel at `openedAfter`, and last with it at `closedAfter`.
+    @discardableResult
+    public func dropWaitingTap(madeSince openedAfter: TimeInterval, before closedAfter: TimeInterval) -> Verdict {
+        Verdict(cmdime_arbiter_drop_waiting_tap(number, openedAfter, closedAfter))
+    }
+
     /// The settings window records a shortcut, or stopped.
     public func setCapturing(_ isCapturing: Bool) {
         cmdime_arbiter_set_capturing(number, isCapturing)
     }
 
-    /// Events may have gone by unseen: the tap was off, the Mac slept or the screen was locked.
+    /// Events may have gone by unseen: the listener was stopped, the tap was off, the Mac slept or the screen
+    /// was locked. Nothing half done counts any more.
     public func interrupted() {
         cmdime_arbiter_interrupted(number)
-    }
-
-    public func stop() {
-        cmdime_arbiter_stop(number)
     }
 
     public func seedCapsLock(isOn: Bool) {
