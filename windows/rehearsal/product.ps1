@@ -684,13 +684,20 @@ function End-Change($run) {
   $run.WaitForExit()
   if ($said.Trim() -ne 'done') { throw "the change was not made: $said" }
 }
-# Pinyin alone again, in its place, and the program knows it.
-function Undo-Change {
+# Pinyin alone again, in its place.
+function Put-Back {
   $said = powershell -NoProfile -Command ('$WarningPreference = ''SilentlyContinue''; $list = Get-WinUserLanguageList; if (@($list.LanguageTag) -notcontains ''zh-Hans-CN'') { $list.Insert(1, (New-WinUserLanguageList zh-Hans-CN)[0]) }; ' +
     '$tips = ($list | Where-Object LanguageTag -like ''zh-Hans*'').InputMethodTips; $tips.Clear(); $tips.Add(''' + $tips.pinyin + '''); Set-WinUserLanguageList $list -Force; ''done''')
   Need ("$said" -eq 'done') "the input sources could not be put back: $said"
+}
+# The program knows it, and Pinyin is what it was: a request at the wrong moment has left it with nothing but letters.
+function Undo-Change {
+  Put-Back
   for ($n = 0; $n -lt 100 -and (Ask-Program status).text -like '*(off)*'; $n++) { Pause-For 200 }
   Need ($n -lt 100) 'the program did not notice that Pinyin is there again'
+  $null = Bring $script:elsewhere 'after the change was undone'
+  Begin-Chinese $script:elsewhere
+  Record @{ cell = $script:cell; step = 'put back'; pinyin = 'types Chinese' }
 }
 # What of the machine a key must not change.
 function Read-Sources($file) { $it = Take-Snapshot $file; @($it.enabled) + $it.default }
@@ -741,13 +748,15 @@ function Try-Changing($what, $delay) {
     # When both came at the same time either is as it should be.
     $is_close = [Math]::Abs($noticed - $released) -lt 50
     $allowed = @(if ($knew -or $is_close -or $what -ne 'added') { $types_as.us }; if (-not $knew -or $is_close) { $types_as.pinyin })
-    $right = $typed -cin $allowed -and -not $changed
+    # Whoever typed letters has to be where the tap left him, and not in a third language that types them as well.
+    $has = [Lab.Native]::LayoutOf($app.top)
+    $right = $typed -cin $allowed -and -not $changed -and ($typed -cne $types_as.us -or $has -eq $layouts.us)
     Keep-Row ([ordered]@{
       cell = $script:cell; step = 'result'; program = $app.name; way = "$what, right, $delay"; from = 'us'; expected = $allowed -join ' or '
-      typed = $typed; right = $right; layout = '0x{0:x8}' -f [Lab.Native]::LayoutOf($app.top); sent = [Lab.Product]::Sent
+      typed = $typed; right = $right; layout = '0x{0:x8}' -f $has; sent = [Lab.Product]::Sent
       released = $released; noticed = $noticed; knew = $knew; places = $seen; changed = $changed
     })
-    "$(if ($right) { 'right' } else { 'WRONG' }): '$typed', the tap ended after $released ms and the program knew it after $noticed ms$(if ($changed) { "; other sources than without the key: $($changed -join ' / ')" })"
+    "$(if ($right) { 'right' } else { 'WRONG' }): '$typed' in $('0x{0:x8}' -f $has), the tap ended after $released ms and the program knew it after $noticed ms$(if ($changed) { "; other sources than without the key: $($changed -join ' / ')" })"
   } finally {
     if (-not $change.HasExited) { $change.Kill() }
     Undo-Change

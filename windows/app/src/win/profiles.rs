@@ -75,8 +75,8 @@ fn number(layout: HKL) -> Option<Layout> {
     (!layout.0.is_null()).then_some(layout.0 as usize as Layout)
 }
 
-/// The layouts of this session. Empty when Windows does not say.
-fn loaded() -> Vec<Layout> {
+/// The layouts of this session, as they are now. Empty when Windows does not say.
+pub fn loaded() -> Vec<Layout> {
     // SAFETY: the second call gets a buffer of the length the first one asked for.
     unsafe {
         let mut layouts = vec![HKL::default(); GetKeyboardLayoutList(None).max(0) as usize];

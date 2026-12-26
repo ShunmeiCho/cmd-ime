@@ -25,6 +25,8 @@ pub trait Desktop {
     fn front(&self) -> Option<Window>;
     /// The layout of the thread that has the focus in this window.
     fn layout_in(&self, window: Window) -> Option<Layout>;
+    /// Whether Windows has this layout loaded. It unloads one with the last input source that runs on it.
+    fn has(&self, layout: Layout) -> bool;
     /// Asks a window to change its layout. Success only means that the request is on its way.
     fn ask(&self, window: Window, layout: Layout) -> Result<(), String>;
 }
@@ -196,8 +198,10 @@ impl Worker {
         desktop: &impl Desktop,
         out: &mut Vec<Output>,
     ) {
-        // Before anything else: the next letter may be on its way to the same window.
-        let front = desktop.front();
+        // Before anything else: the next letter may be on its way to the same window. A list can be older than what Windows
+        // has by now, and a request for a layout that is gone does not come to nothing: the window gets another language.
+        let is_there = desktop.has(target.layout);
+        let front = desktop.front().filter(|_| is_there);
         let asked = front.map(|window| desktop.ask(window, target.layout).map(|()| window));
         self.end("another switch came after it", out);
         let problem = match asked {
@@ -214,6 +218,10 @@ impl Worker {
                 return self.tick(now, desktop, out);
             }
             Some(Err(why)) => format!("the window in front does not take the request: {why}"),
+            None if !is_there => {
+                out.push(Output::ListSources);
+                "Windows has taken its layout away".into()
+            }
             None => "no window is in front".into(),
         };
         out.push(Output::Log(format!("switch to {}: {problem}", target.name)));

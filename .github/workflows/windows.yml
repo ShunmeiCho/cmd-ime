@@ -35,6 +35,7 @@ on:
           - open questions
           - mode written back
           - input method taken away
+          - layout unloaded
           - product
           - rehearsal of the measurement
           - measurement
@@ -859,8 +860,8 @@ jobs:
   # machines, and not so many at once that nobody else gets one. No measurement for the protocol either.
   away:
     name: Tried from outside, part ${{ matrix.part }}, machine ${{ matrix.machine }}
-    needs: lab
-    if: ${{ inputs.what == 'away from Pinyin' || inputs.what == 'single keys' || inputs.what == 'open questions' || inputs.what == 'mode written back' || inputs.what == 'input method taken away' }}
+    needs: [lab, app]
+    if: ${{ inputs.what == 'away from Pinyin' || inputs.what == 'single keys' || inputs.what == 'open questions' || inputs.what == 'mode written back' || inputs.what == 'input method taken away' || inputs.what == 'layout unloaded' }}
     runs-on: windows-latest
     strategy:
       fail-fast: false
@@ -870,7 +871,8 @@ jobs:
         part: >-
           ${{ fromJSON(inputs.what == 'open questions' && '["same", "each", "cut", "flicker", "english"]'
           || inputs.what == 'single keys' && '["keys"]' || inputs.what == 'mode written back' && '["back"]'
-          || inputs.what == 'input method taken away' && '["gone", "moment-message", "moment-Win-and-Space", "moment-keys-alone"]' || '["away"]') }}
+          || inputs.what == 'input method taken away' && '["gone", "moment-message", "moment-Win-and-Space", "moment-keys-alone"]'
+          || inputs.what == 'layout unloaded' && '["unloaded-nothing", "unloaded-message", "unloaded-late", "unloaded-program", "unloaded-exchanged"]' || '["away"]') }}
     continue-on-error: true
     timeout-minutes: 150
     env:
@@ -880,6 +882,14 @@ jobs:
     steps:
       - *checkout
       - *exe
+
+      - name: Fetch the program
+        if: ${{ inputs.what == 'layout unloaded' }}
+        uses: actions/download-artifact@v8
+        with:
+          name: winime
+          path: product
+
       - *rights
       - *editor
       - *terminal

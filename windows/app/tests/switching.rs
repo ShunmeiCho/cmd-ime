@@ -127,6 +127,25 @@ fn a_window_that_does_not_take_the_request_is_not_asked_again() {
 }
 
 #[test]
+fn a_layout_that_windows_has_unloaded_is_asked_for_by_nobody() {
+    // Pinyin was taken out of the list of Windows, and no new list has come yet. A request would leave the window in some
+    // other language, and Pinyin with nothing but letters once it is back.
+    let mut program = Program::new();
+    program.windows_unload(&[CHINESE]);
+    program.tap(RIGHT_CTRL).wait(5.0).send(Input::Switch { slot: "chinese".into(), caller: 1 });
+    assert_eq!((program.asked(), program.shown()), (vec![], vec![]));
+    assert_eq!(program.answers(), [(1, false, "Windows has taken its layout away".into())]);
+    assert_eq!(program.lists_sources(), 2, "the program is to know it at once");
+    program.tap(LEFT_CTRL).wait(1.0);
+    assert_eq!(program.asked(), [(NOTEPAD, ENGLISH)]);
+
+    // It is back before a list without it ever came.
+    program.windows_unload(&[]);
+    program.tap(RIGHT_CTRL).wait(1.0);
+    assert_eq!(program.asked(), [(NOTEPAD, ENGLISH), (NOTEPAD, CHINESE)]);
+}
+
+#[test]
 fn without_a_window_in_front_nothing_is_asked() {
     let mut program = Program::new();
     program.bring_quietly(None);

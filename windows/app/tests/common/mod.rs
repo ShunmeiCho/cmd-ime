@@ -38,6 +38,7 @@ struct Things {
     /// How long a window takes to follow a request; never when None.
     delay: Option<f64>,
     refusal: Option<String>,
+    unloaded: Vec<Layout>,
     coming: Vec<(f64, Window, Layout)>,
     asked: Vec<(Window, Layout)>,
     held: Held,
@@ -66,6 +67,10 @@ impl Desktop for Pretended {
 
     fn layout_in(&self, window: Window) -> Option<Layout> {
         self.0.borrow().layouts.iter().find(|(known, _)| *known == window).map(|(_, layout)| *layout)
+    }
+
+    fn has(&self, layout: Layout) -> bool {
+        !self.0.borrow().unloaded.contains(&layout)
     }
 
     fn ask(&self, window: Window, layout: Layout) -> Result<(), String> {
@@ -117,6 +122,10 @@ impl Program {
 
     pub fn windows_refuse(&mut self, why: &str) {
         self.desktop.0.borrow_mut().refusal = Some(why.into());
+    }
+
+    pub fn windows_unload(&mut self, layouts: &[Layout]) {
+        self.desktop.0.borrow_mut().unloaded = layouts.to_vec();
     }
 
     pub fn window_has(&mut self, window: Window, layout: Option<Layout>) {

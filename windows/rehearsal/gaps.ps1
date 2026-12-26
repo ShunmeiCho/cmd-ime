@@ -10,6 +10,8 @@
 #   back     A mode is remembered before a switch away and written back after the switch back. Is it the mode that is typed in?
 #   gone     Pinyin and Wubi have one layout number, and one of them is taken out of the list. What is the number worth then?
 #   moment-  Somebody switches with a message or with Win and Space, or only types, at the moment Wubi takes the place of Pinyin.
+#   unloaded-  Pinyin is taken out of the list, and Windows unloads the layout. What does a request for it do then, and does Pinyin
+#            still work once it is back?
 
 Add-Type -TypeDefinition @'
 using System;
@@ -34,6 +36,39 @@ namespace Lab {
     }
     public static void SetEachWindow(bool on) {
       if (!SetParameter(0x104f, 0, new IntPtr(on ? 1 : 0), 3)) throw new Win32Exception();
+    }
+
+    [DllImport("user32.dll")] static extern int GetKeyboardLayoutList(int count, [Out] IntPtr[] layouts);
+    // The layouts that are loaded, as any program can ask for them at any time.
+    public static string Loaded() {
+      var layouts = new IntPtr[64];
+      int count = GetKeyboardLayoutList(layouts.Length, layouts);
+      var names = new List<string>();
+      for (int n = 0; n < count; n++) names.Add("0x" + ((uint)layouts[n].ToInt64()).ToString("x8"));
+      return string.Join(" ", names.ToArray());
+    }
+    static Thread observer;
+    static volatile bool ends;
+    static List<string> loads;
+    // Every change of that, with its time.
+    public static void ObserveLoaded() {
+      loads = new List<string>();
+      ends = false;
+      observer = new Thread(() => {
+        string last = null;
+        while (!ends) {
+          string now = Loaded();
+          if (now != last) loads.Add(DateTime.UtcNow.ToString("o") + " " + now);
+          last = now;
+          Thread.Sleep(1);
+        }
+      });
+      observer.Start();
+    }
+    public static string[] LoadedMeanwhile() {
+      ends = true;
+      observer.Join();
+      return loads.ToArray();
     }
 
     static string Ask(IntPtr input, int command) {
@@ -518,10 +553,29 @@ function Try-Gone($way) {
   $called = try { Call-Tip $app pinyin; Tell-Tip $app } catch { "$_" }
   $again = See-Number $app message
   Keep-Row ([ordered]@{
-    cell = $script:cell; step = 'result'; program = 'lab'; way = $script:way; between = $between; left = $left; message = $message; keys = $keys; new = $new; called = $called; again = $again
+    cell = $script:cell; step = 'result'; program = 'lab'; way = $script:way; between = $between; left = $left; message = $message; by_keys = $keys; new = $new; called = $called; again = $again
     typed = "message $message, Win and Space $keys, new window $new, called $called, message again $again"
   })
   "$(if ($between) { "between $between, " })it was left with $($left.layout) $($left.named); $($script:rows[-1].typed)"
+}
+
+# Pinyin gives letters after a change. Is it so in a new window, however it is selected, and what of it ends that?
+function See-Broken($app, $row) {
+  $script:is_broken = $true
+  $row.by_keys = See-Number $app 'Win and Space'
+  $script:document = Open-Any notepad
+  try { First-Key $script:document; $row.new = See-Number $script:document message } finally { Close-Any $script:document; $script:document = $null }
+  $null = Bring $app 'to call it'
+  $row.called = try { Call-Tip $app pinyin; Tell-Tip $app } catch { "$_" }
+  $row.again = See-Number $app message
+  Get-Process ChsIME -ErrorAction Ignore | Stop-Process -Force
+  Pause-For 3000
+  $row.without_its_program = See-Number $app message
+  Get-Process ctfmon -ErrorAction Ignore | Stop-Process -Force
+  Pause-For 5000
+  $null = Bring $app 'with a new ctfmon'
+  $row.without_ctfmon = See-Number $app message
+  $row.typed += "; Win and Space $($row.by_keys), new window $($row.new), called $($row.called), message again $($row.again), its program ended $($row.without_its_program), ctfmon ended $($row.without_ctfmon)"
 }
 
 # ---- moment
@@ -563,23 +617,7 @@ function Try-Moment($way) {
   $null = Bring $app 'with Pinyin again'
   $then = See-Number $app message
   $row = [ordered]@{ cell = $script:cell; step = 'result'; program = 'lab'; way = $way; at_once = $typed; layout = $has; then = $then; had = $had; has = & $host_programs; typed = "$typed ($has), then $then" }
-  if ($then -ne 'pinyin') {
-    $script:is_broken = $true
-    $row.keys = See-Number $app 'Win and Space'
-    $script:document = Open-Any notepad
-    try { First-Key $script:document; $row.new = See-Number $script:document message } finally { Close-Any $script:document; $script:document = $null }
-    $null = Bring $app 'to call it'
-    $row.called = try { Call-Tip $app pinyin; Tell-Tip $app } catch { "$_" }
-    $row.again = See-Number $app message
-    Get-Process ChsIME -ErrorAction Ignore | Stop-Process -Force
-    Pause-For 3000
-    $row.without_its_program = See-Number $app message
-    Get-Process ctfmon -ErrorAction Ignore | Stop-Process -Force
-    Pause-For 5000
-    $null = Bring $app 'with a new ctfmon'
-    $row.without_ctfmon = See-Number $app message
-    $row.typed += "; Win and Space $($row.keys), new window $($row.new), called $($row.called), message again $($row.again), its program ended $($row.without_its_program), ctfmon ended $($row.without_ctfmon)"
-  }
+  if ($then -ne 'pinyin') { See-Broken $app $row }
   Keep-Row $row
   $row.typed
 }
@@ -604,6 +642,83 @@ function Measure-Moment {
     if ($script:caller) { $script:caller.StandardInput.WriteLine('quit') }
   }
   $script:rows | Group-Object way, then, at_once -CaseSensitive | ForEach-Object { "$($_.Count) x $($_.Name)" }
+}
+
+# ---- unloaded
+
+# Pinyin is taken out of the list of the person, or Wubi takes its place, and so many milliseconds after the first sign of that
+# somebody asks for the layout of Pinyin and types. Then Pinyin comes back. "Nothing" only types, so it says what the change does
+# alone. "Program" and "exchanged" have the program there and tap right Ctrl; the others send its message themselves.
+function Try-Unloaded($way, $delay) {
+  $app = $script:watched = $script:elsewhere
+  $null = Bring $app 'to begin with'
+  $null = Send-To $app pinyin
+  $null = Send-To $app us
+  $steps = Get-Script 'tap' right 80
+  $letters = $steps[2..($steps.Count - 1)] | ForEach-Object { , (($_[0] - 60), $_[1]) }
+  $before = Read-App $app
+  $change = Start-Change $(if ($way -eq 'exchanged') { 'exchanged' } else { 'removed' })
+  try {
+    Need-Front $app 'the change'
+    [Lab.Moments]::Begin($places)
+    [Lab.Gaps]::ObserveLoaded()
+    try {
+      $null = $sign.Set()
+      if (-not [Lab.Moments]::Any.WaitOne(15000)) { throw 'nothing changed' }
+      $moment = Read-Time ([Lab.Moments]::Seen[0])
+      if ($delay) { Pause-For $delay }
+      $at = [Math]::Round(([DateTime]::UtcNow - $moment).TotalMilliseconds)
+      $had = [Lab.Gaps]::Loaded()
+      if ($way -in 'program', 'exchanged') { Play $steps } else {
+        if ($way -ne 'nothing') { Post-To $app pinyin }
+        Play $letters
+      }
+      End-Change $change
+      Pause-For 3000
+    } finally {
+      $seen = [Lab.Moments]::End()
+      $loaded = [Lab.Gaps]::LoadedMeanwhile()
+    }
+    $after = Read-App $app
+    $typed = if ($null -ne $after -and $after.StartsWith($before, [StringComparison]::Ordinal)) { $after.Substring($before.Length) } else { "another text: $after" }
+    $has = (Outside $app.top).layout
+  } finally { if (-not $change.HasExited) { $change.Kill() } }
+  Put-Back
+  Pause-For 5000
+  $null = Bring $app 'with Pinyin again'
+  $then = See-Number $app message
+  $was_there = $had -like '*0x08040804*'
+  $row = [ordered]@{
+    cell = $script:cell; step = 'result'; program = 'lab'; way = $way; delay = $delay; at = $at; was_loaded = $was_there; at_once = $typed; layout = $has; then = $then
+    places = $seen; loaded = $loaded; typed = "after $at ms, $(if ($was_there) { 'still loaded' } else { 'unloaded' }): '$typed' ($has), then $then"
+  }
+  if ($then -ne 'pinyin') { See-Broken $app $row }
+  Keep-Row $row
+  $row.typed
+}
+
+function Measure-Unloaded {
+  $script:caller, $script:writer, $script:program, $script:rows, $script:document, $script:is_broken = $null, $null, '', @(), $null, $false
+  $script:folder = "$PWD\product"
+  $changes.exchanged = '$tips = ($list | Where-Object LanguageTag -like ''zh-Hans*'').InputMethodTips; $tips.Clear(); $tips.Add(''' + $tips.wubi + ''')'
+  $way = $Part -replace '^unloaded-'
+  $has_program = $way -in 'program', 'exchanged'
+  Measure-It 'the program that opens the others' { $script:program = Build-Caller; 'built' }
+  Open-Other
+  try {
+    Measure-It 'Pinyin to begin with' { $null = Bring $script:elsewhere 'to begin with'; Begin-Chinese $script:elsewhere; 'types Chinese' }
+    if ($has_program) { Measure-It 'the program starts' { "process $(Start-Product), $((Get-FileHash "$script:folder\winime.exe").Hash.ToLower())" } }
+    # Once it is broken whatever follows would say nothing about its own time.
+    $delays = if ($way -eq 'late') { @(3000) * 12 } else { @(0, 60, 90, 120, 150, 200) * 2 }
+    for ($round = 1; $round -le 12 -and -not $script:is_broken; $round++) { $script:way = $way; Measure-It "$way, $round" { Try-Unloaded $way $delays[$round - 1] } }
+    if ($has_program) { Measure-It 'the program ends' { Stop-Product } }
+  } finally {
+    Copy-Item $log_file "$Out/log.txt" -ErrorAction Ignore
+    Measure-It 'a keyboard layout at the end' { $null = Bring $script:elsewhere end; $null = Send-To $script:elsewhere us; 'selected' }
+    Close-Other
+    if ($script:caller) { $script:caller.StandardInput.WriteLine('quit') }
+  }
+  $script:rows | Group-Object way, was_loaded, at_once, layout, then -CaseSensitive | ForEach-Object { "$($_.Count) x $($_.Name)" }
 }
 
 # ---- all of them

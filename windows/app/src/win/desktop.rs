@@ -7,6 +7,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
     WM_INPUTLANGCHANGEREQUEST,
 };
 
+use super::profiles;
 use crate::keys::Held;
 use crate::sources::Layout;
 use crate::worker::{Desktop, Window};
@@ -20,6 +21,10 @@ impl Desktop for Screen {
 
     fn layout_in(&self, window: Window) -> Option<Layout> {
         layout_in(window)
+    }
+
+    fn has(&self, layout: Layout) -> bool {
+        profiles::loaded().contains(&layout)
     }
 
     fn ask(&self, window: Window, layout: Layout) -> Result<(), String> {
