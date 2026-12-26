@@ -1,0 +1,12 @@
+diff --git a/Sources/KeyboardSwitcherCore/InputSourceSwitcher.swift b/Sources/KeyboardSwitcherCore/InputSourceSwitcher.swift
+--- a/Sources/KeyboardSwitcherCore/InputSourceSwitcher.swift
++++ b/Sources/KeyboardSwitcherCore/InputSourceSwitcher.swift
+@@ -102,7 +102,7 @@
+         if scan.fallbackReason == nil {
+             self.scan = scan
+         }
+-        updateConfig(config)
++        self.config = config
+     }
+ 
+     func listenerWillStart() {

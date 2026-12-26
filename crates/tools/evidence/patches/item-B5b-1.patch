@@ -1,0 +1,18 @@
+diff --git a/crates/cmdime-core/src/memory.rs b/crates/cmdime-core/src/memory.rs
+index e1e539d..5e4db17 100644
+--- a/crates/cmdime-core/src/memory.rs
++++ b/crates/cmdime-core/src/memory.rs
+@@ -791,11 +791,8 @@ impl Tracker {
+     /// What an app gets as it comes to the front. One without a rule, memory or default slot has no
+     /// target of its own, so nothing would undo what a launcher panel switched to: it gets the
+     /// source from before the panel. Keep as is is left alone here too.
+-    fn own_target(&self, app: &str, before_panel: Option<String>) -> ActivationTarget {
+-        match (self.settings.target(app, text::entry(&self.remembered, app).map(String::as_str)), before_panel) {
+-            (ActivationTarget::None, Some(source)) if !self.settings.leaves_source_alone(app) => ActivationTarget::Source(source),
+-            (own, _) => own,
+-        }
++    fn own_target(&self, app: &str, _before_panel: Option<String>) -> ActivationTarget {
++        self.settings.target(app, text::entry(&self.remembered, app).map(String::as_str))
+     }
+ 
+     pub fn forget(&mut self, app: &str) {

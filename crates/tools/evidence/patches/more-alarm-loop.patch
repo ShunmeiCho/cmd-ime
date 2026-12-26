@@ -1,0 +1,13 @@
+diff --git a/Sources/KeyboardSwitcherCore/TapLoop.swift b/Sources/KeyboardSwitcherCore/TapLoop.swift
+index 272121d..5cf4607 100644
+--- a/Sources/KeyboardSwitcherCore/TapLoop.swift
++++ b/Sources/KeyboardSwitcherCore/TapLoop.swift
+@@ -63,7 +63,7 @@ final class TapLoop: @unchecked Sendable {
+     final class Alarm: @unchecked Sendable {
+         /// Kept because the timer is not: it only points at its run loop, and taking it off one that is just
+         /// going away with its thread is a crash.
+-        private let loop: TapLoop
++        private weak var loop: TapLoop?
+         private let timer: CFRunLoopTimer
+         private static let never = Date.distantFuture.timeIntervalSinceReferenceDate
+ 

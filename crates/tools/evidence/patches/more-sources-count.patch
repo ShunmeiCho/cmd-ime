@@ -1,0 +1,12 @@
+diff --git a/Sources/KeyboardSwitcherCore/InputSourceSwitcher.swift b/Sources/KeyboardSwitcherCore/InputSourceSwitcher.swift
+--- a/Sources/KeyboardSwitcherCore/InputSourceSwitcher.swift
++++ b/Sources/KeyboardSwitcherCore/InputSourceSwitcher.swift
+@@ -288,7 +288,7 @@
+         }
+         if resolvedSources[role] == nil {
+             refreshResolvedSources()
+-        } else if resolvedSources[role]?.id != config.preference(for: role).preferredIDs.first {
++        } else {
+             // A fallback is provisional: the preferred source may have appeared
+             // since the last scan. Re-match only this slot; first-ID hits stay fast.
+             do {

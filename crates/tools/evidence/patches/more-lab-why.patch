@@ -1,0 +1,11 @@
+diff --git a/Sources/KeyboardSwitcherCore/LabAttempt.swift b/Sources/KeyboardSwitcherCore/LabAttempt.swift
+--- a/Sources/KeyboardSwitcherCore/LabAttempt.swift
++++ b/Sources/KeyboardSwitcherCore/LabAttempt.swift
+@@ -314,7 +314,6 @@
+             try line(LabRunLine(report: self, stopped: nil))
+         } catch {
+             // What went wrong after the core failed may have come of that.
+-            let error = CoreFault.first ?? error
+             let why = switch error {
+             case let stop as LabStop: stop.message(client: client)
+             // The fault's own words are for the app.

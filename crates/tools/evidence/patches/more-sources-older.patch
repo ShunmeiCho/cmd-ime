@@ -1,0 +1,14 @@
+diff --git a/Sources/KeyboardSwitcherCore/InputSourceSwitcher.swift b/Sources/KeyboardSwitcherCore/InputSourceSwitcher.swift
+--- a/Sources/KeyboardSwitcherCore/InputSourceSwitcher.swift
++++ b/Sources/KeyboardSwitcherCore/InputSourceSwitcher.swift
+@@ -100,7 +100,9 @@
+     /// the next one. A scan that failed and fell back on what this process lists replaces nothing.
+     public func updateConfig(_ config: SwitcherConfig, scan: InputSourceRefreshResult) {
+         if scan.fallbackReason == nil {
+-            self.scan = scan
++            self.scan = InputSourceRefreshResult(
++                sources: self.scan?.sources ?? scan.sources, listedBefore: scan.listedBefore, fallbackReason: nil
++            )
+         }
+         updateConfig(config)
+     }

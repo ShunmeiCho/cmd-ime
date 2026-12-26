@@ -72,3 +72,330 @@ jobs:
 
       - name: App tests
         run: swift test
+
+  # Side branch only, from here on: every step of the change on its own, and a trial of the evidence.
+  step:
+    runs-on: macos-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        rev: [a20b1ad10b447b5b7c2a878c259300c5d5adfca6]
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v6
+        with:
+          fetch-depth: 0
+
+      - name: Toolchains
+        run: |
+          rustup toolchain install stable --profile minimal --target aarch64-apple-darwin
+          rustup default stable
+          swift --version
+
+      - name: Build
+        run: |
+          git worktree add --detach "$RUNNER_TEMP/step" ${{ matrix.rev }}
+          cd "$RUNNER_TEMP/step"
+          script/build_rust_core.sh
+          swift build --build-tests 2>&1 | grep -E "error|warning: (var|imm|unused|value)|Compiling|Build complete" | tail -40
+          swift build --build-tests
+
+      - name: Test
+        run: |
+          cd "$RUNNER_TEMP/step"
+          swift test > log.txt 2>&1 || true
+          grep -E "error:|Executed [0-9]+ tests|Test run with|recorded an issue|fatal" log.txt | cut -c1-300 | sort | uniq | head -80
+
+  proof:
+    runs-on: macos-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        only: ["^item-B", "^item-[CET]", "^(area-|item-L)", "^more-[a-f]", "^more-[g-l]", "^more-[m-r]", "^more-sc", "^more-so", "^more-(s[^co]|[t-z])"]
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v6
+        with:
+          fetch-depth: 0
+
+      - name: Toolchains
+        run: |
+          rustup toolchain install stable --profile minimal --target aarch64-apple-darwin
+          rustup default stable
+          swift --version
+
+      - name: Before, with, undone
+        run: /usr/bin/python3 crates/tools/evidence/evidence.py items --repo . --commit 913e3c4af76753ab4d1a7f25caca89585d3debce --work "$RUNNER_TEMP/work" --out "$RUNNER_TEMP/out" --only "${{ matrix.only }}"
+
+  rest:
+    runs-on: macos-latest
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v6
+        with:
+          fetch-depth: 0
+
+      - name: Toolchains
+        run: |
+          rustup toolchain install stable --profile minimal --target aarch64-apple-darwin
+          rustup default stable
+          swift --version
+
+      - name: Whole run
+        if: ${{ !cancelled() }}
+        run: /usr/bin/python3 crates/tools/evidence/evidence.py full --repo . --commit 913e3c4af76753ab4d1a7f25caca89585d3debce --work "$RUNNER_TEMP/work" --out "$RUNNER_TEMP/out"
+
+      - name: Thread sanitizer
+        if: ${{ !cancelled() }}
+        run: /usr/bin/python3 crates/tools/evidence/evidence.py tsan --repo . --commit 913e3c4af76753ab4d1a7f25caca89585d3debce --work "$RUNNER_TEMP/work" --out "$RUNNER_TEMP/out"
+
+      - name: Old build reads new settings
+        if: ${{ !cancelled() }}
+        run: /usr/bin/python3 crates/tools/evidence/evidence.py reads --repo . --commit 913e3c4af76753ab4d1a7f25caca89585d3debce --work "$RUNNER_TEMP/work" --out "$RUNNER_TEMP/out" --old 4dd4035
+
+      - name: The child the lab starts says that it selected
+        if: ${{ !cancelled() }}
+        run: |
+          cd "$RUNNER_TEMP/work/with-913e3c4a"
+          script/build_rust_core.sh && swift build --product keyboardctl
+          ctl="$(swift build --show-bin-path)/keyboardctl"
+          "$ctl" --config "$RUNNER_TEMP/none/config.json" source
+          id="$("$ctl" --config "$RUNNER_TEMP/none/config.json" source)"
+          # The source in use, so that nothing changes and no key is sent.
+          "$ctl" --config "$RUNNER_TEMP/none/config.json" source select "$id" --json
+          "$ctl" --config "$RUNNER_TEMP/none/config.json" lab-child "$id" > "$RUNNER_TEMP/said.txt"
+          test ! -s "$RUNNER_TEMP/said.txt" && echo "the lab goes on, and nothing of the child's was printed"
+
+  clean:
+    runs-on: macos-latest
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v6
+        with:
+          fetch-depth: 0
+
+      - name: Toolchains
+        run: |
+          rustup toolchain install stable --profile minimal --target aarch64-apple-darwin
+          rustup default stable
+          swift --version
+
+      - name: New clone, as crates/BUILDING.md says
+        run: |
+          git branch trial 913e3c4af76753ab4d1a7f25caca89585d3debce
+          /usr/bin/python3 crates/tools/evidence/evidence.py clean --repo . --commit 913e3c4af76753ab4d1a7f25caca89585d3debce --work "$RUNNER_TEMP/work" --out "$RUNNER_TEMP/out" --from "$PWD" --branch trial
+
+  stall:
+    runs-on: macos-latest
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v6
+        with:
+          fetch-depth: 0
+
+      - name: Toolchains
+        run: |
+          rustup toolchain install stable --profile minimal --target aarch64-apple-darwin
+          rustup default stable
+          swift --version
+
+      - name: Old and new
+        run: |
+          git worktree add --detach "$RUNNER_TEMP/new" 913e3c4af76753ab4d1a7f25caca89585d3debce
+          git worktree add --detach "$RUNNER_TEMP/old" 4dd4035
+          cp crates/tap-stall/TapStallTests.swift "$RUNNER_TEMP/new/Tests/KeyboardSwitcherCoreTests/"
+          cp crates/tools/evidence/TapStallTests-old.swift "$RUNNER_TEMP/old/Tests/KeyboardSwitcherCoreTests/TapStallTests.swift"
+          (cd "$RUNNER_TEMP/new" && script/build_rust_core.sh)
+          for i in 1 2 3; do for t in old new; do echo "== $t $i"; (cd "$RUNNER_TEMP/$t" && swift test --filter TapStall 2>&1 | grep -E "error:|^stall-check|^tap-stall|Executed 1" | cut -c1-600); done; done
+
+      - name: The rules of 0.18.4 and a letter held across an unseen release
+        if: ${{ !cancelled() }}
+        run: |
+          git worktree add --detach "$RUNNER_TEMP/base" 95edfae
+          cp crates/tools/evidence/OldReleaseTests.swift "$RUNNER_TEMP/base/Tests/KeyboardSwitcherCoreTests/"
+          swift test --package-path "$RUNNER_TEMP/base" --filter OldReleaseTests
+
+      - name: A listener let go while it runs, before and after
+        if: ${{ !cancelled() }}
+        run: /bin/bash crates/tools/evidence/let_go.sh . caa3de88eecf477a44868e668a9ef819bf22b2c5 913e3c4af76753ab4d1a7f25caca89585d3debce "$RUNNER_TEMP/let-go"
+
+      - name: Two answers that are no settings, before and after
+        if: ${{ !cancelled() }}
+        run: |
+          mkdir "$RUNNER_TEMP/tools" && cp crates/tools/*.py "$RUNNER_TEMP/tools/"
+          python3 "$RUNNER_TEMP/tools/test_tools.py"
+          git show caa3de88eecf477a44868e668a9ef819bf22b2c5:crates/tools/old_reads_new.py > "$RUNNER_TEMP/tools/old_reads_new.py"
+          if python3 "$RUNNER_TEMP/tools/test_tools.py"; then echo "the script before passes"; exit 1; fi
+
+      - name: Listeners made and let go of many times over
+        if: ${{ !cancelled() }}
+        run: |
+          git worktree add --detach "$RUNNER_TEMP/churn" 913e3c4af76753ab4d1a7f25caca89585d3debce
+          cp crates/tools/evidence/ListenerChurnTests.swift "$RUNNER_TEMP/churn/Tests/KeyboardSwitcherCoreTests/"
+          "$RUNNER_TEMP/churn/script/build_rust_core.sh"
+          swift test --package-path "$RUNNER_TEMP/churn" --filter ListenerChurnTests
+
+      - name: The command line says and does the same
+        if: ${{ !cancelled() }}
+        run: /usr/bin/python3 crates/tools/evidence/evidence.py same --repo . --commit 913e3c4af76753ab4d1a7f25caca89585d3debce --old 95edfae --work "$RUNNER_TEMP/work" --out "$RUNNER_TEMP/out" --writes
+
+      - name: What it takes to list the input sources once more
+        if: ${{ !cancelled() }}
+        run: |
+          cp crates/tools/evidence/ListTimeTests.swift "$RUNNER_TEMP/new/Tests/KeyboardSwitcherCoreTests/"
+          sysctl -n hw.model machdep.cpu.brand_string
+          sw_vers
+          for i in 1 2 3; do (cd "$RUNNER_TEMP/new" && swift test --filter ListTimeTests 2>&1 | grep -E "error:|^list-time|Executed 1" | cut -c1-300); done
+          rm "$RUNNER_TEMP/new/Tests/KeyboardSwitcherCoreTests/ListTimeTests.swift"
+
+      - name: What a press takes after a scan, before and after
+        if: ${{ !cancelled() }}
+        run: |
+          git worktree add --detach "$RUNNER_TEMP/kept" b04d820a9b174aca73e5c791fc863910c8c68363
+          for t in kept new; do
+            cp crates/tools/evidence/PressTimeTests.swift "$RUNNER_TEMP/$t/Tests/KeyboardSwitcherCoreTests/"
+            (cd "$RUNNER_TEMP/$t" && script/build_rust_core.sh && swift build --build-tests 2>&1 | grep -E "error|Build complete")
+          done
+          for i in 1 2 3; do for t in kept new; do echo "== $t $i"; (cd "$RUNNER_TEMP/$t" && swift test --skip-build --filter PressTimeTests 2>&1 | grep -E "error:|^press-time|Executed 1" | cut -c1-300); done; done
+          rm "$RUNNER_TEMP/new/Tests/KeyboardSwitcherCoreTests/PressTimeTests.swift"
+
+      - name: What one call costs
+        if: ${{ !cancelled() }}
+        run: |
+          set -o pipefail
+          for t in old new; do
+            cp crates/tools/evidence/CallCostTests.swift "$RUNNER_TEMP/$t/Tests/KeyboardSwitcherCoreTests/"
+            (cd "$RUNNER_TEMP/$t" && swift build -c release -Xswiftc -enable-testing --build-tests 2>&1 | grep -E "error|Build complete")
+          done
+          for i in 1 2; do for t in old new; do echo "== $t $i"; (cd "$RUNNER_TEMP/$t" && swift test -c release -Xswiftc -enable-testing --filter CallCost 2>&1 | grep -E "error:|^call-cost|Executed 1" | cut -c1-300); done; done
+
+  faults:
+    runs-on: macos-latest
+    timeout-minutes: 90
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v6
+        with:
+          fetch-depth: 0
+
+      - name: Toolchains
+        run: |
+          rustup toolchain install stable --profile minimal --target aarch64-apple-darwin
+          rustup default stable
+          rustc --version
+          swift --version
+
+      - name: The core panics, before and after
+        run: |
+          git worktree prune
+          /usr/bin/python3 crates/tools/evidence/core_fault.py --repo . --old 8f2ea17449aa642aff41e905d6b6992a2c6392c4 --commit 913e3c4af76753ab4d1a7f25caca89585d3debce --work "$RUNNER_TEMP/work" --out "$RUNNER_TEMP/out"
+
+  script:
+    runs-on: macos-latest
+    timeout-minutes: 30
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v6
+        with:
+          fetch-depth: 0
+
+      - name: Toolchains
+        run: |
+          rustup toolchain install stable --profile minimal --target aarch64-apple-darwin
+          rustup default stable
+          rustc --version
+          swift --version
+
+      - name: What the build script deletes, after
+        run: |
+          /bin/bash --version | head -1
+          cargo test --locked -p cmdime-ffi --test build_script
+
+      - name: What the two scripts before it leave undone
+        run: |
+          for old in 8f2ea17449aa642aff41e905d6b6992a2c6392c4 7f45b55997e6f2659c73a41110e8ad1f667f151b ea3de3ee0cbbb34f8c1eb1b1e87b44fbac939a7b a216540b0667145ac8df12a4870cefdb07388ed8 773e35c406534439d034ed35ee0a21d7627f1b76; do
+            git show "$old:script/build_rust_core.sh" > script/build_rust_core.sh
+            if cargo test --locked -p cmdime-ffi --test build_script; then echo "the script of $old passes"; exit 1; fi
+          done
+          git show 913e3c4af76753ab4d1a7f25caca89585d3debce:script/build_rust_core.sh > script/build_rust_core.sh
+          git diff --exit-code
+
+      - name: A package with an older core in it
+        if: ${{ !cancelled() }}
+        run: |
+          set -x
+          export CODESIGN_IDENTITY=- CMDIME_ALLOW_UNNOTARIZED=1 CMDIME_SKIP_NOTARIZE=1
+          git worktree add --detach "$RUNNER_TEMP/linked" 913e3c4af76753ab4d1a7f25caca89585d3debce
+          cd "$RUNNER_TEMP/linked"
+          ./script/package_app.sh > package.log 2>&1 || { tail -40 package.log; exit 1; }
+          grep cmdime-core-build package.log
+          app=dist/release/CmdIME.app/Contents/MacOS
+          script/check_linked_core.sh "$app/CmdIME" "$app/keyboardctl"
+          mkdir ../older && cp "$app/CmdIME" "$app/keyboardctl" ../older/
+          # The next package has another core, and a build script that removes nothing. Nothing else is built between the
+          # two. SwiftPM links again or it does not: an older core comes out in neither case.
+          sed -i '' -e '/^    rm -rf /d' script/build_rust_core.sh
+          echo '// Another core.' >> crates/cmdime-core/src/lib.rs
+          if ./script/package_app.sh > package.log 2>&1; then
+            echo "SwiftPM linked again"
+            script/check_linked_core.sh "$app/CmdIME" "$app/keyboardctl"
+          else
+            tail -3 package.log
+            grep -q "does not have this build of the core in it" package.log
+            echo "SwiftPM left the older core, and no package came out"
+          fi
+          for program in CmdIME keyboardctl; do
+            if script/check_linked_core.sh "../older/$program"; then echo "$program passes with the core of before"; exit 1; fi
+          done
+          # A swift that leaves one older program behind after each build. The script has to stop before it signs.
+          real="$(command -v swift)" bin="$(swift build -c release --show-bin-path)"
+          for program in CmdIME keyboardctl; do
+            mkdir "../swift-$program"
+            printf '%s\n' '#!/bin/bash' "'$real' \"\$@\" || exit" "case \" \$* \" in *' --product '*) cp '$PWD/../older/$program' '$bin/' ;; esac" > "../swift-$program/swift"
+            chmod +x "../swift-$program/swift"
+            cat "../swift-$program/swift"
+            if PATH="$PWD/../swift-$program:$PATH" ./script/package_app.sh > package.log 2>&1; then echo "a package came out with an older $program"; exit 1; fi
+            tail -3 package.log
+            grep "$program does not have this build of the core in it" package.log
+            if grep -q "replacing existing signature\|signed" package.log; then echo "it was signed"; exit 1; fi
+            ls dist
+            if ls dist/CmdIME-*.zip; then echo "a zip came out"; exit 1; fi
+          done
+          # What the message says to do is enough.
+          rm -f "$bin/CmdIME" "$bin/keyboardctl"
+          ./script/package_app.sh > package.log 2>&1 || { tail -40 package.log; exit 1; }
+          script/check_linked_core.sh "$app/CmdIME" "$app/keyboardctl"
+
+      - name: What counts as a test that failed
+        if: ${{ !cancelled() }}
+        run: /usr/bin/python3 crates/tools/evidence/evidence_test.py
+
+  calls:
+    runs-on: macos-latest
+    timeout-minutes: 45
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v6
+        with:
+          fetch-depth: 0
+
+      - name: Toolchains
+        run: |
+          rustup toolchain install stable --profile minimal --target aarch64-apple-darwin
+          rustup default stable
+          rustc --version
+          swift --version
+
+      - name: What a call and an action cost
+        run: |
+          python3 crates/tools/evidence/calls.py --repo . --old 4dd4035ff3d4b113dc104ce5cad8ec3ed8c0b189 \
+            --commit 913e3c4af76753ab4d1a7f25caca89585d3debce --base 95edfae89a3c09a8cfa42c57e24ddaceff996fe1 \
+            --work "$RUNNER_TEMP/calls" --out "$RUNNER_TEMP/out" --clean 3 --most 5

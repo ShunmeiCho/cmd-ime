@@ -1,0 +1,11 @@
+diff --git a/Sources/KeyboardSwitcherCore/EventTapMonitor.swift b/Sources/KeyboardSwitcherCore/EventTapMonitor.swift
+--- a/Sources/KeyboardSwitcherCore/EventTapMonitor.swift
++++ b/Sources/KeyboardSwitcherCore/EventTapMonitor.swift
+@@ -375,7 +375,6 @@
+         case .scrollWheel:
+             guard Self.isScrolling(event) else { return }
+             // A scroll does not move the caret, so auto space waits on.
+-            carryOut { arbiter.pointerUsed(isClick: false) }
+         default:
+             carryOut { arbiter.pointerUsed(isClick: true) }
+         }

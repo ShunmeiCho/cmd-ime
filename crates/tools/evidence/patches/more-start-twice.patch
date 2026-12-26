@@ -1,0 +1,14 @@
+diff --git a/Sources/KeyboardSwitcherCore/EventTapMonitor.swift b/Sources/KeyboardSwitcherCore/EventTapMonitor.swift
+index 9172ab2..bc19161 100644
+--- a/Sources/KeyboardSwitcherCore/EventTapMonitor.swift
++++ b/Sources/KeyboardSwitcherCore/EventTapMonitor.swift
+@@ -107,9 +107,6 @@ public final class EventTapMonitor: @unchecked Sendable {
+     }
+ 
+     public func start() throws {
+-        guard !isRunning else {
+-            return
+-        }
+         guard access.isPermitted() else {
+             throw EventTapError.missingPermissions
+         }

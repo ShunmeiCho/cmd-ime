@@ -1,0 +1,17 @@
+diff --git a/Sources/KeyboardSwitcherCore/LabAttempt.swift b/Sources/KeyboardSwitcherCore/LabAttempt.swift
+--- a/Sources/KeyboardSwitcherCore/LabAttempt.swift
++++ b/Sources/KeyboardSwitcherCore/LabAttempt.swift
+@@ -332,10 +332,10 @@
+     /// Goes through the slots in turn. One that no installed source stands for is left out.
+     public mutating func measure(_ slots: [SwitchSlot], in session: LabSession) throws {
+         for slot in slots {
+-            let result = try session.run(slot) { attempt, record in
+-                try line(LabAttemptLine(slot: slot, record: record, attempt: attempt, client: client, macOS: macOS))
++            guard let result = try session.run(slot) else { continue }
++            for (index, record) in result.records.enumerated() {
++                try line(LabAttemptLine(slot: slot, record: record, attempt: index + 1, client: client, macOS: macOS))
+             }
+-            guard let result else { continue }
+             try line(LabSlotLine(result))
+             results.append(result)
+         }

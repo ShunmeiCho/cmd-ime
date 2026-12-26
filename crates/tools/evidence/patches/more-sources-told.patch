@@ -1,0 +1,11 @@
+diff --git a/Sources/KeyboardSwitcherCore/InputSourceSwitcher.swift b/Sources/KeyboardSwitcherCore/InputSourceSwitcher.swift
+--- a/Sources/KeyboardSwitcherCore/InputSourceSwitcher.swift
++++ b/Sources/KeyboardSwitcherCore/InputSourceSwitcher.swift
+@@ -106,7 +106,6 @@
+     }
+ 
+     func listenerWillStart() {
+-        refreshResolvedSources()
+     }
+ 
+     /// What this process lists now, less what the last scan found gone. A long-running process can keep listing
