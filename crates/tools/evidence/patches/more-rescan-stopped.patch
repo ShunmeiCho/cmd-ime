@@ -1,0 +1,12 @@
+diff --git a/Sources/KeyboardSwitcherCore/InputSourceScans.swift b/Sources/KeyboardSwitcherCore/InputSourceScans.swift
+--- a/Sources/KeyboardSwitcherCore/InputSourceScans.swift
++++ b/Sources/KeyboardSwitcherCore/InputSourceScans.swift
+@@ -159,7 +159,7 @@
+             await pause(wait)
+             request.isWaiting = false
+             // A later request is scanned for again itself.
+-            guard run == self.run, request === open.last else { return }
++            guard request === open.last else { return }
+             lastNumber += 1
+             request.number = lastNumber
+             request.problem = nil

@@ -1,0 +1,13 @@
+diff --git a/Sources/KeyboardSwitcherCore/InputSourceSwitcher.swift b/Sources/KeyboardSwitcherCore/InputSourceSwitcher.swift
+index 53d51e2..04acf2c 100644
+--- a/Sources/KeyboardSwitcherCore/InputSourceSwitcher.swift
++++ b/Sources/KeyboardSwitcherCore/InputSourceSwitcher.swift
+@@ -252,7 +252,7 @@ public final class InputSourceSwitcher: @unchecked Sendable {
+         let currentID = (try? inputSources.currentInputSource())?.id
+         var current: InputRole?
+         if let sources = try? currentSources() {
+-            current = try InputSourceMatcher.slot(ofSelectedSourceID: currentID, sources: sources, config: config)
++            current = InputSourceMatcher.slotID(forSelectedSourceID: currentID, sources: sources, config: config)
+         }
+         return .slot(try ToggleDecision.decided(first: first, second: second, current: current, recentSlots: recentSlots))
+     }

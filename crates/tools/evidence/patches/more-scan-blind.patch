@@ -1,0 +1,12 @@
+diff --git a/Sources/KeyboardSwitcherCore/InputSourceService.swift b/Sources/KeyboardSwitcherCore/InputSourceService.swift
+--- a/Sources/KeyboardSwitcherCore/InputSourceService.swift
++++ b/Sources/KeyboardSwitcherCore/InputSourceService.swift
+@@ -342,7 +342,7 @@
+     public func refreshedInputSources(using executableURL: URL?) async throws -> InputSourceRefreshResult {
+         try Task.checkCancellation()
+         // Before the scan, not after it: a source that is added while the scan runs may be in neither list.
+-        let listedBefore = (try? listInputSources()).map { Set($0.map(\.id)) }
++        let listedBefore = Set(((try? listInputSources()) ?? []).map(\.id))
+         do {
+             guard let executableURL else {
+                 throw MacInputSourceService.FreshScanError.helperUnavailable

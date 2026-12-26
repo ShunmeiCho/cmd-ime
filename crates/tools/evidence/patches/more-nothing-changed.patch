@@ -1,0 +1,13 @@
+diff --git a/Sources/keyboardctl/main.swift b/Sources/keyboardctl/main.swift
+index df7efd0..8ea6386 100644
+--- a/Sources/keyboardctl/main.swift
++++ b/Sources/keyboardctl/main.swift
+@@ -833,7 +833,7 @@ do {
+     if let fault = CoreFault.first { throw fault }
+ } catch {
+     // After a fault of the core whatever else went wrong may come from that. The fault's own words are for the app.
+-    let internalError = CoreFault.first.map { "CmdIME ran into an internal error (\($0.cause)). \(command.effect.sentence)" }
++    let internalError = CoreFault.first.map { "CmdIME ran into an internal error (\($0.cause)). Nothing was changed." }
+     fputs("error: \(internalError ?? error.localizedDescription)\n", stderr)
+     exit(1)
+ }

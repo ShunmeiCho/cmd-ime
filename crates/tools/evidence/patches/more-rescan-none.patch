@@ -1,0 +1,14 @@
+diff --git a/Sources/KeyboardSwitcherCore/InputSourceScans.swift b/Sources/KeyboardSwitcherCore/InputSourceScans.swift
+--- a/Sources/KeyboardSwitcherCore/InputSourceScans.swift
++++ b/Sources/KeyboardSwitcherCore/InputSourceScans.swift
+@@ -84,9 +84,7 @@
+     /// Whatever the last scan found, a source may have come or gone in the pause. Keys do not wait for this one.
+     private func listenerChanged(isRunning: Bool) {
+         guard isRunning else { return run = nil }
+-        let request = ask()
+-        run = request.number
+-        Task { await scan(for: request) }
++        run = lastNumber
+     }
+ 
+     private func ask() -> Request {

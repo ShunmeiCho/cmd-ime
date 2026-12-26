@@ -1,0 +1,12 @@
+diff --git a/Sources/KeyboardSwitcherCore/EventTapMonitor.swift b/Sources/KeyboardSwitcherCore/EventTapMonitor.swift
+--- a/Sources/KeyboardSwitcherCore/EventTapMonitor.swift
++++ b/Sources/KeyboardSwitcherCore/EventTapMonitor.swift
+@@ -125,7 +125,7 @@
+         }
+         let clicks = access.makeTap(Self.pointerEvents, true) { [weak self] type, event in
+             self?.handlePointer(type, event)
+-            return Unmanaged.passUnretained(event)
++            return event.copy().map { Unmanaged.passRetained($0) }
+         }
+         guard let keys, let clicks else {
+             keys?.remove()

@@ -1,0 +1,11 @@
+diff --git a/Sources/KeyboardSwitcherCore/InputSourceSwitcher.swift b/Sources/KeyboardSwitcherCore/InputSourceSwitcher.swift
+--- a/Sources/KeyboardSwitcherCore/InputSourceSwitcher.swift
++++ b/Sources/KeyboardSwitcherCore/InputSourceSwitcher.swift
+@@ -257,7 +257,6 @@
+             return
+         }
+         let resolved = resolvedSource(for: target)
+-        if case .slot(let slot) = target { tellWhatWasLeftOut(of: slot, for: resolved) }
+         guard let source = resolved else {
+             fail(current, CoreLocalization.text("No input method matched this switch slot."))
+             return

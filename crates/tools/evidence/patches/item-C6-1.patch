@@ -1,0 +1,21 @@
+diff --git a/Sources/KeyboardSwitcherCore/FileChangeSource.swift b/Sources/KeyboardSwitcherCore/FileChangeSource.swift
+index e3e82d7..3656587 100644
+--- a/Sources/KeyboardSwitcherCore/FileChangeSource.swift
++++ b/Sources/KeyboardSwitcherCore/FileChangeSource.swift
+@@ -54,7 +54,7 @@ public final class FileChangeSource {
+         }
+ 
+         var folders: Set<String> {
+-            Set(steps.map { ($0 as NSString).deletingLastPathComponent })
++            [(steps[0] as NSString).deletingLastPathComponent]
+         }
+ 
+         static func == (one: State, other: State) -> Bool {
+@@ -89,7 +89,6 @@ public final class FileChangeSource {
+         }
+         // Nil while there is no file; its folder tells when there is one.
+         let file = Self.source(for: path, events: [.write, .extend, .delete, .rename]) { [weak self] in
+-            self?.watch()
+             self?.onChange()
+         }
+         return (folders + [file]).compactMap { $0 }

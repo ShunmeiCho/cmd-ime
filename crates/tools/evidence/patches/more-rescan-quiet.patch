@@ -1,0 +1,11 @@
+diff --git a/Sources/KeyboardSwitcherCore/InputSourceScans.swift b/Sources/KeyboardSwitcherCore/InputSourceScans.swift
+--- a/Sources/KeyboardSwitcherCore/InputSourceScans.swift
++++ b/Sources/KeyboardSwitcherCore/InputSourceScans.swift
+@@ -151,7 +151,6 @@
+     }
+ 
+     private func failed(_ request: Request, _ problem: String) {
+-        onNotice?(CoreLocalization.text("Input source refresh failed: %@", problem))
+         // Nobody presses anything while no listener runs, and the next one has the sources scanned for.
+         guard let run, !request.isWaiting, let wait = request.waits.popFirst() else { return }
+         request.isWaiting = true

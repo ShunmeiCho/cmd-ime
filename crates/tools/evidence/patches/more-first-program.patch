@@ -1,0 +1,13 @@
+diff --git a/Sources/KeyboardSwitcherCore/Core/ActivationSettings.swift b/Sources/KeyboardSwitcherCore/Core/ActivationSettings.swift
+index 8c57b75..ef1fd47 100644
+--- a/Sources/KeyboardSwitcherCore/Core/ActivationSettings.swift
++++ b/Sources/KeyboardSwitcherCore/Core/ActivationSettings.swift
+@@ -76,7 +76,7 @@ public struct AppActivationSettings: Equatable, Sendable {
+ 
+     /// The program rules' targets by name.
+     public var programTargets: [String: AppRuleTarget] {
+-        Dictionary(programRules.uniquedByName().map { ($0.name, $0.target) }, uniquingKeysWith: { _, later in later })
++        Dictionary(programRules.uniquedByName().map { ($0.name, $0.target) }, uniquingKeysWith: { first, _ in first })
+     }
+ 
+     /// Whether anything needs to follow app activations at all.

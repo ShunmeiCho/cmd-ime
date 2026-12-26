@@ -1,0 +1,13 @@
+diff --git a/Sources/KeyboardSwitcherCore/Core/Slots.swift b/Sources/KeyboardSwitcherCore/Core/Slots.swift
+index 1bafd2a..8fd9ba9 100644
+--- a/Sources/KeyboardSwitcherCore/Core/Slots.swift
++++ b/Sources/KeyboardSwitcherCore/Core/Slots.swift
+@@ -221,7 +221,7 @@ extension SwitcherConfig {
+ 
+     /// Whether the slot is where a move to this place leaves it: past the end is the last place.
+     public func hasSlot(_ id: InputRole, at destination: Int) -> Bool {
+-        slots.firstIndex { $0.id == id } == min(destination, slots.count - 1)
++        slots.contains { $0.id == id }
+     }
+ 
+     public func movingSlot(_ id: InputRole, by offset: Int) -> SwitcherConfig {

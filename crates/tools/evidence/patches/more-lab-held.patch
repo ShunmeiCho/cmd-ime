@@ -1,0 +1,12 @@
+diff --git a/Sources/KeyboardSwitcherCore/LabTypist.swift b/Sources/KeyboardSwitcherCore/LabTypist.swift
+--- a/Sources/KeyboardSwitcherCore/LabTypist.swift
++++ b/Sources/KeyboardSwitcherCore/LabTypist.swift
+@@ -158,7 +158,7 @@
+                 }
+                 guard stop == nil else { continue }
+                 held.insert(stroke.keyCode)
+-            } else if held.remove(stroke.keyCode) == nil {
++            } else if held.remove(stroke.keyCode) == nil || stop != nil {
+                 continue
+             }
+             desktop.post(stroke.event)

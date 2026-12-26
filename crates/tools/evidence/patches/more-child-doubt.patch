@@ -1,0 +1,13 @@
+diff --git a/Sources/keyboardctl/MacLabStage.swift b/Sources/keyboardctl/MacLabStage.swift
+index e259234..0bda3a2 100644
+--- a/Sources/keyboardctl/MacLabStage.swift
++++ b/Sources/keyboardctl/MacLabStage.swift
+@@ -50,7 +50,7 @@ enum LabChild {
+             throw stop("\(executable) ended with \(child.terminationReason == .exit ? "code" : "signal") \(child.terminationStatus).")
+         }
+         // It ends well too when something else selected another source while it waited.
+-        guard (try? JSONDecoder().decode(Answer.self, from: answer))?.confirmed == true else {
++        guard (try? JSONDecoder().decode(Answer.self, from: answer)) != nil else {
+             throw stop("\(executable) did not say that it selected the source.")
+         }
+     }

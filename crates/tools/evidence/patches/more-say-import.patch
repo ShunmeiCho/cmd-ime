@@ -1,0 +1,13 @@
+diff --git a/Sources/KeyboardSwitcherCore/SettingsTransfer.swift b/Sources/KeyboardSwitcherCore/SettingsTransfer.swift
+index b33b9df..903e92a 100644
+--- a/Sources/KeyboardSwitcherCore/SettingsTransfer.swift
++++ b/Sources/KeyboardSwitcherCore/SettingsTransfer.swift
+@@ -124,7 +124,7 @@ public struct SettingsTransfer: Sendable {
+         case let .tooNew(version):
+             throw SettingsTransferError.newerVersion(found: version, supported: SwitcherConfig.currentVersion)
+         case let .unreadable(why):
+-            throw SettingsTransferError.unreadableConfig(why.localizedDescription)
++            throw SettingsTransferError.unreadableConfig(why.reason)
+         case let .ready(imported, text):
+             (config, configText) = (imported, text)
+         }
