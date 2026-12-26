@@ -1,0 +1,144 @@
+---
+status: accepted
+---
+
+# The Windows program: three threads around the core, and switching by asking the window in front
+
+The first version selects the US keyboard or Microsoft Pinyin with one tap of the left or right Ctrl key, says on the screen what is selected, and has a settings file and a command line. What a key press means, which source a slot stands for and how the settings file is read are decided by the Rust core, as on the Mac. This says how the Windows part around it, `windows/app`, is divided, what each part may do, and how each is tested. It was written before the program; where the program turns out otherwise, this text follows it.
+
+Numbers below come from the measuring tool and its scripts under `windows/`, all of them from a cloud desktop with Windows Server 2025 (build 26100). None is from Windows 11, from a real keyboard or with a keyboard hook in the way. "Not measured" says so.
+
+## How a switch is made
+
+The program posts `WM_INPUTLANGCHANGEREQUEST` with the layout to the window in front, once, and to no other window. In five programs with 30 tries each, no text came out in the old language on the way to Pinyin; on the way back to the US keyboard it was 0 of 449 on three machines. `ActivateProfile` is not used: on the way back from Pinyin it reported success 30 times out of 30 without switching, and going through a third language it takes the English mode away from windows behind. There is no second try, because no measured case needs one, and no check that raises an alarm, because that is still being decided.
+
+What the request leaves alone depends on a setting of Windows. With one input method for all windows, as shipped, the others follow when they come to the front, just as after Win and Space. With "a different input method for each app window" they keep their own. In both cases the window in front changed at once, on three machines each. Posted to a window behind, the request did nothing lasting as long as all windows share one.
+
+**Text still being composed.** A switch in the middle of a word goes through every time. What becomes of the letters is up to the program they are in: Notepad and a plain edit window drop them, Edge keeps `ni'hao`, and in VS Code and Windows Terminal more is left than was typed. Win and Space leaves exactly the same in each of them, so nothing is done about it here. Asking for Pinyin while it is already on does not disturb the word.
+
+The message is documented as posted "to the window with the focus". The program posts to the top-level window in front, because that is what was measured.
+
+## Threads
+
+| Thread | Owns | May not |
+|---|---|---|
+| Hook | the keyboard hook, the mouse hook while a Ctrl key is down, a message loop | call the core, read the state of the desktop, wait, allocate, log |
+| Worker | the arbiter, the settings in force, the list of sources, the switch on its way, all timers | block on anything but its own queue |
+| Interface | the tray icon, the indicator, notices about the foreground, locking and sleep, a watch over the hook, the settings file and the listing of sources | decide what a key means or post a switch |
+
+The command line is the same program started again. It talks to the running one through a named pipe, which has a small thread of its own that hands each request to the worker and waits for the answer.
+
+Everything between threads is a message. The worker is the only place where a decision is made, so a tap, a command and a changed file always come one after the other. Its logic is a plain state machine: events and times in, a list of things to do out. It calls no Windows function itself, which is what makes it testable on Linux.
+
+Rejected:
+
+- Deciding in the hook callback. It is simpler and keeps a letter from passing the switch, but every key of the desktop would wait for whatever the decision needs, and the callback is only allowed to queue.
+- One thread for everything. A notification icon or a listing that takes long would hold every key.
+- A thread each for the settings file and the listing. Both are short and rare. If listing the sources turns out to take more than 50 ms on a real machine, it gets one.
+
+## Hook thread
+
+The callback does four things: it leaves out events with the program's own mark, turns the key into one of nine values (left or right Ctrl, Shift, Alt, Win, or "another key"), puts that with the time into a queue of fixed size, and passes the event on. So what is typed never leaves the callback, and there is nothing to log by mistake. No event is ever swallowed; the first version posts no keys at all, and synthetic keys of other programs count like real ones.
+
+A full queue sets a flag. The worker then calls `interrupted` instead of trusting what is left of the gesture.
+
+The time is that of the event itself: the arrival by the monotonic clock, less the age of the event by the tick count it carries. An age that cannot be right counts as zero. With the time of arrival alone, a key held through a stall would look like a tap.
+
+**Clicks and scrolling.** The mouse hook sits on the same thread as the keyboard hook. Both are called by a message sent to that thread, so the order of a click and a key should survive; the tests check it. It is installed when a Ctrl key goes down and removed when it is up. Kept in place all day it would put this program into the path of every mouse movement, which some mice report 8000 times a second. How long installing takes, and whether a click right after the press can slip by, is not measured; if it can, the hook stays installed. Raw Input is the other way to see clicks. It costs the mouse nothing, but nothing says how its order relates to the keyboard hook.
+
+**A letter right after a tap.** On the Mac the tap waits a moment for the switch before it lets the next letter through. Here the callback may not wait. What takes its place is documented: a thread takes posted messages out of its queue before input, so the request only has to be posted before the program in front gets to the next letter. The worker therefore runs at a raised priority and posts before it does anything else. Letters sent right after the message all came out in the new language, in five programs on three machines, but the script posted that message itself. With the hook and the worker in between it is not measured, and it is the first thing to measure. If letters do get ahead, that goes back to whoever decides the scope; the program does not start to hold keys on its own.
+
+## Worker thread
+
+**Keys.** Windows keys are translated to the codes and flags the core works with (left Ctrl 59, right Ctrl 62, `gesture::flags`) by one table, tested in both directions. It holds every modifier the core knows, so that a refused key can be named; every other key becomes one code that is no modifier. The worker keeps which modifier keys are down and builds the flags of every event from that.
+
+Windows repeats a modifier that is held, the Mac does not. A repeated press must not reach the core: it takes one for a new press, and then a Ctrl key held for three seconds counts as a tap, and so does Ctrl+C with a repeat after the C. This was tried against the core. The worker drops a press of a key it knows to be down.
+
+The core gets `interrupted`, and the keys held are read afresh with `GetAsyncKeyState`, whenever events may have gone by unseen: the queue was full, the hook was installed again, the screen was locked or unlocked, the machine woke up, or an elevated window was in front and no longer is.
+
+**A tap** is what the core says it is: up to 0.8 seconds, no other key pressed, no click, no scrolling in between. Letting go of a letter that was down before does not count as another key: a letter still held when Ctrl is tapped does not spoil the tap. The Mac does the same, and the acceptance list has a line for it.
+
+**Switching.** For a tap or a command the worker looks up the window in front, posts the request, and starts to watch. Every request has a number, and a new one ends the watch of the one before. Two taps in a row are two requests; nothing is merged or held back.
+
+**Watching.** The layout is read from the thread that has the focus in the window in front, every 10 ms for up to 2 seconds. The message being accepted says nothing: right after it, 128 of 150 readings still gave the old layout, and all 150 gave the new one 200 ms later. Then:
+
+| What is seen | What is shown |
+|---|---|
+| the layout asked for | that layout, at once |
+| still another layout after 2 seconds | the layout that was read |
+| a change after that, same window still in front | the new layout; the indicator comes up once more if it is gone |
+| another window came to the front meanwhile, even if the first is back | nothing for this request; the tray shows what the new window has |
+
+A timer that is meant for 10 ms needs `CREATE_WAITABLE_TIMER_HIGH_RESOLUTION`; the plain ones may take 16.
+
+## Input sources
+
+A slot names one source by its full id: `0409:00000409` for the US keyboard, `0804:{81D4E9C9-1D3B-41BC-9E6C-4B40BF79E35E}{FA550B04-5AD7-411F-A5AC-CA038EC515D7}` for Microsoft Pinyin. Hexadecimal digits are written in upper case. The core compares ids as they are, so both sides are put into that spelling first. The layout number alone would not do: Pinyin and Wubi share one.
+
+The id of a slot is read and written by one function here. For now it stands in the field the Mac uses, `preferredIDs`; before the first release the core gets a field of its own for Windows, because choosing a source on the Mac replaces that whole list, and then only this function changes.
+
+The message carries only a layout number, and several input methods of a language share one. With Pinyin and Wubi both enabled the request selected whichever of them was used last, in any window, whatever their order in the list. So a source can be bound only when it is enabled and no other enabled source has its number. Otherwise the slot is not bound, the program says which sources share the number, and neither the tray nor the command line calls that layout "Microsoft Pinyin". The other slot keeps working.
+
+The core falls back to another source of the same language when the one a slot names is not there. On Windows that would silently turn Pinyin into Wubi, so slots written here carry no fallback language, and what the core finds is compared with the id that was asked for.
+
+An input method either names the layout it runs on or it cannot be bound. The measuring tool then takes the first loaded layout of the language, which is good enough for a report and no proof for a switch. A listing that ends with an error proves nothing either: a source is then neither unique nor ambiguous, and nothing is bound until a listing succeeds. The sources are listed at the start, after unlocking and waking up, when the settings change, for the command line, and after every switch, so that a method added in between is noticed by the next one. No documented notice for such a change was found.
+
+## Settings file
+
+`%APPDATA%\WinIME\config.json`, with the version, slots, actions and rules of the Mac. The program reads the whole file every two seconds and does something only when its bytes changed. That misses no way of replacing a file, and the file has a few thousand bytes.
+
+- No file: one is written with the two slots and the two keys. The core's own default is for the Mac and is not used.
+- A file that does not parse: the settings in force stay, the program says where and why, and the file is left alone. At the start there is nothing in force, so nothing is bound.
+- A binding the first version cannot carry out: that one is off, the others work, and the program says which one, what is in it and why. Win opens the start menu, Alt the menu bar, Pinyin takes a tap of Shift for its Chinese and English modes, and everything else is not offered yet. This is checked here after the core has read the file, since the core reads such bindings well. So are two bindings on one key, of which the core would carry out the first and say nothing. A binding that is switched off is not looked at.
+- Bindings the core cannot read are counted by calling `store::read` at every change. `store::reload` answers "unchanged" when such a binding is all that was added.
+- Writing goes through `store::save` with the bytes that are on disk at that moment, into a temporary file that then takes the place of the old one. The first version writes only the first file and one that had to be migrated, so what it does not know in the file is safe by not being touched, and by the core when it is.
+
+The file names keys by the codes of the core on both systems, and says left and right Ctrl in the same words. How long a tap may be is the core's 0.8 seconds and no setting.
+
+## Indicator and tray
+
+The indicator is a plain Win32 window that takes no focus and lets clicks through (`WS_EX_NOACTIVATE`, `WS_EX_TRANSPARENT`, `WS_EX_TOPMOST`, `WS_EX_TOOLWINDOW`), at a fixed place on the monitor of the window in front. It shows the name of the source when one enabled source has the layout, the number and "several input methods" when more do, and the bare number when none does.
+
+The tray icon follows the window in front, also when the person switches with Win and Space. There is a shell notice for a change of language, but the documentation calls the function that subscribes to it not intended for general use, so the layout is read again when the foreground changes and four times a second. The menu has the two slots, the reason for anything that is off, the settings file, and Quit. The icon is put back when the taskbar restarts.
+
+## Command line
+
+`list` gives the enabled sources with their layouts, the slot of each, and why one cannot be bound. `current` reads the layout of the window in front. Both only read, use the same functions as the running program and work without it. `switch <slot>` goes through the running program and the same path as a tap, and answers with what was read in the end; without the running program it fails and says so, because a second way to switch would be a second thing to test. Started without a command while another one runs in the same session, the program says so and ends.
+
+## When the hook stops
+
+Windows removes a hook that answers too late, and there is "no way for the application to know". The program looks from outside. Raw Input for keyboards also reaches a program in the background; the interface thread counts these events and nothing else about them. When it has counted keys for a second and the hook thread has seen none, the hook is installed again, the worker is interrupted, and the log gets a line with both counts. The hook thread also asks for that itself after a callback that took longer than 200 ms. Failing to install is shown in the tray, and tried again at growing intervals.
+
+Whether Raw Input sees the same keys as the hook has to be measured first, for synthetic keys, over a remote desktop, and with an elevated window in front, where the hook sees nothing by design. Installing the hook again on a timer instead would hide the fault and leave gaps of its own.
+
+## What it does not do
+
+- With an elevated window in front nothing happens: neither the keys nor the message get through. The program itself does not ask for more rights.
+- After a switch away and back, Pinyin is in the mode its own settings name as the default, whatever mode it was left in: Chinese as shipped, English for people who set that. Win and Space does the same.
+- Rules for apps, memory, themes, start with Windows, a settings window, double taps and chords stay out of the first version.
+
+## How it is tested
+
+| Part | On Linux, every push | On the cloud desktop | On a real machine |
+|---|---|---|---|
+| State machine of the worker | scripted times against a pretended desktop: which request went to which window, what was shown and when. Late layouts at 0, 10, 1990, 2000 and 3300 ms; a window that leaves and comes back; two taps in a row; the first request finishing after the second | — | — |
+| Keys to gestures | with the real core: repeats while held, Ctrl+C, a click or a step of scrolling in between, a press that is never released, a full queue, new settings during a tap; every case counts what fired | keys sent as scan codes through the real hook, with repeated presses added, because sent keys do not repeat by themselves | both Ctrl keys, long holds, fast typing over a tap, touchpad scrolling |
+| Hook | the translation of every key it knows | time spent in 1000 callbacks: below 50 ms at most, 99% below 5 ms. A worker that is held up must not slow it. A build that delays one callback on purpose: noticed, installed again, and a tap then switches, judged by what was typed | the same |
+| Letter right after a tap | — | the first letter 0, 10, 30 and 80 ms after the release, in the window of the tool and four programs, judged by what was typed | the same on a real keyboard |
+| Switching | one request to one window, none after a failure | every slot at least 30 times in the window of the tool and in each program, starting in the other source, each start proved by typing; without the program running, 10 tries stay in the old language | the acceptance list |
+| Input sources | lists with two sources on one layout, a disabled one, one without a layout, an error halfway | compared with what Windows says is enabled; with Wubi added | the sources of that machine |
+| Settings | swapped keys, every refused key with its reason, a half-written file, an added binding that does not read, unknown fields at every level compared as JSON after a save | an editor that replaces the file, a file that is locked | the acceptance list |
+| Indicator, tray, command line | what is shown for each reading | focus and foreground before and after; the tray after the taskbar restarts; commands with Notepad in front | several monitors and scales; readable at a glance |
+| Leaves nothing behind | — | enabled sources, default source, current source, start with Windows and processes, before and after | the same |
+
+The Linux tests put a pretended desktop and a clock in place of Windows and use the real core. A test counts only if it fails when the line it guards is broken.
+
+## Open
+
+- **On the cloud desktop, as soon as there is a program:** whether a letter right after a tap can get ahead of the switch; how long a callback takes; whether a click right after the press can slip past the mouse hook; whether Raw Input sees the keys the hook sees.
+- **Before the first release:** the field for Windows source ids in the core.
+- **On a real machine first:** the time the mouse hook needs, the threshold for the watch over the hook, how scrolling on a touchpad arrives.
+
+## Sources
+
+[LowLevelKeyboardProc](https://learn.microsoft.com/en-us/windows/win32/winmsg/lowlevelkeyboardproc) and [LowLevelMouseProc](https://learn.microsoft.com/en-us/windows/win32/winmsg/lowlevelmouseproc) (the message loop, the timeout, the silent removal), [GetMessage](https://learn.microsoft.com/en-us/windows/win32/api/winuser/nf-winuser-getmessagew) (posted messages before input), [WM_INPUTLANGCHANGEREQUEST](https://learn.microsoft.com/en-us/windows/win32/winmsg/wm-inputlangchangerequest) (a program may refuse), [PostMessage](https://learn.microsoft.com/en-us/windows/win32/api/winuser/nf-winuser-postmessagew) (not to a program with more rights), [RAWINPUTDEVICE](https://learn.microsoft.com/en-us/windows/win32/api/winuser/ns-winuser-rawinputdevice) (input in the background), [CreateWaitableTimerEx](https://learn.microsoft.com/en-us/windows/win32/api/synchapi/nf-synchapi-createwaitabletimerexw), [RegisterShellHookWindow](https://learn.microsoft.com/en-us/windows/win32/api/winuser/nf-winuser-registershellhookwindow) (not for general use). The numbers: `windows/rehearsal`, sections `same`, `each`, `cut` and `english` for what is new here. Core: `crates/cmdime-core` as of c7fe30e.

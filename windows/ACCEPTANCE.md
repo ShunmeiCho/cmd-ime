@@ -1,0 +1,150 @@
+# Acceptance of the first Windows version
+
+Draft. Nothing here has been seen yet: every line is filled in by hand on a real machine, with the program built from the commit named in it. A line that is empty, not tried or not passed keeps the version from being accepted. Two more features are waiting for a decision and get their lines when they are wanted.
+
+What the program must do is taken from the decision about its scope, which stands word for word at the end.
+
+## Before starting
+
+- Note the edition and build of Windows, whether every window keeps its own input method, and the keyboard: it needs a right Ctrl key.
+- The US keyboard and Microsoft Pinyin are enabled, Pinyin begins in Chinese (the default mode in its own settings, as shipped), and no other input source has the layout number of either. The settings file is the one the program writes by itself: left Ctrl for the US keyboard, right Ctrl for Pinyin.
+- The program runs without elevated rights, and so does every program typed into.
+- "Start in" means: select it, type `nihao` and a space, and go on only when the text is that of the source to start in (`nihao` and a space for the US keyboard, 你好 for Pinyin).
+- "Evidence" is a number in the index of the kept screenshots, recordings and logs. "Version" is that of the program typed into.
+- Described for users, and no failures here:
+  - With an elevated window in front nothing happens.
+  - After a switch away and back, Pinyin is in the default mode of its own settings, whatever mode it was left in.
+  - Unless every window keeps its own input method, the other windows follow when they come to the front, as they do after Win and Space.
+  - A switch in the middle of a word drops the letters or leaves them, depending on the program, exactly as Win and Space does.
+  - A letter held down before the tap and let go during it does not spoil the tap (F1.5).
+
+## F1. A tap of the left Ctrl key selects the US keyboard
+
+On the lines "no switch" the text at the end tells: it is still that of Pinyin.
+
+| No. | Program | Version | What to do | What should be seen | What was seen | Passed | Evidence | Commit |
+|---|---|---|---|---|---|---|---|---|
+| F1.1a | Notepad | | Start in Pinyin, Chinese mode. Tap left Ctrl once. Type `nihao` and a space. | `nihao` and a space | | | | |
+| F1.1b | Notepad | | Start in the US keyboard. Tap left Ctrl once. Type `nihao` and a space. | `nihao` and a space | | | | |
+| F1.1c | Notepad | | Start in Pinyin, Chinese mode. Select a letter, press left Ctrl and C together. Type `nihao` and a space at the end. | no switch: 你好 | | | | |
+| F1.1d | Notepad | | Start in Pinyin, Chinese mode. Hold left Ctrl, click into the text, let go. Type `nihao` and a space at the end. | no switch: 你好 | | | | |
+| F1.1e | Notepad | | Start in Pinyin, Chinese mode. Hold left Ctrl, turn the wheel one step, let go. Type `nihao` and a space at the end. | no switch: 你好 | | | | |
+| F1.1f | Notepad | | Start in Pinyin, Chinese mode. Hold left Ctrl for three seconds, let go. Type `nihao` and a space. | no switch: 你好 | | | | |
+| F1.2a | Edge | | Start in Pinyin, Chinese mode. Tap left Ctrl once. Type `nihao` and a space. | `nihao` and a space | | | | |
+| F1.2b | Edge | | Start in the US keyboard. Tap left Ctrl once. Type `nihao` and a space. | `nihao` and a space | | | | |
+| F1.2c | Edge | | Start in Pinyin, Chinese mode. Select a letter, press left Ctrl and C together. Type `nihao` and a space at the end. | no switch: 你好 | | | | |
+| F1.2d | Edge | | Start in Pinyin, Chinese mode. Hold left Ctrl, click into the text, let go. Type `nihao` and a space at the end. | no switch: 你好 | | | | |
+| F1.2e | Edge | | Start in Pinyin, Chinese mode. Hold left Ctrl, turn the wheel one step, let go. Type `nihao` and a space at the end. | no switch: 你好 | | | | |
+| F1.2f | Edge | | Start in Pinyin, Chinese mode. Hold left Ctrl for three seconds, let go. Type `nihao` and a space. | no switch: 你好 | | | | |
+| F1.3a | VS Code | | Start in Pinyin, Chinese mode. Tap left Ctrl once. Type `nihao` and a space. | `nihao` and a space | | | | |
+| F1.3b | VS Code | | Start in the US keyboard. Tap left Ctrl once. Type `nihao` and a space. | `nihao` and a space | | | | |
+| F1.3c | VS Code | | Start in Pinyin, Chinese mode. Select a letter, press left Ctrl and C together. Type `nihao` and a space at the end. | no switch: 你好 | | | | |
+| F1.3d | VS Code | | Start in Pinyin, Chinese mode. Hold left Ctrl, click into the text, let go. Type `nihao` and a space at the end. | no switch: 你好 | | | | |
+| F1.3e | VS Code | | Start in Pinyin, Chinese mode. Hold left Ctrl, turn the wheel one step, let go. Type `nihao` and a space at the end. | no switch: 你好 | | | | |
+| F1.3f | VS Code | | Start in Pinyin, Chinese mode. Hold left Ctrl for three seconds, let go. Type `nihao` and a space. | no switch: 你好 | | | | |
+| F1.4a | Windows Terminal | | Start in Pinyin, Chinese mode. Tap left Ctrl once. Type `nihao` and a space. | `nihao` and a space | | | | |
+| F1.4b | Windows Terminal | | Start in the US keyboard. Tap left Ctrl once. Type `nihao` and a space. | `nihao` and a space | | | | |
+| F1.4c | Windows Terminal | | Start in Pinyin, Chinese mode. Select a letter, press left Ctrl and C together. Type `nihao` and a space at the end. | no switch: 你好 | | | | |
+| F1.4d | Windows Terminal | | Start in Pinyin, Chinese mode. Hold left Ctrl, click into the text, let go. Type `nihao` and a space at the end. | no switch: 你好 | | | | |
+| F1.4e | Windows Terminal | | Start in Pinyin, Chinese mode. Hold left Ctrl, turn the wheel one step, let go. Type `nihao` and a space at the end. | no switch: 你好 | | | | |
+| F1.4f | Windows Terminal | | Start in Pinyin, Chinese mode. Hold left Ctrl for three seconds, let go. Type `nihao` and a space. | no switch: 你好 | | | | |
+| F1.5 | Notepad | | Start in Pinyin, Chinese mode. Hold down J, tap left Ctrl while it is held, let go of J before letting go of Ctrl. Clear the text, type `nihao` and a space. | it switches: `nihao` and a space. The Mac version does the same | | | | |
+
+## F2. A tap of the right Ctrl key selects Microsoft Pinyin
+
+On the lines "no switch" the text at the end tells: it is still that of the US keyboard.
+
+| No. | Program | Version | What to do | What should be seen | What was seen | Passed | Evidence | Commit |
+|---|---|---|---|---|---|---|---|---|
+| F2.1a | Notepad | | Start in the US keyboard. Tap right Ctrl once. Type `nihao` and a space. | 你好 | | | | |
+| F2.1b | Notepad | | Start in Pinyin, Chinese mode. Tap right Ctrl once. Type `nihao` and a space. | 你好 | | | | |
+| F2.1c | Notepad | | Start in the US keyboard. Select a letter, press right Ctrl and C together. Type `nihao` and a space at the end. | no switch: `nihao` and a space | | | | |
+| F2.1d | Notepad | | Start in the US keyboard. Hold right Ctrl, click into the text, let go. Type `nihao` and a space at the end. | no switch: `nihao` and a space | | | | |
+| F2.1e | Notepad | | Start in the US keyboard. Hold right Ctrl, turn the wheel one step, let go. Type `nihao` and a space at the end. | no switch: `nihao` and a space | | | | |
+| F2.1f | Notepad | | Start in the US keyboard. Hold right Ctrl for three seconds, let go. Type `nihao` and a space. | no switch: `nihao` and a space | | | | |
+| F2.2a | Edge | | Start in the US keyboard. Tap right Ctrl once. Type `nihao` and a space. | 你好 | | | | |
+| F2.2b | Edge | | Start in Pinyin, Chinese mode. Tap right Ctrl once. Type `nihao` and a space. | 你好 | | | | |
+| F2.2c | Edge | | Start in the US keyboard. Select a letter, press right Ctrl and C together. Type `nihao` and a space at the end. | no switch: `nihao` and a space | | | | |
+| F2.2d | Edge | | Start in the US keyboard. Hold right Ctrl, click into the text, let go. Type `nihao` and a space at the end. | no switch: `nihao` and a space | | | | |
+| F2.2e | Edge | | Start in the US keyboard. Hold right Ctrl, turn the wheel one step, let go. Type `nihao` and a space at the end. | no switch: `nihao` and a space | | | | |
+| F2.2f | Edge | | Start in the US keyboard. Hold right Ctrl for three seconds, let go. Type `nihao` and a space. | no switch: `nihao` and a space | | | | |
+| F2.3a | VS Code | | Start in the US keyboard. Tap right Ctrl once. Type `nihao` and a space. | 你好 | | | | |
+| F2.3b | VS Code | | Start in Pinyin, Chinese mode. Tap right Ctrl once. Type `nihao` and a space. | 你好 | | | | |
+| F2.3c | VS Code | | Start in the US keyboard. Select a letter, press right Ctrl and C together. Type `nihao` and a space at the end. | no switch: `nihao` and a space | | | | |
+| F2.3d | VS Code | | Start in the US keyboard. Hold right Ctrl, click into the text, let go. Type `nihao` and a space at the end. | no switch: `nihao` and a space | | | | |
+| F2.3e | VS Code | | Start in the US keyboard. Hold right Ctrl, turn the wheel one step, let go. Type `nihao` and a space at the end. | no switch: `nihao` and a space | | | | |
+| F2.3f | VS Code | | Start in the US keyboard. Hold right Ctrl for three seconds, let go. Type `nihao` and a space. | no switch: `nihao` and a space | | | | |
+| F2.4a | Windows Terminal | | Start in the US keyboard. Tap right Ctrl once. Type `nihao` and a space. | 你好 | | | | |
+| F2.4b | Windows Terminal | | Start in Pinyin, Chinese mode. Tap right Ctrl once. Type `nihao` and a space. | 你好 | | | | |
+| F2.4c | Windows Terminal | | Start in the US keyboard. Select a letter, press right Ctrl and C together. Type `nihao` and a space at the end. | no switch: `nihao` and a space | | | | |
+| F2.4d | Windows Terminal | | Start in the US keyboard. Hold right Ctrl, click into the text, let go. Type `nihao` and a space at the end. | no switch: `nihao` and a space | | | | |
+| F2.4e | Windows Terminal | | Start in the US keyboard. Hold right Ctrl, turn the wheel one step, let go. Type `nihao` and a space at the end. | no switch: `nihao` and a space | | | | |
+| F2.4f | Windows Terminal | | Start in the US keyboard. Hold right Ctrl for three seconds, let go. Type `nihao` and a space. | no switch: `nihao` and a space | | | | |
+
+## F4. Other windows are left alone
+
+Between the two looks at the window behind, only the program switches: the measuring tool neither prepares nor restores anything.
+
+| No. | Program | Version | What to do | What should be seen | What was seen | Passed | Evidence | Commit |
+|---|---|---|---|---|---|---|---|---|
+| F4.1 | Notepad in front, a window of the measuring tool behind | | Put the window behind into Pinyin and press Shift; type `nihao` and a space there, which gives `nihao` and a space. Bring Notepad to the front and tap right Ctrl and left Ctrl in turn, ten times each. Bring the window behind to the front, tap nothing, and type `nihao` and a space. | `nihao` and a space in the window that was behind | | | | |
+
+## F6. Settings file
+
+No program in particular; where text is needed, Notepad.
+
+| No. | Program | Version | What to do | What should be seen | What was seen | Passed | Evidence | Commit |
+|---|---|---|---|---|---|---|---|---|
+| F6.1 | Notepad | | Exchange the two keys in the settings file and save it. Start in the US keyboard, tap left Ctrl, type `nihao` and a space. Tap right Ctrl, type it again. | 你好, then `nihao` and a space | | | | |
+| F6.2 | — | | Write right Shift as the key of one slot and save the file. Then the same with the left Win key, and with Ctrl and Space together. | each time an error that names the binding, the key and the reason; the other slot still switches | | | | |
+| F6.3 | — | | On a machine where a second input method has the layout number of Pinyin: start the program, open the menu of the tray icon, run `list` and `current`, tap right Ctrl. | it says that the layout is ambiguous and which sources share it; the slot is not bound and the tap does nothing; nowhere is another source called Microsoft Pinyin | | | | |
+| F6.4 | — | | Add a field the program does not know at the top, in a slot, in a trigger, in an action and in a source. Let the program read the file and write it. | every one of these fields is still there with its value. The first version writes the file only when it is new or migrated, so the evidence is the test that reads and writes it | | | | |
+
+## F7. Command line
+
+Notepad is in front the whole time; the command is started with a delay, so that its window is not.
+
+| No. | Program | Version | What to do | What should be seen | What was seen | Passed | Evidence | Commit |
+|---|---|---|---|---|---|---|---|---|
+| F7.1 | Notepad | | Run `list`. | the US keyboard and Microsoft Pinyin with their layouts and slots | | | | |
+| F7.2 | Notepad | | Start in the US keyboard. Run `switch` for the slot of Pinyin, type `nihao` and a space. Run it for the slot of the US keyboard, type it again. | 你好, then `nihao` and a space; the indicator and the tray icon do the same as after a tap | | | | |
+| F7.3 | Notepad | | Start in each of the two in turn and run `current`. Select one with Win and Space and run it again. | each time the source that the text shows, also after Win and Space | | | | |
+
+## F8. Indicator and tray icon
+
+The place on the screen is fixed.
+
+| No. | Program | Version | What to do | What should be seen | What was seen | Passed | Evidence | Commit |
+|---|---|---|---|---|---|---|---|---|
+| F8.1a | Notepad | | Start in Pinyin. Tap left Ctrl, look, type `nihao` and a space. Tap right Ctrl, look, type it again. | after each tap the indicator and the tray icon name the source that the text then shows | | | | |
+| F8.1b | Notepad | | Select the other source with Win and Space. | the tray icon names it | | | | |
+| F8.2a | Edge | | Start in Pinyin. Tap left Ctrl, look, type `nihao` and a space. Tap right Ctrl, look, type it again. | after each tap the indicator and the tray icon name the source that the text then shows | | | | |
+| F8.2b | Edge | | Select the other source with Win and Space. | the tray icon names it | | | | |
+| F8.3a | VS Code | | Start in Pinyin. Tap left Ctrl, look, type `nihao` and a space. Tap right Ctrl, look, type it again. | after each tap the indicator and the tray icon name the source that the text then shows | | | | |
+| F8.3b | VS Code | | Select the other source with Win and Space. | the tray icon names it | | | | |
+| F8.4a | Windows Terminal | | Start in Pinyin. Tap left Ctrl, look, type `nihao` and a space. Tap right Ctrl, look, type it again. | after each tap the indicator and the tray icon name the source that the text then shows | | | | |
+| F8.4b | Windows Terminal | | Select the other source with Win and Space. | the tray icon names it | | | | |
+| F8.5 | A window that is slow to change its layout | | Tap the key of the other slot while the window answers after 1 second, after 3 seconds, and never. | after 1 second: the new source. After 3 seconds: the old one at 2 seconds, then the new one. Never: the old one | | | | |
+| F8.6 | A window that is slow to change its layout, and Notepad | | Tap the key of the other slot and bring Notepad to the front before the window has changed. | no indicator for that tap; the tray icon names what Notepad has | | | | |
+
+## Shown elsewhere
+
+| What | Where |
+|---|---|
+| Every slot at least 30 times in the window of the measuring tool and in the four programs, all of them right, with the longest run of failures | the archive of that run |
+| Time spent in the keyboard hook over 1000 keys, and what happens after the system has removed it | the log of that run |
+| Enabled sources, default source, current source, start with Windows and processes, before and after | the two snapshots |
+| Unknown fields in the settings file | the tests of the program |
+
+## The decision about the scope, word for word
+
+| 号 | 功能 | 在哪些宿主上验 | 应当看到什么 |
+|---|---|---|---|
+| F1 | 单击左 Ctrl，切到美式键盘 | 四个宿主；从微软拼音（中文模式）切过来、已经在美式键盘上再按，各一遍 | 打 nihao 加空格，得到 nihao 加空格。Ctrl 加别的键（例如 Ctrl+C）不触发；按住 Ctrl 点鼠标、滚滚轮不触发；按住很久再松开不触发 |
+| F2 | 单击右 Ctrl，切到微软拼音 | 四个宿主；从美式键盘切过来、已经在拼音（中文模式）上再按，各一遍 | 打 nihao 加空格，得到「你好」。不触发的几种同 F1 |
+| F4 | 别的窗口不受影响 | 后面放一个停在拼音英文模式的工具测试窗口，前台用记事本来回切 10 次 | 后面那个窗口回到前台，打出来仍是英文。观察期间只许产品自己切，不混进测量工具的准备和收尾 |
+| F6 | 配置文件 | 不分宿主 | 对调两个触发键以后，按新的键生效；写了不认的触发键，报错并说原因；同一个布局号下启用了不止一个输入源时，明说有歧义，不让绑定，也不把别的显示成「微软拼音」；不认识的字段读入再写出不丢（P5） |
+| F7 | 命令行：列出输入源、切到一个槽、看现在是哪个 | 记事本在前台时各跑一遍 | 切换和单击走同一套做法；「现在是哪个」报的是读到的实际布局 |
+| F8 | 指示：切完在屏幕上显示现在是哪个输入源，托盘图标跟着变 | 四个宿主 | 显示的是读到的实际布局，不是想切到的。等前台窗口的布局变成目标再显示：每 10 毫秒看一次，上限 2 秒；到上限还没变，显示读到的那个；以后才变过来，跟着改。等的时候前台窗口换了，就不显示。位置先固定，不跟光标走 |
+
+「四个宿主」指记事本、Edge、VS Code、Windows Terminal。
