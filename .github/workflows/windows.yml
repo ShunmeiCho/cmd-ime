@@ -919,8 +919,7 @@ jobs:
       fail-fast: false
       matrix:
         machine: ${{ fromJSON(inputs.what == 'product' && '[1, 2, 3]' || '[1]') }}
-    continue-on-error: true
-    timeout-minutes: 120
+    timeout-minutes: 170
     env:
       ROUNDS: ${{ inputs.what == 'product' && 10 || 2 }}
 
@@ -945,8 +944,9 @@ jobs:
       - *terminal
       - *sources
 
+      # A try that went wrong or could not be measured fails the whole run.
       - name: Try it in every program
-        timeout-minutes: 110
+        timeout-minutes: 150
         run: |
           $env:LOCALAPPDATA = "$PWD/programs"
           windows/rehearsal/modes.ps1 -Part product -Out product-readings -Rounds $env:ROUNDS

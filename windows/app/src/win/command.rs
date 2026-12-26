@@ -22,6 +22,8 @@ pub fn command(words: &[String]) -> i32 {
         ["status"] => from_program("status"),
         ["times"] => from_program("times"),
         #[cfg(feature = "stall")]
+        ["take-away"] => from_program("take-away"),
+        #[cfg(feature = "stall")]
         ["stall", callbacks, milliseconds] => from_program(&format!("stall {callbacks} {milliseconds}")),
         ["help" | "--help" | "-h"] => (true, HELP.into()),
         _ => (false, HELP.into()),

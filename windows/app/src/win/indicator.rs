@@ -18,7 +18,6 @@ use windows::Win32::UI::WindowsAndMessaging::{
 use windows::core::{HSTRING, w};
 
 use super::desktop;
-use crate::sources::Layout;
 use crate::worker::Window;
 
 /// How long it stays.
@@ -28,7 +27,7 @@ const HIDE: usize = 1;
 pub struct Indicator {
     window: HWND,
     /// For which window, and what it says. It may be over by now.
-    said: Option<(Window, Layout)>,
+    said: Option<(Window, String)>,
 }
 
 thread_local! {
@@ -77,22 +76,24 @@ impl Indicator {
         }
     }
 
-    /// As long as it is to be seen it says what is so: another window in front ends it, and another layout is named.
-    pub fn follow(&mut self, front: Option<Window>, layout: Option<Layout>, name_of: impl FnOnce(Layout) -> String) {
+    /// As long as it is to be seen it says what is so: with another window in front, or one whose layout cannot be read,
+    /// it goes, and another name takes the place of this one.
+    pub fn follow(&mut self, front: Option<Window>, name: Option<&str>) {
         // SAFETY: the window belongs to this program.
-        let Some((window, said)) = self.said.filter(|_| unsafe { IsWindowVisible(self.window) }.as_bool()) else {
+        if !unsafe { IsWindowVisible(self.window) }.as_bool() {
             return;
-        };
-        if front != Some(window) {
-            hide(self.window);
-        } else if let Some(layout) = layout.filter(|layout| *layout != said) {
-            self.show(&name_of(layout), window, layout);
+        }
+        let Some((window, said)) = &self.said else { return };
+        match name.filter(|_| front == Some(*window)) {
+            None => hide(self.window),
+            Some(name) if name != said => self.show(name, *window),
+            Some(_) => {}
         }
     }
 
     /// Low in the middle of the screen that has this window.
-    pub fn show(&mut self, text_shown: &str, beside: Window, layout: Layout) {
-        self.said = Some((beside, layout));
+    pub fn show(&mut self, text_shown: &str, beside: Window) {
+        self.said = Some((beside, text_shown.into()));
         let text: Vec<u16> = text_shown.encode_utf16().collect();
         // SAFETY: everything is asked with buffers of the size it says, and what is made is deleted. The region belongs
         // to the window once it is set.
@@ -117,11 +118,10 @@ impl Indicator {
             let (width, height, area) = (size.cx + scaled(48), size.cy + scaled(24), about.rcWork);
             let left = (area.left + area.right - width) / 2;
             let top = area.bottom - (area.bottom - area.top) / 8 - height;
-            SetWindowRgn(
-                self.window,
-                Some(CreateRoundRectRgn(0, 0, width + 1, height + 1, scaled(20), scaled(20))),
-                false,
-            );
+            let shape = CreateRoundRectRgn(0, 0, width + 1, height + 1, scaled(20), scaled(20));
+            if SetWindowRgn(self.window, Some(shape), false) == 0 {
+                let _ = DeleteObject(shape.into());
+            }
             // Nobody sees the title. A screen reader and the tests can read it.
             let _ = SetWindowTextW(self.window, &HSTRING::from(text_shown));
             let how = SWP_NOACTIVATE | SWP_SHOWWINDOW;

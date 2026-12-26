@@ -4,7 +4,7 @@ use cmdime_core::gesture::{EventKind, flags, modifier_key};
 use cmdime_core::shortcut::ONE_SHOT_NAMES;
 use common::*;
 use winime::keys::{Key, Keyboard, MODIFIER_KEYS, code_of, name_of, virtual_key_of};
-use winime::queue::{Queue, Seen};
+use winime::queue::{Next, Queue, Seen};
 use winime::worker::Input;
 
 #[test]
@@ -26,10 +26,23 @@ fn every_modifier_the_core_can_tap_is_in_the_table_on_the_side_its_name_says() {
 }
 
 #[test]
+fn the_keys_have_the_numbers_of_windows() {
+    // As winuser.h has them, from VK_LSHIFT to VK_RMENU, and VK_LWIN and VK_RWIN.
+    let names = [0xa0, 0xa1, 0xa2, 0xa3, 0xa4, 0xa5, 0x5b, 0x5c].map(|key| code_of(key).and_then(name_of).unwrap());
+    let expected =
+        ["left Shift", "right Shift", "left Ctrl", "right Ctrl", "left Alt", "right Alt", "left Win", "right Win"];
+    assert_eq!(names, expected);
+}
+
+#[test]
 fn only_modifiers_can_be_told_apart() {
     assert_eq!(Key::of(LEFT_CTRL), Key::Modifier(59));
     assert_eq!(Key::of(LETTER), Key::Another);
     assert_eq!(Key::of(0x14), Key::Another, "Caps Lock is on or off, not held");
+    for key in 0..=0xff {
+        let expected = code_of(key).filter(|code| modifier_key(*code).is_some()).map_or(Key::Another, Key::Modifier);
+        assert_eq!(Key::of(key), expected, "{key:#x} is to the core what it is here");
+    }
 }
 
 #[test]
@@ -168,6 +181,75 @@ fn a_modifier_that_is_really_held_stays_held() {
 }
 
 #[test]
+fn a_key_held_when_the_program_starts_is_known_to_be_held() {
+    let started_with = |held: &[u16]| {
+        let mut program = Program::new();
+        program.hold(held);
+        // The hook says so whenever it is installed.
+        program.send(Input::Missed);
+        program
+    };
+    let mut shift = started_with(&[LEFT_SHIFT]);
+    shift.tap(RIGHT_CTRL).wait(1.0);
+    assert_eq!(shift.asked(), [], "Shift is held");
+    let mut ctrl = started_with(&[RIGHT_CTRL]);
+    ctrl.wait(1.5).press(RIGHT_CTRL).wait(0.025).release(RIGHT_CTRL).wait(1.0);
+    assert_eq!(ctrl.asked(), [], "Windows repeats it, and that is no press");
+}
+
+fn key(virtual_key: u16, is_down: bool) -> Seen {
+    Seen::Key { key: Key::of(virtual_key), is_down }
+}
+
+/// Gives the program what the queue has, as its thread does.
+fn drain(queue: &Queue, program: &mut Program) {
+    while let Some(next) = queue.take() {
+        program.send(match next {
+            Next::Seen(seen, happened_at) => Input::Seen { seen, happened_at: happened_at as f64 / 1e6 },
+            Next::Missed => Input::Missed,
+        });
+    }
+}
+
+#[test]
+fn a_key_that_was_dropped_between_ctrl_and_its_release_makes_no_tap() {
+    let queue = Queue::new();
+    let mut program = Program::new();
+    (0..1023).for_each(|_| queue.put(key(LETTER, false), 1_000_000));
+    queue.put(key(RIGHT_CTRL, true), 1_000_000);
+    queue.put(key(LETTER, true), 1_010_000);
+    program.wait(0.06);
+    // The queue has room again when the release comes.
+    let first = queue.take();
+    queue.put(key(RIGHT_CTRL, false), 1_060_000);
+    drain(&queue, &mut program);
+    program.wait(1.0);
+    assert_eq!((first, program.asked()), (Some(Next::Missed), vec![]));
+}
+
+#[test]
+fn a_tap_that_waits_when_something_was_missed_does_not_count() {
+    let queue = Queue::new();
+    let mut program = Program::new();
+    queue.put(key(RIGHT_CTRL, true), 1_000_000);
+    program.wait(0.15);
+    // The screen was locked and unlocked, and that is said before the worker has come to the release.
+    drain(&queue, &mut program);
+    queue.miss();
+    queue.put(key(RIGHT_CTRL, false), 1_150_000);
+    drain(&queue, &mut program);
+    assert_eq!(program.asked(), []);
+    let now = |program: &mut Program, is_down| {
+        queue.put(key(RIGHT_CTRL, is_down), 1_200_000 + u64::from(!is_down) * 50_000);
+        program.wait(0.05);
+        drain(&queue, program);
+    };
+    now(&mut program, true);
+    now(&mut program, false);
+    assert_eq!(program.asked(), [(NOTEPAD, CHINESE)], "the next one does");
+}
+
+#[test]
 fn the_queue_keeps_order_and_says_when_it_was_full() {
     let queue: &'static Queue = Box::leak(Box::new(Queue::new()));
     let seen = |index: u64| match index % 5 {
@@ -179,33 +261,44 @@ fn the_queue_keeps_order_and_says_when_it_was_full() {
     };
     let writer = std::thread::spawn(move || {
         for index in 0..100_000 {
-            while queue.take_overrun() {}
             queue.put(seen(index), index);
-            // A full queue drops; this writer only goes on when the reader has caught up.
             if index % 512 == 511 {
                 std::thread::sleep(std::time::Duration::from_micros(200));
             }
         }
     });
+    // Whoever reads is told of every gap before anything that came after it.
     let mut last = None;
-    while !writer.is_finished() || last != Some(99_999) {
-        let Some((what, happened_at)) = queue.take() else { if writer.is_finished() { break } else { continue } };
-        assert_eq!(what, seen(happened_at));
-        assert!(last.is_none_or(|last| happened_at > last), "{happened_at} after {last:?}");
-        last = Some(happened_at);
+    let mut is_gap = false;
+    loop {
+        let is_over = writer.is_finished();
+        match queue.take() {
+            None if is_over => break,
+            None => {}
+            Some(Next::Missed) => is_gap = true,
+            Some(Next::Seen(what, happened_at)) => {
+                assert_eq!(what, seen(happened_at));
+                let follows = last.map_or(happened_at == 0, |last| happened_at == last + 1);
+                assert!(
+                    follows || is_gap && last.is_none_or(|last| happened_at > last),
+                    "{happened_at} after {last:?}"
+                );
+                (last, is_gap) = (Some(happened_at), false);
+            }
+        }
     }
     writer.join().unwrap();
+    assert!(last == Some(99_999) || is_gap);
 
     let small: &'static Queue = Box::leak(Box::new(Queue::new()));
-    for index in 0..1025 {
-        assert!(!small.take_overrun());
-        small.put(Seen::Click, index);
-    }
-    assert!(small.take_overrun());
-    assert!(!small.take_overrun(), "said once");
-    let mut taken = 0;
-    while small.take().is_some() {
-        taken += 1;
-    }
-    assert_eq!(taken, 1024);
+    (0..1024).for_each(|index| small.put(Seen::Click, index));
+    assert_eq!(small.take(), Some(Next::Seen(Seen::Click, 0)), "it holds that many");
+    (0..2).for_each(|index| small.put(Seen::Scroll, index));
+    assert_eq!(
+        (small.take(), small.take()),
+        (Some(Next::Missed), None),
+        "one too many, and nothing from before counts"
+    );
+    small.put(Seen::Click, 7);
+    assert_eq!(small.take(), Some(Next::Seen(Seen::Click, 7)));
 }

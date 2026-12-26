@@ -46,7 +46,7 @@ pub enum Input {
     /// The settings file has new contents, or can no longer be read.
     File(Result<Vec<u8>, String>),
     Sources(Listing),
-    /// Another window is in front.
+    /// A window has come to the front. It may have left again by now.
     Front(Option<Window>),
     Switch {
         slot: String,
@@ -304,9 +304,8 @@ impl Worker {
     fn status(&self) -> String {
         let mut text = String::new();
         for slot in &self.plan.slots {
-            let key = slot.key.unwrap_or("no key");
             let what = slot.target.as_ref().map_or("off", |target| target.name.as_str());
-            text += &format!("{key}: {} ({what})\n", slot.name);
+            text += &format!("{}: {} ({what})\n", slot.key_text(), slot.name);
         }
         for problem in &self.plan.problems {
             text += &format!("off: {problem}\n");

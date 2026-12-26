@@ -73,10 +73,14 @@ pub fn layout_in(window: Window) -> Option<Layout> {
     (layout != 0).then_some(layout)
 }
 
-/// The modifier keys that are down now, by the codes of the core.
-pub fn held() -> Vec<i64> {
-    let keys = MODIFIER_KEYS.iter().map(|(key, _, _)| *key);
+/// Whether a modifier key is down now, by the code of the core.
+pub fn is_down(code: i64) -> bool {
     // SAFETY: takes the number of a key. The highest bit says that it is down.
-    let is_down = |key: &u16| unsafe { GetAsyncKeyState(i32::from(*key)) } < 0;
-    keys.filter(|key| matches!(Key::of(*key), Key::Modifier(_)) && is_down(key)).filter_map(keys::code_of).collect()
+    keys::virtual_key_of(code).is_some_and(|key| unsafe { GetAsyncKeyState(i32::from(key)) } < 0)
+}
+
+/// The modifier keys that are down now.
+fn held() -> Vec<i64> {
+    let held = |key: &(u16, i64, &str)| matches!(Key::of(key.0), Key::Modifier(_)) && is_down(key.1);
+    MODIFIER_KEYS.iter().filter(|key| held(key)).map(|(_, code, _)| *code).collect()
 }

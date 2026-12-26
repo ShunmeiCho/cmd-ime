@@ -39,15 +39,15 @@ pub fn layout_of_method(registered: Option<Layout>, language: u16, loaded: &[Lay
     registered.or_else(|| loaded.contains(&of_language).then_some(of_language))
 }
 
-/// Ids are compared as they are written, so there is one way to write them.
+/// The core compares ids as they are written, so there is one way to write them.
 pub fn spelled(id: &str) -> String {
     id.trim().to_ascii_uppercase()
 }
 
-/// The ids a slot names, the best one first. The only place that knows in which field of the settings they are; the
-/// core gets one for Windows alone before the first release.
+/// The ids a slot names, the best one first, as they stand in the file. This and naming are the only place that knows in
+/// which field of the settings they are; the core gets one for Windows alone before the first release.
 pub fn ids_of(config: &Config, slot: &SlotId) -> Vec<String> {
-    config.preference(slot).preferred_ids.iter().map(|id| spelled(id)).collect()
+    config.preference(slot).preferred_ids
 }
 
 /// The other direction of ids_of. No language to fall back to: with Pinyin turned off, Wubi would take its place.
@@ -72,9 +72,12 @@ pub fn target(ids: &[String], listing: &Listing) -> Result<Target, String> {
     let preference = SourcePreference { preferred_ids: ids.to_vec(), ..SourcePreference::default() };
     let found = matcher::find_preferred(&preference, &known).source;
     let Some(source) = found.and_then(|found| sources.iter().find(|source| source.id == found.id)) else {
-        let installed = sources.iter().find(|source| ids.contains(&source.id));
-        let what = installed.map_or_else(|| ids.join(", "), |source| source.name.clone());
-        return Err(format!("{what} is not enabled in Windows"));
+        let meant = |source: &&Source| ids.iter().any(|id| spelled(id) == source.id);
+        return Err(match sources.iter().find(meant) {
+            Some(source) if source.is_enabled => format!("the id of {} has to be written {}", source.name, source.id),
+            Some(source) => format!("{} is not enabled in Windows", source.name),
+            None => format!("{} is not enabled in Windows", ids.join(", ")),
+        });
     };
     let layout = selectable(source, sources)?;
     Ok(Target { name: source.name.clone(), layout })

@@ -68,7 +68,7 @@ fn an_action_this_version_does_not_take_is_refused() {
     let peek = problems_with(|file| file["bindings"][1]["action"] = json!({"type": "showIndicator"}));
     assert_eq!(peek, ["binding 2 (right Ctrl): this version only switches to a slot"]);
     let nowhere = problems_with(|file| file["bindings"][1]["action"]["role"] = "klingon".into());
-    assert_eq!(nowhere, ["slot klingon: it names no input source"]);
+    assert_eq!(nowhere, ["slot klingon (right Ctrl): it names no input source"]);
     let nothing = problems_with(|file| file["bindings"][1]["action"] = json!({"type": "switchInputSource"}));
     assert_eq!(nothing, ["binding 2 (right Ctrl): it names no slot"]);
 }
@@ -105,9 +105,54 @@ fn bindings_are_counted_as_they_stand_in_the_file_with_those_that_do_not_read() 
     // Nothing but bindings that do not read was added since, and it is said all the same.
     program.send(Input::File(Ok(file.into_bytes())));
     let problems = program.problems();
-    let starts: Vec<&str> = problems.iter().map(|problem| &problem[..10]).collect();
-    assert_eq!(starts, ["binding 3 ", "binding 2:", "binding 4:"], "{problems:?}");
+    let starts: Vec<&str> = problems.iter().map(|problem| problem.split(':').next().unwrap()).collect();
+    assert_eq!(starts, ["binding 3 (right Shift)", "binding 2 (left Ctrl)", "binding 4 (left Ctrl)"], "{problems:?}");
     assert!(problems[1].contains("does not read") && problems[1].contains("gesture"), "{problems:?}");
+    let odd = |trigger: Value| {
+        problems_with(|file| file["bindings"][0] = json!({"trigger": trigger, "action": {"type": "?"}})).remove(0)
+    };
+    assert!(odd(json!({"keyName": "left-control"})).starts_with("binding 1 (left-control): it does not read"));
+    assert!(odd(json!(7)).starts_with("binding 1 (no key that is known): it does not read"));
+}
+
+#[test]
+fn a_binding_that_is_refused_for_what_it_does_still_has_its_key() {
+    let file = settings_of(|file| {
+        let mut peek = file["bindings"][1].clone();
+        peek["action"] = json!({"type": "showIndicator"});
+        file["bindings"].as_array_mut().unwrap().insert(0, peek);
+    });
+    let mut program = Program::with(&file, Ok(sources()));
+    program.tap(RIGHT_CTRL).wait(1.0).tap(LEFT_CTRL).wait(1.0);
+    assert_eq!(program.asked(), [(NOTEPAD, ENGLISH)], "the core would carry out the first one");
+    let problems = program.problems();
+    let expected = [
+        "binding 1 (right Ctrl): this version only switches to a slot",
+        "binding 3 (right Ctrl): binding 1 already has this key",
+    ];
+    assert_eq!(problems, expected);
+}
+
+#[test]
+fn a_binding_the_core_never_finds_leaves_its_key_to_the_next_one() {
+    let file = settings_of(|file| {
+        let mut double = file["bindings"][1].clone();
+        double["trigger"]["gesture"] = "doubleTap".into();
+        file["bindings"].as_array_mut().unwrap().insert(0, double);
+    });
+    let mut program = Program::with(&file, Ok(sources()));
+    program.tap(RIGHT_CTRL).wait(1.0);
+    assert_eq!((program.asked().len(), program.problems().len()), (1, 1));
+}
+
+#[test]
+fn a_tap_ends_with_the_settings_that_are_there_then() {
+    let mut program = Program::new();
+    let file = settings_of(|file| file["bindings"][1]["action"]["role"] = "english".into());
+    program.press(RIGHT_CTRL).wait(0.05).send(Input::File(Ok(file.into_bytes()))).release(RIGHT_CTRL).wait(1.0);
+    assert_eq!(program.asked(), [(NOTEPAD, ENGLISH)]);
+    program.send(Input::Status { caller: 1 });
+    assert!(program.answers()[0].2.contains("left Ctrl and right Ctrl: English (US)"), "{:?}", program.answers());
 }
 
 #[test]

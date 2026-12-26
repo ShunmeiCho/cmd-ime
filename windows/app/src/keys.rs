@@ -43,9 +43,10 @@ pub enum Key {
 }
 
 impl Key {
+    /// The hook thread asks this for every key, so it only looks into the table.
     pub fn of(virtual_key: u16) -> Key {
         match code_of(virtual_key) {
-            Some(code) if gesture::modifier_key(code).is_some() => Key::Modifier(code),
+            Some(code) if code != gesture::CAPS_LOCK_KEY => Key::Modifier(code),
             _ => Key::Another,
         }
     }

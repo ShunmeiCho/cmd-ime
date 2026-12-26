@@ -38,30 +38,33 @@ pub fn check(config: &Config) -> Checked {
     for (index, binding) in config.bindings.iter().enumerate().filter(|(_, binding)| binding.enabled) {
         let number = index + 1 + unread.iter().filter(|entry| entry.after <= index).count();
         let key = binding.trigger.key_code;
-        let earlier = taken.iter().find(|(known, _)| *known == key).map(|(_, number)| *number);
-        let reason = refusal(binding).or_else(|| {
-            // The core would carry out the first one and say nothing.
-            earlier.map(|earlier| format!("binding {earlier} already has this key"))
+        let reason = refusal_of_trigger(&binding.trigger).or_else(|| {
+            // The core carries out the first one and says nothing, whatever that one does.
+            let earlier = taken.iter().find(|(known, _)| *known == key).map(|(_, number)| *number);
+            taken.push((key, number));
+            let taken = earlier.map(|earlier| format!("binding {earlier} already has this key"));
+            taken.or_else(|| refusal_of_action(&binding.action))
         });
         match reason {
             Some(reason) => {
                 checked.refused.push(format!("binding {number} ({}): {reason}", trigger_name(&binding.trigger)));
             }
-            None => {
-                taken.push((key, number));
-                checked.usable.push(index);
-            }
+            None => checked.usable.push(index),
         }
     }
     for (place, entry) in unread.iter().enumerate() {
         let error = Binding::read(&entry.value).err().map(|error| error.to_string()).unwrap_or_default();
-        checked.refused.push(format!("binding {}: it does not read: {error}", entry.after + place + 1));
+        let trigger = &entry.value["trigger"];
+        // As far as the key can be made out.
+        let name = trigger["keyCode"].as_i64().and_then(keys::name_of).or(trigger["keyName"].as_str());
+        let key = name.unwrap_or("no key that is known");
+        checked.refused.push(format!("binding {} ({key}): it does not read: {error}", entry.after + place + 1));
     }
     checked
 }
 
-fn refusal(binding: &Binding) -> Option<String> {
-    let trigger = &binding.trigger;
+/// Why this version does not take what the core would.
+fn refusal_of_trigger(trigger: &KeyTrigger) -> Option<String> {
     const ONLY: &str = "this version takes a single tap of the left or the right Ctrl key";
     if trigger.kind != TriggerKind::OneShotModifier || !trigger.modifiers.is_empty() {
         return Some(format!("{ONLY}, and no keys pressed together"));
@@ -80,14 +83,16 @@ fn refusal(binding: &Binding) -> Option<String> {
     }
     // The core goes by the code and the name and carries out nothing when they differ.
     let named = shortcut::one_shot_for(trigger.key_code).map(|known| known.key_name).unwrap_or_default();
-    if named != trigger.key_name {
-        return Some(format!("keyCode {} is {named}, but keyName says {}", trigger.key_code, trigger.key_name));
-    }
-    if binding.action.kind != ActionType::SwitchInputSource {
+    (named != trigger.key_name)
+        .then(|| format!("keyCode {} is {named}, but keyName says {}", trigger.key_code, trigger.key_name))
+}
+
+fn refusal_of_action(action: &Action) -> Option<String> {
+    if action.kind != ActionType::SwitchInputSource {
         return Some("this version only switches to a slot".into());
     }
     // A slot that is named here and defined nowhere exists all the same: the core adds it, without a source.
-    binding.action.role.is_none().then(|| "it names no slot".into())
+    action.role.is_none().then(|| "it names no slot".into())
 }
 
 fn trigger_name(trigger: &KeyTrigger) -> String {

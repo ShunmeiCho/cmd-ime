@@ -11,6 +11,7 @@ use windows::Win32::System::Threading::{
 use super::desktop::Screen;
 use super::interface::{News, ToInterface};
 use super::{Wake, files, hook, pipe, seconds};
+use crate::queue::Next;
 use crate::worker::{Input, Output, Worker};
 
 pub fn start(inputs: Receiver<Input>, wake: Wake, to_interface: ToInterface) -> windows::core::Result<()> {
@@ -29,13 +30,12 @@ fn run(inputs: &Receiver<Input>, wake: Wake, timer: Wake, to_interface: &ToInter
     let mut worker = Worker::default();
     let mut out = Vec::new();
     loop {
-        while let Some((seen, happened_at)) = hook::QUEUE.take() {
-            let happened_at = happened_at as f64 / 1e6;
-            worker.handle(seconds(), Input::Seen { seen, happened_at }, &Screen, &mut out);
-        }
-        if hook::QUEUE.take_overrun() {
-            files::log("more keys came than the queue holds");
-            worker.handle(seconds(), Input::Missed, &Screen, &mut out);
+        while let Some(next) = hook::QUEUE.take() {
+            let input = match next {
+                Next::Seen(seen, happened_at) => Input::Seen { seen, happened_at: happened_at as f64 / 1e6 },
+                Next::Missed => Input::Missed,
+            };
+            worker.handle(seconds(), input, &Screen, &mut out);
         }
         // One at a time: a key that came meanwhile goes first.
         let input = inputs.try_recv();

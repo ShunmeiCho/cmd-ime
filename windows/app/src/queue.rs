@@ -14,12 +14,21 @@ pub enum Seen {
     Scroll,
 }
 
-/// One writer, the hook thread, and one reader, the worker.
+/// What the worker gets from the queue.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Next {
+    /// What was seen, and when it happened, in microseconds.
+    Seen(Seen, u64),
+    /// Something may have gone by unseen, before everything that comes from now on.
+    Missed,
+}
+
+/// One writer, the hook thread, and one reader, the worker. Every thread may say that something was missed.
 pub struct Queue {
     places: [AtomicU64; PLACES],
     written: AtomicUsize,
     read: AtomicUsize,
-    is_overrun: AtomicBool,
+    has_missed: AtomicBool,
 }
 
 impl Queue {
@@ -29,35 +38,39 @@ impl Queue {
             places: [const { AtomicU64::new(0) }; PLACES],
             written: AtomicUsize::new(0),
             read: AtomicUsize::new(0),
-            is_overrun: AtomicBool::new(false),
+            has_missed: AtomicBool::new(false),
         }
     }
 
-    /// What was seen and when it happened, in microseconds. Without room it is dropped, and the worker learns that from
-    /// take_overrun.
+    /// Without room it is dropped, and counts as missed.
     pub fn put(&self, seen: Seen, happened_at: u64) {
         let written = self.written.load(Ordering::Relaxed);
         if written.wrapping_sub(self.read.load(Ordering::Acquire)) == PLACES {
-            self.is_overrun.store(true, Ordering::Release);
-            return;
+            return self.miss();
         }
         self.places[written % PLACES].store(happened_at << 8 | u64::from(packed(seen)), Ordering::Relaxed);
         self.written.store(written.wrapping_add(1), Ordering::Release);
     }
 
-    pub fn take(&self) -> Option<(Seen, u64)> {
+    /// Something may have gone by unseen.
+    pub fn miss(&self) {
+        self.has_missed.store(true, Ordering::Release);
+    }
+
+    /// What was missed may belong anywhere among what still waits here, so all of that is thrown away: a tap that was
+    /// begun before must not end after it, and one tap too few does no harm.
+    pub fn take(&self) -> Option<Next> {
+        if self.has_missed.swap(false, Ordering::AcqRel) {
+            self.read.store(self.written.load(Ordering::Acquire), Ordering::Release);
+            return Some(Next::Missed);
+        }
         let read = self.read.load(Ordering::Relaxed);
         if read == self.written.load(Ordering::Acquire) {
             return None;
         }
         let place = self.places[read % PLACES].load(Ordering::Relaxed);
         self.read.store(read.wrapping_add(1), Ordering::Release);
-        Some((unpacked(place as u8), place >> 8))
-    }
-
-    /// Whether events were dropped since the last time this was asked.
-    pub fn take_overrun(&self) -> bool {
-        self.is_overrun.swap(false, Ordering::AcqRel)
+        Some(Next::Seen(unpacked(place as u8), place >> 8))
     }
 }
 

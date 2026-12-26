@@ -12,6 +12,7 @@ use windows::Win32::Security::{
 };
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::System::RemoteDesktop::{NOTIFY_FOR_THIS_SESSION, WTSRegisterSessionNotification};
+use windows::Win32::System::SystemInformation::GetTickCount64;
 use windows::Win32::System::Threading::{
     GetCurrentProcess, OpenProcess, OpenProcessToken, PROCESS_QUERY_LIMITED_INFORMATION,
 };
@@ -29,6 +30,7 @@ use windows::core::{PCWSTR, w};
 
 use super::indicator::Indicator;
 use super::profiles::{Profiles, tag_of};
+use super::registry::Watch;
 use super::tray::{self, Choice, Tray};
 use super::{ToWorker, Wake, close, desktop, files, hook, pipe, seconds, wide, work};
 use crate::plan::Plan;
@@ -40,19 +42,16 @@ const NEWS: u32 = WM_APP;
 /// How often the layout is read for the tray, in milliseconds, and how many times that is a look at the settings file.
 const LOOK: u32 = 250;
 const LOOKS_PER_FILE: u64 = 8;
+/// Where Windows keeps which input methods this user has.
+const METHODS: &str = r"Software\Microsoft\CTF";
 /// Listing the sources is worth a line in the log when it takes longer than this, and than ever before.
 const LONG: Duration = Duration::from_millis(50);
 
 /// What the other threads have for this one.
 pub enum News {
-    Show {
-        window: Window,
-        layout: Layout,
-    },
+    Show { window: Window, layout: Layout },
     Plan(Plan),
     ListSources,
-    /// The keyboard hook is in place, or why not.
-    Hook(Option<String>),
 }
 
 #[derive(Clone)]
@@ -74,18 +73,22 @@ struct Interface {
     to_worker: ToWorker,
     news: Receiver<News>,
     profiles: Result<Profiles, String>,
+    /// Hears when an input source is added or removed.
+    methods: Option<Watch>,
     listing: Listing,
     longest_list: Duration,
     plan: Plan,
-    hook_problem: Option<String>,
+    hook_problems: Vec<String>,
+    /// How many times the keyboard hook was installed, as far as it was told.
+    hooks_told: u32,
     indicator: Indicator,
     tray: Tray,
     /// What the settings file held when it was last read.
     file: Option<Result<Vec<u8>, String>>,
     looks: u64,
     watchdog: Watchdog,
-    /// When Windows last reported a key without the hook, by the tick count.
-    raw_key: Option<u32>,
+    /// When Windows last reported a key without the hook, in the milliseconds that it is running.
+    raw_key: u64,
     front: Option<Window>,
     /// A window with more rights is in front. Its keys are not for this program.
     is_blind: bool,
@@ -135,16 +138,20 @@ pub fn run() -> windows::core::Result<()> {
         to_worker: to_worker.clone(),
         news: interface_news,
         profiles: Profiles::open().map_err(|error| error.to_string()),
+        methods: Watch::new(METHODS)
+            .inspect_err(|error| files::log(&format!("a new input source may be noticed late: {error}")))
+            .ok(),
         listing: Err("not asked yet".into()),
         longest_list: LONG,
         plan: Plan::default(),
-        hook_problem: None,
+        hook_problems: Vec::new(),
+        hooks_told: 1,
         indicator: Indicator::new(module)?,
         tray: Tray::new(window),
         file: None,
         looks: 0,
         watchdog: Watchdog::default(),
-        raw_key: None,
+        raw_key: 0,
         front: None,
         is_blind: false,
         hears_of_locks: false,
@@ -158,10 +165,11 @@ pub fn run() -> windows::core::Result<()> {
         interface.read_file();
         interface.hear_of_locks();
     });
-    pipe::start(to_worker.clone());
+    let wake = to_worker.wake;
+    pipe::start(to_worker);
     listen(window)?;
-    hook::start(to_worker, move |problem| to_interface.send(News::Hook(problem)));
-    with(Interface::front_changed);
+    hook::start(wake, module);
+    with(|interface| interface.front_changed(desktop::front()));
     let mut message = MSG::default();
     // SAFETY: message is valid for writes.
     unsafe {
@@ -193,17 +201,17 @@ impl Interface {
         while let Ok(news) = self.news.try_recv() {
             match news {
                 News::Show { window, layout } => {
-                    self.indicator.show(&sources::name_of(layout, &self.listing), window, layout);
+                    if desktop::front() == Some(window) {
+                        self.indicator.show(&sources::name_of(layout, &self.listing), window);
+                    }
                 }
                 News::Plan(plan) => self.plan = plan,
                 News::ListSources => self.list(),
-                News::Hook(problem) => self.hook_problem = problem,
             }
         }
         self.show_what_is_there();
     }
 
-    /// Windows does not say when an input source is added, so they are listed again whenever that is likely.
     fn list(&mut self) {
         let began = Instant::now();
         let listing = self.profiles.as_ref().map_err(Clone::clone).and_then(Profiles::list);
@@ -240,8 +248,12 @@ impl Interface {
         self.looks += 1;
         // A notice may have been lost while something else was going on.
         self.take_news();
-        if desktop::front() != self.front {
-            self.front_changed();
+        let front = desktop::front();
+        if front != self.front {
+            self.front_changed(front);
+        }
+        if self.methods.as_ref().is_some_and(Watch::has_changed) {
+            self.list();
         }
         if self.looks.is_multiple_of(LOOKS_PER_FILE) {
             self.read_file();
@@ -250,23 +262,42 @@ impl Interface {
             }
             self.hear_of_locks();
         }
+        self.look_at_hooks();
+        self.show_what_is_there();
+        self.tray.keep();
+    }
+
+    /// Puts into words what the hook thread left in numbers, and watches over it.
+    fn look_at_hooks(&mut self) {
+        let problems = hook::problems();
+        for problem in problems.iter().filter(|problem| !self.hook_problems.contains(problem)) {
+            files::log(problem);
+        }
+        self.hook_problems = problems;
+        let installed = hook::installed();
+        if installed > self.hooks_told {
+            self.hooks_told = installed;
+            let before = if hook::was_gone() { "Windows had removed it" } else { "it was still there" };
+            files::log(&format!("the keyboard hook is installed again after {} keys; {before}", hook::keys_seen()));
+        }
+        if self.is_blind {
+            self.watchdog.excuse(running_for());
+        }
         // A hook that could not be installed is tried again by its own thread.
-        let is_lost = self.hook_problem.is_none()
-            && self.watchdog.look(seconds(), hook::last_seen(), self.raw_key, self.is_blind);
+        let is_lost = hook::is_installed() && self.watchdog.look(seconds(), hook::last_seen(), self.raw_key);
         if is_lost && hook::install_again() {
             files::log("the hook has missed keys for a second");
         }
-        self.show_what_is_there();
-        self.tray.keep();
     }
 
     /// The tray icon always says what the window in front has. The indicator does while it is to be seen.
     fn show_what_is_there(&mut self) {
         let front = desktop::front();
         let layout = front.and_then(desktop::layout_in);
-        self.indicator.follow(front, layout, |layout| sources::name_of(layout, &self.listing));
+        let name = layout.map(|layout| sources::name_of(layout, &self.listing));
+        self.indicator.follow(front, name.as_deref());
         let badge = sources::badge(&layout.map(|layout| tag_of(layout as u16)).unwrap_or_default());
-        let mut text = layout.map_or("WinIME".into(), |layout| sources::name_of(layout, &self.listing));
+        let mut text = name.unwrap_or("WinIME".into());
         if !self.problems().is_empty() {
             text += "\nSomething is off: click for the reason";
         }
@@ -274,25 +305,26 @@ impl Interface {
     }
 
     fn problems(&self) -> Vec<String> {
-        self.hook_problem.iter().chain(&self.plan.problems).cloned().collect()
+        self.hook_problems.iter().chain(&self.plan.problems).cloned().collect()
     }
 
     /// What the menu tells: what each key does, and everything that is off.
     fn lines(&self) -> Vec<String> {
-        let keys = self.plan.slots.iter().filter_map(|slot| {
-            let target = slot.target.as_ref().ok()?;
-            Some(format!("{}: {}", slot.key?, target.name))
-        });
+        let working = self.plan.slots.iter().filter_map(|slot| Some((slot, slot.target.as_ref().ok()?)));
+        let keys = working.filter(|(slot, _)| !slot.keys.is_empty());
+        let keys = keys.map(|(slot, target)| format!("{}: {}", slot.key_text(), target.name));
         keys.chain(self.problems()).collect()
     }
 
-    fn front_changed(&mut self) {
-        let front = desktop::front();
+    /// A window has come to the front, and may have left again by now: every one of them ends what was begun for the one
+    /// before.
+    fn front_changed(&mut self, front: Option<Window>) {
         self.front = front;
         let was_blind = std::mem::replace(&mut self.is_blind, front.is_some_and(has_more_rights));
         self.to_worker.send(Input::Front(front));
         if was_blind && !self.is_blind {
-            self.missed();
+            self.watchdog.excuse(running_for());
+            hook::missed();
         }
         // Whoever has just added an input source did it in another window.
         self.list();
@@ -307,22 +339,21 @@ impl Interface {
             self.hears_of_locks = unsafe { WTSRegisterSessionNotification(window, NOTIFY_FOR_THIS_SESSION) }.is_ok();
         }
     }
-
-    fn missed(&self) {
-        hook::look_at_ctrl();
-        self.to_worker.send(Input::Missed);
-    }
 }
 
-unsafe extern "system" fn on_event(_: HWINEVENTHOOK, event: u32, _: HWND, _: i32, _: i32, _: u32, _: u32) {
-    with(|interface| {
-        if event == EVENT_SYSTEM_DESKTOPSWITCH {
-            // The screen that asks for more rights comes or goes. Keys let go there are not seen here.
-            interface.missed();
-        } else {
-            interface.front_changed();
-        }
-    });
+/// The milliseconds that Windows is running.
+fn running_for() -> u64 {
+    // SAFETY: takes nothing and returns a number.
+    unsafe { GetTickCount64() }
+}
+
+unsafe extern "system" fn on_event(_: HWINEVENTHOOK, event: u32, window: HWND, _: i32, _: i32, _: u32, _: u32) {
+    if event == EVENT_SYSTEM_DESKTOPSWITCH {
+        // The screen that asks for more rights comes or goes. Keys let go there are not seen here.
+        hook::missed();
+    } else {
+        with(|interface| interface.front_changed(Some(Window(window.0 as isize))));
+    }
 }
 
 unsafe extern "system" fn on_message(window: HWND, message: u32, what: WPARAM, about: LPARAM) -> LRESULT {
@@ -330,20 +361,21 @@ unsafe extern "system" fn on_message(window: HWND, message: u32, what: WPARAM, a
         NEWS => with(Interface::take_news),
         WM_TIMER => with(Interface::look),
         WM_INPUT => {
-            // SAFETY: takes nothing and returns a number.
-            let time = unsafe { GetMessageTime() } as u32;
-            with(|interface| interface.raw_key = Some(time));
+            let now = running_for();
+            // It has the lower half of that number, as it was then. SAFETY: takes nothing and returns a number.
+            let age = (now as u32).wrapping_sub(unsafe { GetMessageTime() } as u32);
+            with(|interface| interface.raw_key = now.saturating_sub(age.into()));
             // SAFETY: the parameters go on as they came. Windows frees the event there.
             return unsafe { DefWindowProcW(window, message, what, about) };
         }
-        WM_WTSSESSION_CHANGE => with(|interface| {
-            interface.missed();
-            interface.list();
-        }),
-        WM_POWERBROADCAST if what.0 as u32 == PBT_APMRESUMEAUTOMATIC => with(|interface| {
-            interface.missed();
-            interface.list();
-        }),
+        WM_WTSSESSION_CHANGE => {
+            hook::missed();
+            with(Interface::list);
+        }
+        WM_POWERBROADCAST if what.0 as u32 == PBT_APMRESUMEAUTOMATIC => {
+            hook::missed();
+            with(Interface::list);
+        }
         // A click, the Enter key and the key for menus.
         tray::CLICKED if [WM_CONTEXTMENU, WM_USER, WM_USER + 1].contains(&(about.0 as u32 & 0xffff)) => {
             open_menu(window)

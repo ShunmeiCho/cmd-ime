@@ -109,6 +109,8 @@ impl Program {
         let mut program = Program { worker: Worker::default(), desktop, now: 1.0, outputs: Vec::new() };
         program.send(Input::File(Ok(file.as_bytes().to_vec())));
         program.send(Input::Sources(listing));
+        // The hook says so when it is installed.
+        program.send(Input::Missed);
         program
     }
 

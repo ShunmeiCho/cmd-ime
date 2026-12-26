@@ -10,8 +10,8 @@ use crate::sources::{self, Listing, Target};
 pub struct Slot {
     pub id: SlotId,
     pub name: String,
-    /// The key that selects it, when a binding that works says so.
-    pub key: Option<&'static str>,
+    /// The keys that select it, by the bindings that work.
+    pub keys: Vec<&'static str>,
     /// What a switch to it asks for, or why there can be none.
     pub target: Result<Target, String>,
 }
@@ -25,24 +25,34 @@ pub struct Plan {
     pub problems: Vec<String>,
 }
 
+impl Slot {
+    /// Such as "left Ctrl and right Ctrl", or "no key".
+    pub fn key_text(&self) -> String {
+        if self.keys.is_empty() { "no key".into() } else { self.keys.join(" and ") }
+    }
+}
+
 pub fn plan(config: &Config, listing: &Listing) -> Plan {
     let checked = settings::check(config);
     let usable: Vec<&Binding> = checked.usable.iter().map(|index| &config.bindings[*index]).collect();
-    let key_of =
-        |slot: &SlotId| usable.iter().find(|b| b.switches_to(slot)).and_then(|b| keys::name_of(b.trigger.key_code));
+    let keys_of = |slot: &SlotId| {
+        usable.iter().filter(|b| b.switches_to(slot)).filter_map(|b| keys::name_of(b.trigger.key_code)).collect()
+    };
     let slots: Vec<Slot> = config
         .slots
         .iter()
         .map(|slot| Slot {
             id: slot.id.clone(),
             name: slot.name.clone(),
-            key: key_of(&slot.id),
+            keys: keys_of(&slot.id),
             target: sources::target(&sources::ids_of(config, &slot.id), listing),
         })
         .collect();
     let bindings = usable.into_iter().cloned().collect();
-    let off =
-        slots.iter().filter_map(|slot| slot.target.as_ref().err().map(|why| format!("slot {}: {why}", slot.name)));
+    let off = slots.iter().filter_map(|slot| {
+        let why = slot.target.as_ref().err()?;
+        Some(format!("slot {} ({}): {why}", slot.name, slot.key_text()))
+    });
     let problems = checked.refused.into_iter().chain(off).collect();
     Plan { bindings, slots, problems }
 }

@@ -26,6 +26,21 @@ fn after_two_seconds_the_layout_that_is_there_is_shown_and_a_later_change_follow
     assert_eq!(shown_after(Some(3.3), 5.0), [(2000, ENGLISH), (3300, CHINESE)]);
     assert_eq!(shown_after(None, 60.0), [(2000, ENGLISH)]);
     assert_eq!(shown_after(None, 1.9), []);
+
+    let mut elsewhere = Program::new();
+    elsewhere.windows_take(None).tap(RIGHT_CTRL).wait(2.5).window_has(NOTEPAD, Some(0x0411_0411));
+    elsewhere.wait(1.0);
+    let shown: Vec<u32> = elsewhere.shown().into_iter().map(|(_, layout)| layout).collect();
+    assert_eq!(shown, [ENGLISH, 0x0411_0411], "also to a layout nobody asked for");
+}
+
+#[test]
+fn a_tap_during_a_command_ends_the_wait_of_the_command() {
+    let mut program = Program::new();
+    program.windows_take(Some(0.3)).send(Input::Switch { slot: "chinese".into(), caller: 1 }).wait(0.01);
+    program.tap(LEFT_CTRL).wait(1.0);
+    assert_eq!(program.answers(), [(1, false, "another switch came after it".into())]);
+    assert_eq!(program.asked(), [(NOTEPAD, CHINESE), (NOTEPAD, ENGLISH)]);
 }
 
 #[test]
@@ -44,6 +59,15 @@ fn another_window_in_front_ends_it() {
     unnoticed.windows_take(Some(0.5)).tap(RIGHT_CTRL).bring_quietly(Some(EDITOR));
     unnoticed.wait(5.0);
     assert_eq!(unnoticed.shown(), []);
+}
+
+#[test]
+fn a_window_that_was_in_front_only_for_a_moment_ends_it_too() {
+    let mut program = Program::new();
+    program.windows_take(Some(0.5)).tap(RIGHT_CTRL).wait(0.1);
+    // Both notices come when the first window is back already.
+    program.send(Input::Front(Some(EDITOR))).send(Input::Front(Some(NOTEPAD))).wait(5.0);
+    assert_eq!(program.shown(), []);
 }
 
 #[test]

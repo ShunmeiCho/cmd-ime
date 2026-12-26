@@ -1,9 +1,12 @@
 //! Reading the registry. Nothing in this program writes to it.
 
-use windows::Win32::Foundation::WIN32_ERROR;
+use windows::Win32::Foundation::{HANDLE, WAIT_OBJECT_0, WIN32_ERROR};
 use windows::Win32::System::Registry::{
-    HKEY, HKEY_LOCAL_MACHINE, KEY_READ, RRF_RT_REG_SZ, RegCloseKey, RegEnumKeyExW, RegGetValueW, RegOpenKeyExW,
+    HKEY, HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE, KEY_NOTIFY, KEY_READ, REG_NOTIFY_CHANGE_LAST_SET,
+    REG_NOTIFY_CHANGE_NAME, RRF_RT_REG_SZ, RegCloseKey, RegEnumKeyExW, RegGetValueW, RegNotifyChangeKeyValue,
+    RegOpenKeyExW,
 };
+use windows::Win32::System::Threading::{CreateEventW, WaitForSingleObject};
 use windows::core::{PCWSTR, PWSTR};
 
 use super::wide;
@@ -51,4 +54,40 @@ pub fn inside(key: &str) -> Vec<String> {
         let _ = RegCloseKey(opened);
     }
     names
+}
+
+/// Hears of every change inside a key below HKEY_CURRENT_USER, for as long as the program runs.
+pub struct Watch {
+    key: HKEY,
+    changed: HANDLE,
+}
+
+impl Watch {
+    /// The thread that makes it has to stay.
+    pub fn new(key: &str) -> windows::core::Result<Watch> {
+        let path = wide(key);
+        let mut opened = HKEY::default();
+        // SAFETY: the path ends in zero, and opened is valid for writes. Neither handle is ever closed.
+        let changed = unsafe {
+            RegOpenKeyExW(HKEY_CURRENT_USER, PCWSTR(path.as_ptr()), None, KEY_NOTIFY, &mut opened).ok()?;
+            CreateEventW(None, false, false, None)?
+        };
+        let watch = Watch { key: opened, changed };
+        watch.ask()?;
+        Ok(watch)
+    }
+
+    /// Whether something changed since this was asked. What changes from now on is for the next time.
+    pub fn has_changed(&self) -> bool {
+        // SAFETY: the event stays open.
+        let has_changed = unsafe { WaitForSingleObject(self.changed, 0) } == WAIT_OBJECT_0;
+        has_changed && self.ask().is_ok()
+    }
+
+    /// Windows says it once for each time it is asked.
+    fn ask(&self) -> windows::core::Result<()> {
+        let what = REG_NOTIFY_CHANGE_NAME | REG_NOTIFY_CHANGE_LAST_SET;
+        // SAFETY: both handles stay open.
+        unsafe { RegNotifyChangeKeyValue(self.key, true, what, Some(self.changed), true) }.ok()
+    }
 }
