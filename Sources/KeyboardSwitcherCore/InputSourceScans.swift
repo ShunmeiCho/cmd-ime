@@ -33,6 +33,8 @@ public final class InputSourceScans {
         var number: Int
         /// Why that one failed, nil while it is on its way.
         var problem: String?
+        /// What the user was told of a failure. That is so until a later scan has worked, also while this is tried again.
+        var told: String?
         var isWaiting = false
         var waits = InputSourceScans.waits[...]
 
@@ -52,6 +54,10 @@ public final class InputSourceScans {
     }
     /// The scan the listener that runs began with, nil when none runs.
     private var run: Int?
+    /// The last that was told. The user may have taken it down.
+    private var said: String? {
+        didSet { onNotice?(said) }
+    }
 
     #if DEBUG
     var requestsKeptForTesting: Int { open.count }
@@ -99,14 +105,14 @@ public final class InputSourceScans {
     private func openChanged() {
         guard !open.isEmpty else {
             switcher.onLeftOut = nil
-            onNotice?(nil)
+            said = nil
             return
         }
         switcher.onLeftOut = { [weak self] source in
             MainActor.assumeIsolated {
-                self?.onNotice?(CoreLocalization.text(
+                self?.said = CoreLocalization.text(
                     "%@ was not used: the last check of the input sources did not find it, and none has worked since.", source.localizedName
-                ))
+                )
             }
         }
     }
@@ -137,12 +143,15 @@ public final class InputSourceScans {
             guard request === open.last else { return .passedOver }
             switcher.updateConfig(switcher.config)
             outcome = .failed(problem, sources: try? switcher.currentSources())
+            request.told = nil
             failed(request, problem)
         } else if let result, number > taken {
             taken = number
             switcher.updateConfig(switcher.config, scan: result)
             outcome = .taken(result.sources)
             open.removeAll { $0.number <= number }
+            // What was said of a source left out is over. One begun later may have failed: that is the first of them.
+            if said != open.first?.told { said = open.first?.told }
         } else {
             return .passedOver
         }
@@ -151,7 +160,11 @@ public final class InputSourceScans {
     }
 
     private func failed(_ request: Request, _ problem: String) {
-        onNotice?(CoreLocalization.text("Input source refresh failed: %@", problem))
+        let text = CoreLocalization.text("Input source refresh failed: %@", problem)
+        if request.told != text {
+            request.told = text
+            said = text
+        }
         // Nobody presses anything while no listener runs, and the next one has the sources scanned for.
         guard let run, !request.isWaiting, let wait = request.waits.popFirst() else { return }
         request.isWaiting = true
