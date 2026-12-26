@@ -87,7 +87,7 @@ Between the two looks at the window behind, only the program switches: the measu
 
 | No. | Program | Version | What to do | What should be seen | What was seen | Passed | Evidence | Commit |
 |---|---|---|---|---|---|---|---|---|
-| F4.1 | Notepad in front, a window of the measuring tool behind | | Put the window behind into Pinyin and press Shift; type `nihao` and a space there, which gives `nihao` and a space. Bring Notepad to the front and tap right Ctrl and left Ctrl in turn, ten times each. Bring the window behind to the front, tap nothing, and type `nihao` and a space. | `nihao` and a space in the window that was behind | | | | |
+| F4.1 | Notepad in front, a window of the measuring tool behind | | Put the window behind into Pinyin and press Shift; type `nihao` and a space there, which gives `nihao` and a space. Bring Notepad to the front and tap left Ctrl and right Ctrl in turn, ten times each, so that Pinyin is the last. Bring the window behind to the front, tap nothing, and type `nihao` and a space. | `nihao` and a space in the window that was behind, and it has Pinyin: its English mode is as it was | | | | |
 
 ## F6. Settings file
 
@@ -97,7 +97,7 @@ No program in particular; where text is needed, Notepad.
 |---|---|---|---|---|---|---|---|---|
 | F6.1 | Notepad | | Exchange the two keys in the settings file and save it. Start in the US keyboard, tap left Ctrl, type `nihao` and a space. Tap right Ctrl, type it again. | 你好, then `nihao` and a space | | | | |
 | F6.2 | — | | Write right Shift as the key of one slot and save the file. Then the same with the left Win key, and with Ctrl and Space together. | each time an error that names the binding, the key and the reason; the other slot still switches | | | | |
-| F6.3 | — | | On a machine where a second input method has the layout number of Pinyin: start the program, open the menu of the tray icon, run `list` and `current`, tap right Ctrl. | it says that the layout is ambiguous and which sources share it; the slot is not bound and the tap does nothing; nowhere is another source called Microsoft Pinyin | | | | |
+| F6.3 | — | | On a machine where a second input method has the layout number of Pinyin: start the program, open the menu of the tray icon, run `winimectl list` and `winimectl current`, tap right Ctrl. | it says that the layout is ambiguous and which sources share it; the slot is not bound and the tap does nothing; nowhere is another source called Microsoft Pinyin | | | | |
 | F6.4 | — | | Add a field the program does not know at the top, in a slot, in a trigger, in an action and in a source. Let the program read the file and write it. | every one of these fields is still there with its value. The first version writes the file only when it is new or migrated, so the evidence is the test that reads and writes it | | | | |
 
 ## F7. Command line
@@ -106,9 +106,9 @@ Notepad is in front the whole time; the command is started with a delay, so that
 
 | No. | Program | Version | What to do | What should be seen | What was seen | Passed | Evidence | Commit |
 |---|---|---|---|---|---|---|---|---|
-| F7.1 | Notepad | | Run `list`. | the US keyboard and Microsoft Pinyin with their layouts and slots | | | | |
-| F7.2 | Notepad | | Start in the US keyboard. Run `switch` for the slot of Pinyin, type `nihao` and a space. Run it for the slot of the US keyboard, type it again. | 你好, then `nihao` and a space; the indicator and the tray icon do the same as after a tap | | | | |
-| F7.3 | Notepad | | Start in each of the two in turn and run `current`. Select one with Win and Space and run it again. | each time the source that the text shows, also after Win and Space | | | | |
+| F7.1 | Notepad | | Run `winimectl list`. | the US keyboard and Microsoft Pinyin with their layouts and slots | | | | |
+| F7.2 | Notepad | | Start in the US keyboard. Run `winimectl switch chinese`, type `nihao` and a space. Run `winimectl switch english`, type it again. | 你好, then `nihao` and a space; the indicator and the tray icon do the same as after a tap | | | | |
+| F7.3 | Notepad | | Start in each of the two in turn and run `winimectl current`. Select one with Win and Space and run it again. | each time the source that the text shows, also after Win and Space | | | | |
 
 ## F8. Indicator and tray icon
 

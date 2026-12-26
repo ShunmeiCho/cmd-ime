@@ -106,16 +106,7 @@ fn reply(request: &str, to_worker: &ToWorker) -> (bool, String) {
     let input = match request.split_once(' ').unwrap_or((request, "")) {
         ("switch", slot) => Input::Switch { slot: slot.into(), caller },
         ("status", _) => Input::Status { caller },
-        #[cfg(feature = "stall")]
-        ("stall", milliseconds) => {
-            hook::stall::ask(milliseconds.parse().unwrap_or(0));
-            return (true, String::new());
-        }
-        #[cfg(feature = "stall")]
-        ("lose", _) => {
-            hook::stall::lose();
-            return (true, String::new());
-        }
+        ("times", _) => return (true, hook::times()),
         _ => return (false, "the running program does not know this command".into()),
     };
     let is_status = matches!(input, Input::Status { .. });

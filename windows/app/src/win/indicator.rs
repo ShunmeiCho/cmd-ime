@@ -11,10 +11,10 @@ use windows::Win32::Graphics::Gdi::{
 use windows::Win32::UI::HiDpi::{GetDpiForMonitor, MDT_EFFECTIVE_DPI};
 use windows::Win32::UI::WindowsAndMessaging::{
     CreateWindowExW, DefWindowProcW, HWND_TOPMOST, KillTimer, LWA_ALPHA, RegisterClassW, SW_HIDE, SWP_NOACTIVATE,
-    SWP_SHOWWINDOW, SetLayeredWindowAttributes, SetTimer, SetWindowPos, ShowWindow, WM_PAINT, WM_TIMER, WNDCLASSW,
-    WS_EX_LAYERED, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_EX_TRANSPARENT, WS_POPUP,
+    SWP_SHOWWINDOW, SetLayeredWindowAttributes, SetTimer, SetWindowPos, SetWindowTextW, ShowWindow, WM_PAINT, WM_TIMER,
+    WNDCLASSW, WS_EX_LAYERED, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_EX_TRANSPARENT, WS_POPUP,
 };
-use windows::core::w;
+use windows::core::{HSTRING, w};
 
 use super::desktop;
 use crate::worker::Window;
@@ -74,8 +74,8 @@ impl Indicator {
     }
 
     /// Low in the middle of the screen that has this window.
-    pub fn show(&self, text: &str, beside: Window) {
-        let text: Vec<u16> = text.encode_utf16().collect();
+    pub fn show(&self, text_shown: &str, beside: Window) {
+        let text: Vec<u16> = text_shown.encode_utf16().collect();
         // SAFETY: everything is asked with buffers of the size it says, and what is made is deleted. The region belongs
         // to the window once it is set.
         unsafe {
@@ -104,6 +104,8 @@ impl Indicator {
                 Some(CreateRoundRectRgn(0, 0, width + 1, height + 1, scaled(20), scaled(20))),
                 false,
             );
+            // Nobody sees the title. A screen reader and the tests can read it.
+            let _ = SetWindowTextW(self.window, &HSTRING::from(text_shown));
             let how = SWP_NOACTIVATE | SWP_SHOWWINDOW;
             let _ = SetWindowPos(self.window, Some(HWND_TOPMOST), left, top, width, height, how);
             let _ = InvalidateRect(Some(self.window), None, true);

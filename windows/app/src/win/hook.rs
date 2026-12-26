@@ -60,13 +60,25 @@ impl Times {
         let count = self.count.fetch_add(1, Ordering::Relaxed);
         self.places[count % self.places.len()].store(micros.min(u64::from(u32::MAX)) as u32, Ordering::Relaxed);
     }
+
+    /// From the oldest to the newest, each with its number since the start.
+    fn all(&self) -> Vec<(usize, u32)> {
+        let count = self.count.load(Ordering::Relaxed);
+        let time = |number: usize| self.places[number % self.places.len()].load(Ordering::Relaxed);
+        (count.saturating_sub(self.places.len())..count).map(|number| (number + 1, time(number))).collect()
+    }
+}
+
+/// For `winimectl times`.
+pub fn times() -> String {
+    TIMES.all().into_iter().map(|(number, time)| format!("{number} {time}\n")).collect()
 }
 
 /// For `winimectl status`.
 pub fn status() -> String {
-    let count = TIMES.count.load(Ordering::Relaxed).min(TIMES.places.len());
-    let mut times: Vec<u32> = TIMES.places[..count].iter().map(|time| time.load(Ordering::Relaxed)).collect();
+    let mut times: Vec<u32> = TIMES.all().into_iter().map(|(_, time)| time).collect();
     times.sort_unstable();
+    let count = times.len();
     let at = |share: usize| times.get((count * share).div_ceil(100).saturating_sub(1)).copied().unwrap_or(0);
     format!(
         "hook: {}, {} times, {} keys seen; the last {count} callbacks took at most {} us, 99% of them at most {} us\n",
@@ -121,8 +133,6 @@ fn note(seen: Seen, message_time: u32) {
 unsafe extern "system" fn on_key(code: i32, what: WPARAM, about: LPARAM) -> LRESULT {
     let began = micros();
     if code == HC_ACTION as i32 {
-        #[cfg(feature = "stall")]
-        stall::now();
         // SAFETY: with this code the parameter points to the event for as long as the callback runs.
         let event = unsafe { &*(about.0 as *const KBDLLHOOKSTRUCT) };
         let key = Key::of(event.vkCode as u16);
@@ -221,8 +231,6 @@ fn run(to_worker: &ToWorker, tell: &impl Fn(Option<String>), ready: &Sender<()>)
                     })
                     .ok();
             }
-            #[cfg(feature = "stall")]
-            stall::LOSE => remove(&mut keyboard),
             AGAIN => {
                 IS_ASKED.store(false, Ordering::Relaxed);
                 files::log(&format!("the keyboard hook is installed again after {} keys", keys_seen()));
@@ -257,31 +265,5 @@ fn remove(hook: &mut Option<HHOOK>) {
     if let Some(hook) = hook.take() {
         // SAFETY: the handle is used once. It fails when Windows has removed the hook already.
         let _ = unsafe { UnhookWindowsHookEx(hook) };
-    }
-}
-
-#[cfg(feature = "stall")]
-pub mod stall {
-    use std::sync::atomic::{AtomicU64, Ordering};
-    use std::time::Duration;
-
-    /// The hook goes and nobody is told, which is what it looks like when Windows removes it.
-    pub const LOSE: u32 = super::AGAIN + 1;
-
-    static NEXT: AtomicU64 = AtomicU64::new(0);
-
-    pub fn lose() {
-        super::post(LOSE);
-    }
-
-    pub fn ask(milliseconds: u64) {
-        NEXT.store(milliseconds, Ordering::Relaxed);
-    }
-
-    pub fn now() {
-        let milliseconds = NEXT.swap(0, Ordering::Relaxed);
-        if milliseconds > 0 {
-            std::thread::sleep(Duration::from_millis(milliseconds));
-        }
     }
 }

@@ -104,10 +104,6 @@ jobs:
       - name: Test
         run: cargo test --locked --manifest-path windows/app/Cargo.toml
 
-      # For the trial alone: its hook can be made to fail.
-      - name: Build with a hook that can fail
-        run: cargo build --locked --release --features stall --manifest-path windows/app/Cargo.toml --target-dir windows/app/target/stall
-
       - name: Keep the program
         uses: actions/upload-artifact@v7
         with:
@@ -117,16 +113,6 @@ jobs:
             windows/app/target/release/winimectl.exe
           if-no-files-found: error
           retention-days: 90
-
-      - name: Keep the one for the trial
-        uses: actions/upload-artifact@v7
-        with:
-          name: winime-stall
-          path: |
-            windows/app/target/stall/release/winime.exe
-            windows/app/target/stall/release/winimectl.exe
-          if-no-files-found: error
-          retention-days: 14
 
   # Shows whether the tool can type and read back on a real desktop at all. It is no measurement:
   # the machine is not the one asked about.
@@ -931,12 +917,6 @@ jobs:
           name: winime
           path: product
 
-      - name: Fetch the one whose hook can fail
-        uses: actions/download-artifact@v8
-        with:
-          name: winime-stall
-          path: product/stall
-
       - *rights
       - *editor
       - *terminal
@@ -945,7 +925,7 @@ jobs:
       - name: Which editor and which terminal were installed
         run: |
           mkdir product-readings
-          $files = "$env:ProgramFiles/Microsoft VS Code/Code.exe", 'programs/Microsoft/WindowsApps/WindowsTerminal.exe', 'product/winime.exe', 'product/stall/winime.exe'
+          $files = "$env:ProgramFiles/Microsoft VS Code/Code.exe", 'programs/Microsoft/WindowsApps/WindowsTerminal.exe', 'lab.exe', 'product/winime.exe', 'product/winimectl.exe'
           $files | ForEach-Object { [ordered]@{ file = Split-Path $_ -Leaf; version = (Get-Item $_).VersionInfo.FileVersion; sha256 = (Get-FileHash $_).Hash.ToLower() } } |
             ConvertTo-Json | Tee-Object product-readings/versions.json
 

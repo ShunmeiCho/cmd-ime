@@ -2,11 +2,12 @@
 # script switches while it is tried, and what was typed says what came of it. Loaded by modes.ps1, like gaps.ps1, whose
 # functions it uses. Nothing here is the acceptance: that is on a real machine.
 #
-# Beside lab.exe there have to be winime.exe and winimectl.exe in the folder product, and in product/stall the two built
-# with the feature that takes the hook away.
+# Beside lab.exe there have to be winime.exe and winimectl.exe in the folder product. They are the ones that would be
+# released: what goes wrong with the hook here is done to them from outside, by holding up their threads.
 
 Add-Type -TypeDefinition @'
 using System;
+using System.Collections.Generic;
 using System.Diagnostics;
 using System.Runtime.InteropServices;
 using System.Text;
@@ -21,6 +22,13 @@ namespace Lab {
     [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern IntPtr FindWindowW(string kind, string title);
     [DllImport("user32.dll")] static extern bool IsWindowVisible(IntPtr window);
     [DllImport("user32.dll")] static extern bool PostMessageW(IntPtr window, uint message, IntPtr what, IntPtr value);
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern int GetWindowTextW(IntPtr window, StringBuilder text, int room);
+    [DllImport("user32.dll")] static extern IntPtr GetForegroundWindow();
+    [DllImport("user32.dll")] static extern bool SystemParametersInfoW(uint what, uint number, out IntPtr value, uint how);
+    [DllImport("kernel32.dll")] static extern IntPtr OpenThread(uint access, bool inherit, int thread);
+    [DllImport("kernel32.dll")] static extern int SuspendThread(IntPtr thread);
+    [DllImport("kernel32.dll")] static extern int ResumeThread(IntPtr thread);
+    [DllImport("kernel32.dll")] static extern bool CloseHandle(IntPtr handle);
     [StructLayout(LayoutKind.Sequential)] struct Area { public int Left, Top, Right, Bottom; }
 
     public static double[] Sent;
@@ -36,37 +44,112 @@ namespace Lab {
         else mouse_event(keys[n] == -1 ? 2u : 4u, 0, 0, 0, IntPtr.Zero);
       }
     }
-    // Far to the right, where a click puts the cursor behind the text.
+    // To the right, where a click puts the cursor behind the text, but still in the field of the page.
     public static void PointInto(IntPtr window) {
       Area area;
       if (!GetWindowRect(window, out area)) throw new Exception("the window has no place");
-      SetCursorPos(area.Right - 60, area.Top + (area.Bottom - area.Top) * 3 / 4);
+      SetCursorPos(area.Left + (area.Right - area.Left) * 85 / 100, area.Top + (area.Bottom - area.Top) * 3 / 4);
     }
     public static IntPtr Main() { return FindWindowW("WinIME", null); }
-    public static bool IndicatorIsUp() { var window = FindWindowW("WinIME.Indicator", null); return window != IntPtr.Zero && IsWindowVisible(window); }
     public static void Quit() { PostMessageW(Main(), 0x10, IntPtr.Zero, IntPtr.Zero); }
+
+    // What the indicator says, and nothing while it is not to be seen.
+    public static string Indicator() {
+      var window = FindWindowW("WinIME.Indicator", null);
+      if (window == IntPtr.Zero || !IsWindowVisible(window)) return "";
+      var text = new StringBuilder(200);
+      GetWindowTextW(window, text, 200);
+      return text.ToString();
+    }
+    // Every change of that, and since when in milliseconds.
+    public static List<string> Said = new List<string>();
+    public static List<double> SaidAt = new List<double>();
+    public static void WatchIndicator(double milliseconds) {
+      Said.Clear();
+      SaidAt.Clear();
+      var last = "";
+      for (var clock = Stopwatch.StartNew(); clock.Elapsed.TotalMilliseconds < milliseconds; Thread.Sleep(5)) {
+        var now = Indicator();
+        if (now != last) { Said.Add(now); SaidAt.Add(Math.Round(clock.Elapsed.TotalMilliseconds)); }
+        last = now;
+      }
+    }
+
+    // Threads that do nothing until they are let go. The time critical one of the program is that of its hook.
+    static readonly List<IntPtr> held = new List<IntPtr>();
+    public static void Hold(int[] threads) {
+      foreach (var number in threads) {
+        var thread = OpenThread(2, false, number);
+        if (thread == IntPtr.Zero || SuspendThread(thread) < 0) throw new Exception("a thread could not be held up");
+        held.Add(thread);
+      }
+    }
+    public static void LetGo() {
+      foreach (var thread in held) { ResumeThread(thread); CloseHandle(thread); }
+      held.Clear();
+    }
+
+    public static int[] FrontArea() {
+      Area area;
+      return GetWindowRect(GetForegroundWindow(), out area) ? new[] { area.Left, area.Top, area.Right, area.Bottom } : null;
+    }
+    public static long DefaultLayout() {
+      IntPtr layout;
+      return SystemParametersInfoW(0x59, 0, out layout, 0) ? layout.ToInt64() & 0xffffffff : 0;
+    }
   }
 }
 '@
-Add-Type -AssemblyName System.Drawing
+Add-Type -AssemblyName System.Drawing, UIAutomationClient, UIAutomationTypes
 
+# The window in front, with what lies over it, and the bar at the bottom. Nothing of what else is open.
 function Save-Picture($file) {
+  $screen = [Drawing.Rectangle]::new(0, 0, 1024, 768)
+  $left, $top, $right, $bottom = [Lab.Product]::FrontArea()
+  $front = [Drawing.Rectangle]::Intersect($screen, [Drawing.Rectangle]::FromLTRB($left, $top, $right, $bottom))
   $picture = [Drawing.Bitmap]::new(1024, 768)
   $canvas = [Drawing.Graphics]::FromImage($picture)
-  try { $canvas.CopyFromScreen(0, 0, 0, 0, $picture.Size); $picture.Save($file) } finally { $canvas.Dispose(); $picture.Dispose() }
+  try {
+    foreach ($area in $front, [Drawing.Rectangle]::new(0, 720, 1024, 48)) { $canvas.CopyFromScreen($area.Location, $area.Location, $area.Size) }
+    $picture.Save($file)
+  } finally { $canvas.Dispose(); $picture.Dispose() }
+}
+
+# The shell puts the icon of a new program out of sight. This does what the switch for it in the settings does.
+function Show-Icon {
+  for ($n = 0; $n -lt 40; $n++) {
+    $entry = Get-ChildItem 'HKCU:\Control Panel\NotifyIconSettings' -ErrorAction Ignore | Where-Object { $_.GetValue('ExecutablePath') -like '*\winime.exe' }
+    if ($entry) { $entry | ForEach-Object { Set-ItemProperty $_.PSPath IsPromoted 1 }; return 'in sight' }
+    Pause-For 250
+  }
+  throw 'the shell has no entry for its icon'
+}
+# The names of everything in the taskbar that is one of ours: the icon has the name of the source, and more when something is off.
+function Read-Icon {
+  $class = [Windows.Automation.PropertyCondition]::new([Windows.Automation.AutomationElement]::ClassNameProperty, 'Shell_TrayWnd')
+  $bar = [Windows.Automation.AutomationElement]::RootElement.FindFirst('Children', $class)
+  $names = $bar.FindAll('Descendants', [Windows.Automation.Condition]::TrueCondition) | ForEach-Object { $_.Current.Name }
+  $ours = @($names | Where-Object { $_ -match "^($([regex]::Escape($names_of.us))|$([regex]::Escape($names_of.pinyin))|0x[0-9a-f]{8})(,|\r?\n|$)" } | Select-Object -Unique)
+  if ($ours.Count -ne 1) { throw "$($ours.Count) icons in the taskbar could be ours" }
+  $ours[0]
 }
 
 $sides = @{ left = 0xa2, 0x1d, 0, 'us'; right = 0xa3, 0x1d, 1, 'pinyin' }
 $types_as = @{ us = 'nihao '; pinyin = '你好' }
+$slots = @{ us = 'english'; pinyin = 'chinese' }
+# As the program lists them. They are in the language of Windows.
+$names_of = @{ us = ''; pinyin = '' }
 $log_file = "$env:LOCALAPPDATA/WinIME/log.txt"
 $settings_file = "$env:APPDATA/WinIME/config.json"
 
+function Need($condition, $what) { if (-not $condition) { throw $what } }
+function Other-Than($source) { if ($source -eq 'us') { 'pinyin' } else { 'us' } }
 function Read-Log { @(Get-Content $log_file -Encoding utf8 -ErrorAction Ignore) }
 function Count-Log($text) { @(Read-Log | Where-Object { $_ -like "*$text*" }).Count }
 
 # What a command prints and its exit code. It has no window, so the one in front stays there.
 function Ask-Program {
-  $start = [Diagnostics.ProcessStartInfo]::new("$script:folder/winimectl.exe")
+  $start = [Diagnostics.ProcessStartInfo]::new("$PWD\product\winimectl.exe")
   $args | ForEach-Object { $start.ArgumentList.Add($_) }
   $start.RedirectStandardOutput = $start.RedirectStandardError = $start.CreateNoWindow = $true
   $start.StandardOutputEncoding = $start.StandardErrorEncoding = [Text.UTF8Encoding]::new($false)
@@ -76,34 +159,58 @@ function Ask-Program {
   Record @{ cell = $script:cell; step = 'command'; words = "$args"; exit = $run.ExitCode; said = $said }
   [pscustomobject]@{ code = $run.ExitCode; text = $said.TrimEnd() }
 }
+function In-One-Line($text) { $text -replace '\r?\n', ' | ' }
+function Keys-Seen { if ((Ask-Program status).text -match '(\d+) keys seen') { [int] $Matches[1] } else { throw 'it does not say how many keys it saw' } }
 
 # Started like every program that is typed into, not elevated.
-function Start-Product($folder) {
-  $script:folder = "$PWD/$folder".Replace('/', '\')
+function Start-Medium($program, $words) {
   $starter = Start-Caller $script:program
-  try { $number = Tell $starter "start`t$script:folder\winime.exe`t" } finally { $starter.StandardInput.WriteLine('quit') }
+  try { $number = Tell $starter "start`t$program`t$words" } finally { $starter.StandardInput.WriteLine('quit') }
   if ($number -notlike '0x*') { throw "it did not start: $number" }
+  [int] $number
+}
+function Start-Product {
+  $number = Start-Medium "$PWD\product\winime.exe" ''
   for ($n = 0; $n -lt 40; $n++) {
-    if ([Lab.Product]::Main() -ne [IntPtr]::Zero -and (Ask-Program status).text -like '*hook: installed*') { return [int] $number }
+    if ([Lab.Product]::Main() -ne [IntPtr]::Zero -and (Ask-Program status).text -like '*hook: installed*') { return $number }
     Pause-For 250
   }
   throw 'it does not say that its hook is installed'
 }
 function Stop-Product {
   $process = Get-Process winime -ErrorAction Ignore
-  if (-not $process) { return 'it was not running' }
+  if (-not $process) { throw 'it was not running' }
   $null = $process.Handle
   [Lab.Product]::Quit()
-  $ended = $process.WaitForExit(5000)
-  if (-not $ended) { $process.Kill(); throw 'it did not end when it was asked to' }
-  "ended with exit code $($process.ExitCode)"
+  if (-not $process.WaitForExit(5000)) { $process.Kill(); throw 'it did not end when it was asked to' }
+  Need ($process.ExitCode -eq 0) "it ended with exit code $($process.ExitCode)"
+  'ended with exit code 0'
+}
+
+# What must be the same before and after: the input sources, the one a new program begins with, the one of the window in
+# front, and what starts together with Windows.
+function Take-Snapshot($file) {
+  $values = { param($key) if (Test-Path $key) { $it = Get-Item $key; $it.GetValueNames() | Sort-Object | ForEach-Object { "$_ = $($it.GetValue($_) -join ' ')" } } }
+  $person = 'HKCU:\Control Panel\International\User Profile'
+  $languages = @(Get-ChildItem $person -ErrorAction Ignore | ForEach-Object { $name = $_.PSChildName; & $values $_.PSPath | ForEach-Object { "$name, $_" } })
+  $folders = [Environment]::GetFolderPath('Startup'), [Environment]::GetFolderPath('CommonStartup')
+  $runs = foreach ($root in 'HKCU:', 'HKLM:') { foreach ($name in 'Run', 'RunOnce') { "$root\Software\Microsoft\Windows\CurrentVersion\$name" } }
+  $snapshot = [ordered]@{
+    enabled = @(& $values 'HKCU:\Keyboard Layout\Preload') + @(& $values 'HKCU:\Keyboard Layout\Substitutes') + @(& $values $person) + $languages
+    default = '0x{0:x8}' -f [Lab.Product]::DefaultLayout()
+    current = '0x{0:x8}' -f [Lab.Native]::LayoutOf([Lab.Native]::GetForegroundWindow())
+    startup = @($runs | ForEach-Object { & $values $_ }) + @($folders | Where-Object { $_ } | ForEach-Object { Get-ChildItem $_ -Force -ErrorAction Ignore } | ForEach-Object Name)
+    processes = @(Get-Process winime -ErrorAction Ignore | ForEach-Object Id)
+  }
+  $snapshot | ConvertTo-Json | Set-Content $file -Encoding utf8
+  $snapshot
 }
 
 # The document has this source, and typing has shown it.
 function Begin-With($app, $source) {
   Need-Front $app 'to begin with'
   if ($script:proved -eq $source) { return }
-  $null = Send-To $app $(if ($source -eq 'us') { 'pinyin' } else { 'us' })
+  $null = Send-To $app (Other-Than $source)
   $null = Send-To $app $source
   $typed = Type-Into $app
   if ($typed -ne $(if ($source -eq 'us') { 'English' } else { 'Chinese' })) { throw "it typed $typed to begin with" }
@@ -115,135 +222,306 @@ function Get-Script($what, $side, $gap) {
   $key, $scan, $extended, $null = $sides[$side]
   $down, $up = @($key, $scan, $extended), @($key, $scan, ($extended -bor 2))
   $steps = switch ($what) {
-    'tap' { (0, $down), (60, $up) }
+    { $_ -in 'tap', 'again' } { (0, $down), (60, $up) }
     'Ctrl and C' { (0, $down), (60, (0x43, 0x2e, 0)), (100, (0x43, 0x2e, 2)), (160, $up) }
     'click' { (0, $down), (80, (-1, 0, 0)), (120, (-2, 0, 0)), (180, $up) }
     'wheel' { (0, $down), (80, (-3, 0, 0)), (160, $up) }
     'fast click' { (0, $down), (2, (-1, 0, 0)), (30, (-2, 0, 0)), (60, $up) }
     # Windows repeats a key that is held; sent keys have to be repeated here.
     'held' { , (0, $down); for ($at = 500; $at -lt 3000; $at += 33) { , ($at, $down) }; , (3000, $up) }
+    'letter let go' { (0, (0x4a, 0x24, 0)), (60, $down), (120, (0x4a, 0x24, 2)), (160, $up) }
   }
   $at = $steps[-1][0] + $gap
-  foreach ($letter in $probe) {
-    $steps += ($at, ($letter[0], $letter[1], 0)), (($at + 30), ($letter[0], $letter[1], 2))
-    $at += 80
+  if ($gap -ge 0) {
+    foreach ($letter in $probe) {
+      $steps += ($at, ($letter[0], $letter[1], 0)), (($at + 30), ($letter[0], $letter[1], 2))
+      $at += 80
+    }
   }
   # The release of one letter may come after the press of the next one.
   $steps | Sort-Object { $_[0] } -Stable
+}
+function Play($steps) {
+  [Lab.Product]::Play([double[]] ($steps | ForEach-Object { $_[0] }), [int[]] ($steps | ForEach-Object { $_[1][0] }),
+    [int[]] ($steps | ForEach-Object { $_[1][1] }), [uint32[]] ($steps | ForEach-Object { $_[1][2] }))
 }
 
 function Try-Keys($app, $way) {
   $what, $side, $gap = $way -split ', '
   $to = $sides[$side][3]
-  $from = if ($to -eq 'us') { 'pinyin' } else { 'us' }
+  $from = if ($what -eq 'again') { $to } else { Other-Than $to }
+  $expected = if ($what -in 'tap', 'again', 'letter let go') { $to } else { $from }
   Begin-With $app $from
   $before = Read-App $app
   if ($null -eq $before) { throw 'its text cannot be read' }
-  $expected = if ($what -eq 'tap') { $to } else { $from }
   if ($what -like '*click') { [Lab.Product]::PointInto($app.top) }
   $steps = Get-Script $what $side ([int] $gap)
   Need-Front $app 'the keys'
-  [Lab.Product]::Play([double[]] ($steps | ForEach-Object { $_[0] }), [int[]] ($steps | ForEach-Object { $_[1][0] }),
-    [int[]] ($steps | ForEach-Object { $_[1][1] }), [uint32[]] ($steps | ForEach-Object { $_[1][2] }))
+  Play $steps
   $sent = [Lab.Product]::Sent
-  $typed = Type-Keys $app @() $before { $args[0] -ceq $types_as[$expected] }
+  # A letter that was typed before the switch may be there or not.
+  $is_right = if ($what -eq 'letter let go') { { "$($args[0])".EndsWith($types_as[$expected], [StringComparison]::Ordinal) } } else { { $args[0] -ceq $types_as[$expected] } }
+  $typed = Type-Keys $app @() $before $is_right
   Need-Front $app 'after the keys'
-  $right = $typed -ceq $types_as[$expected]
+  $right = [bool] (& $is_right $typed)
   $script:proved = if ($right) { $expected }
   $layout = '0x{0:x8}' -f [Lab.Native]::LayoutOf($app.top)
   Keep-Row ([ordered]@{
-    cell = $script:cell; step = 'result'; program = $app.name; way = $way; typed = $typed; right = $right; layout = $layout; sent = $sent
+    cell = $script:cell; step = 'result'; program = $app.name; way = $way; from = $from; expected = $types_as[$expected]
+    typed = $typed; right = $right; layout = $layout; sent = $sent
   })
   "$(if ($right) { 'right' } else { 'WRONG' }): '$typed', $layout"
 }
 
-# The command, the indicator and what the program says is there, beside what is typed.
-function Try-Command($app, $way) {
-  $slot = $way -replace '^switch '
-  $to = @{ english = 'us'; chinese = 'pinyin' }[$slot]
-  Begin-With $app $(if ($to -eq 'us') { 'pinyin' } else { 'us' })
-  Need-Front $app 'the command'
-  $said = Ask-Program switch $slot
-  $is_up = [Lab.Product]::IndicatorIsUp()
-  Pause-For 150
-  Save-Picture "$PWD/$Out/$($app.name)-$slot.png"
+# One switch, and whether everything that names the source afterwards names the one that is then typed in: the indicator,
+# the icon and the command. Nothing is shown for Win and Space but the icon.
+function Try-Look($app, $way) {
+  $what, $to = ($way -replace '^look: ') -split ' to '
+  Begin-With $app (Other-Than $to)
+  Need-Front $app 'the switch'
+  $said = $null
+  if ($what -eq 'tap') {
+    Play (Get-Script tap $(if ($to -eq 'us') { 'left' } else { 'right' }) -1)
+  } elseif ($what -eq 'command') {
+    $said = Ask-Program switch $slots[$to]
+    if ($said.code -ne 0) { throw "the command says $($said.text)" }
+  } else {
+    $null = Press-WinSpace { [Lab.Native]::LayoutOf($app.top) -eq $layouts[$to] }
+  }
+  [Lab.Product]::WatchIndicator(700)
+  $shown = @([Lab.Product]::Said)
+  Save-Picture "$PWD/$Out/$($app.name)-$($what -replace ' ', '-')-$to.png"
+  for ($n = 0; $n -lt 8; $n++) { $icon = Read-Icon; if ($icon -like "$($names_of[$to])*") { break }; Pause-For 125 }
   $now = (Ask-Program current).text
+  Need-Front $app 'after the looks'
   $typed = Type-Into $app (Read-App $app) $false $true
-  $right = $said.code -eq 0 -and $typed -eq $(if ($to -eq 'us') { 'English' } else { 'Chinese' })
-  $script:proved = if ($right) { $to }
-  Keep-Row ([ordered]@{ cell = $script:cell; step = 'result'; program = $app.name; way = $way; typed = $typed; right = $right; said = $said.text; now = $now; indicator = $is_up })
-  "$(if ($right) { 'right' } else { 'WRONG' }): said '$($said.text)', typed $typed; current: $now; indicator up: $is_up"
+  $wrong = @(
+    if ($typed -ne $(if ($to -eq 'us') { 'English' } else { 'Chinese' })) { 'the text' }
+    if ("$shown" -cne $(if ($what -eq 'Win and Space') { '' } else { $names_of[$to] })) { 'the indicator' }
+    if ($icon -cne $names_of[$to]) { 'the icon' }
+    if ($now -notlike "*  $($names_of[$to])  *") { 'the command current' }
+  )
+  $right = $wrong.Count -eq 0
+  $script:proved = if ($wrong -notcontains 'the text') { $to }
+  Keep-Row ([ordered]@{
+    cell = $script:cell; step = 'result'; program = $app.name; way = $way; from = (Other-Than $to); typed = $typed; right = $right; wrong = $wrong
+    shown = $shown; shown_ms = @([Lab.Product]::SaidAt); icon = $icon; said = $said.text; now = $now
+  })
+  "$(if ($right) { 'right' } else { "WRONG: $($wrong -join ', ')" }): typed $typed; indicator '$($shown -join "', '")', icon '$icon', current '$now'"
 }
 
-function Need($condition, $what) { if (-not $condition) { throw $what } }
+# The keys as somebody finds them who comes to the document: what a letter gives now.
+$go = { if ($script:mode_now -ne 'going') { $script:proved = $null; $script:mode_now = 'going' } }
 
 # A tap in a window of the tool, for everything that is about the program and not about the programs typed into.
-function Tap-Once($side) {
+function Tap-Once($side, $what = 'tap') {
   $script:proved = $null
-  $said = Try-Keys $script:elsewhere "tap, $side, 80"
+  $said = Try-Keys $script:elsewhere "$what, $side, 80"
   Need ($said -like 'right*') "a tap of $side Ctrl: $said"
+}
+# A tap of a key that is to do nothing now.
+function Tap-In-Vain($side) {
+  $script:proved = $null
+  $rows = $script:rows
+  $said = Try-Keys $script:elsewhere "tap, $side, 80"
+  $script:rows = $rows
+  $script:proved = $null
+  Need ($said -like 'WRONG*' -and [Lab.Native]::LayoutOf($script:elsewhere.top) -ne $layouts[$sides[$side][3]]) "it switched: $said"
 }
 function Press-Letters($count) {
   for ($n = 0; $n -lt $count; $n++) { Press 0x58 0x2d; Pause-For 40 }
 }
 
+# Another settings file for as long as something is tried.
+function With-Settings($change, $try) {
+  $kept = [IO.File]::ReadAllText($settings_file)
+  try {
+    $file = $kept | ConvertFrom-Json
+    & $change $file
+    [IO.File]::WriteAllText($settings_file, ($file | ConvertTo-Json -Depth 20))
+    Pause-For 3000
+    & $try
+  } finally {
+    [IO.File]::WriteAllText($settings_file, $kept)
+    Pause-For 3000
+  }
+}
+
+# A window behind is in Pinyin and types English there. The one in front is switched to and fro by its keys alone.
+function Try-Behind($last) {
+  $behind = $script:elsewhere
+  $app = $script:document = Open-Any notepad
+  try {
+    First-Key $app
+    $null = Bring $behind 'to prepare it'
+    Begin-Chinese $behind
+    for ($n = 0; (Type-Into $behind) -ne 'English'; $n++) {
+      if ($n -eq 2) { throw 'Shift did not make Pinyin type English' }
+      Press 0xa0 0x2a
+      $null = Rest $behind 'after Shift'
+    }
+    $null = Bring $app 'in front of it'
+    $order = if ($last -eq 'us') { 'right', 'left' } else { 'left', 'right' }
+    for ($n = 0; $n -lt 10; $n++) {
+      foreach ($side in $order) {
+        Need-Front $app 'a tap'
+        Play (Get-Script tap $side -1)
+        for ($wait = 0; $wait -lt 40 -and [Lab.Native]::LayoutOf($app.top) -ne $layouts[$sides[$side][3]]; $wait++) { Pause-For 50 }
+        Need ($wait -lt 40) "tap $n of $side Ctrl did not switch"
+        Pause-For 200
+      }
+    }
+    $came = Bring $behind 'again'
+    $typed = Type-Into $behind (Read-App $behind) $false $true
+    Need ($typed -eq 'English') "it types $typed, with the layout $($came.layout)"
+    "20 taps in front; the window behind has $($came.layout) and types English"
+  } finally {
+    if ($script:document) { Close-Any $script:document; $script:document = $null }
+  }
+}
+
+# A window that takes its time to change its layout, or never does. For csc.exe of Windows, so in C# 5.
+$slow_source = @'
+using System;
+using System.Drawing;
+using System.Runtime.InteropServices;
+using System.Windows.Forms;
+
+class Slow : IMessageFilter {
+  [DllImport("user32.dll")] static extern IntPtr DefWindowProcW(IntPtr window, uint message, IntPtr what, IntPtr value);
+  static int delay;
+
+  public bool PreFilterMessage(ref Message message) {
+    if (message.Msg != 0x50) return false;
+    if (delay == 0) return true;
+    var late = message;
+    var timer = new Timer { Interval = delay };
+    timer.Tick += delegate { timer.Stop(); DefWindowProcW(late.HWnd, 0x50, late.WParam, late.LParam); };
+    timer.Start();
+    return true;
+  }
+
+  [STAThread]
+  static void Main(string[] words) {
+    delay = int.Parse(words[1]);
+    Application.AddMessageFilter(new Slow());
+    var form = new Form { Text = words[0], Width = 500, Height = 300, StartPosition = FormStartPosition.CenterScreen };
+    form.Controls.Add(new TextBox { Dock = DockStyle.Fill, Multiline = true });
+    Application.Run(form);
+  }
+}
+'@
+function Build-Slow {
+  $folder = [IO.Path]::GetDirectoryName($script:program)
+  Set-Content "$folder\slow.cs" $slow_source -Encoding utf8
+  $said = & "$env:windir\Microsoft.NET\Framework64\v4.0.30319\csc.exe" /nologo /target:winexe /platform:x64 "/out:$folder\slow.exe" "$folder\slow.cs"
+  if ($LASTEXITCODE -ne 0) { throw "csc.exe: $said" }
+  "$folder\slow.exe"
+}
+
+# When the indicator says what, in milliseconds after a tap. Zero is a window that never changes.
+function Try-Slow($delay, $leaves) {
+  $script:opened++
+  $mark = "cmdime-slow-$delay-$script:opened"
+  $number = Start-Medium (Build-Slow) "$mark $delay"
+  try {
+    for ($n = 0; $n -lt 40 -and ($top = [Lab.Native]::Find($mark)) -eq [IntPtr]::Zero; $n++) { Pause-For 250 }
+    $app = [pscustomobject]@{ name = 'slow'; top = $top }
+    $null = Bring $app 'the slow window'
+    $had = if ([Lab.Native]::LayoutOf($top) -eq $layouts.us) { 'us' } else { 'pinyin' }
+    $to = Other-Than $had
+    Play (Get-Script tap $(if ($to -eq 'us') { 'left' } else { 'right' }) -1)
+    if ($leaves) { Pause-For 200; $null = [Lab.Native]::SetForegroundWindow($script:elsewhere.top) }
+    [Lab.Product]::WatchIndicator(5000)
+    $said, $at = @([Lab.Product]::Said), @([Lab.Product]::SaidAt)
+    Need ([Lab.Native]::GetForegroundWindow() -eq $(if ($leaves) { $script:elsewhere.top } else { $top })) 'the wrong window was in front at the end'
+    $seen = @(for ($n = 0; $n -lt $said.Count; $n++) { "$($at[$n]) ms: '$($said[$n])'" }) -join ', '
+    Record @{ cell = $script:cell; step = 'indicator'; had = $had; said = $said; at = $at }
+    $old, $new = $names_of[$had], $names_of[$to]
+    $wanted, $from = if ($leaves) { @(), @() } elseif ($delay -eq 0) { @($old, ''), @(2000) } elseif ($delay -lt 2000) { @($new, ''), @($delay) } else { @($old, $new, ''), @(2000, $delay) }
+    Need (($said -join '|') -ceq ($wanted -join '|')) "had $had, the indicator said: $seen"
+    for ($n = 0; $n -lt $from.Count; $n++) { Need ($at[$n] -ge $from[$n] - 100 -and $at[$n] -le $from[$n] + 400) "had $had, the indicator said: $seen" }
+    if ($leaves) { "had $had, nothing was shown; icon '$(Read-Icon)'" } else { "had $had, the indicator said: $seen" }
+  } finally {
+    Get-Process -Id $number -ErrorAction Ignore | Stop-Process -Force
+  }
+}
+
 $tap_ways = foreach ($gap in 0, 10, 30, 80) { "tap, right, $gap"; "tap, left, $gap" }
-$no_tap_ways = foreach ($side in 'right', 'left') { 'Ctrl and C', 'click', 'fast click', 'wheel', 'held' | ForEach-Object { "$_, $side, 80" } }
+$once_ways = @('again, right, 80', 'again, left, 80', 'letter let go, right, 300', 'letter let go, left, 300') +
+  @(foreach ($side in 'right', 'left') { 'Ctrl and C', 'click', 'fast click', 'wheel', 'held' | ForEach-Object { "$_, $side, 80" } })
+$look_ways = 'look: tap to pinyin', 'look: tap to us', 'look: command to pinyin', 'look: command to us', 'look: Win and Space to pinyin', 'look: Win and Space to us'
 
 function Measure-Product {
   $script:caller, $script:program, $script:rows, $script:document, $script:proved = $null, '', @(), $null, $null
   $hosts = 'lab', 'notepad', 'chromium', 'vscode', 'terminal'
+  $seldom = if ($Rounds -ge 5) { 3 } else { 1 }
   Measure-It 'the program that opens the others' { $script:program = Build-Caller; 'built' }
+  $script:snapshot = Take-Snapshot "$Out/before.json"
   Open-Other
   try {
     $null = Bring $script:elsewhere start
     # Without the program the same keys change nothing.
     foreach ($side in 'right', 'left') {
       Measure-It "without the program, $side" {
-        for ($n = 1; $n -le 3; $n++) {
-          $script:proved = $null
-          $said = Try-Keys $script:elsewhere "tap, $side, 80"
-          Need ($said -like 'WRONG*') "it switched: $said"
-        }
-        '3 of 3 stay as they were'
+        $count = [Math]::Max(3, $Rounds)
+        for ($n = 1; $n -le $count; $n++) { Tap-In-Vain $side }
+        "$count of $count stay as they were"
       }
     }
-    $script:rows = @()
     Measure-It 'the program starts' {
-      $script:number = Start-Product product
-      $second = Read-Log | Where-Object { $_ -like '*input source*' -or $_ -like '*off:*' }
-      "process $script:number; $($second -join '; ')"
+      $number = Start-Product
+      $first = Read-Log | Where-Object { $_ -like '*input source*' -or $_ -like '*off:*' }
+      "process $number; $($first -join '; ')"
     }
-    foreach ($words in 'list', 'current', 'status') { Measure-It "winimectl $words" { $said = Ask-Program $words; "exit $($said.code): $($said.text -replace '\r?\n', ' | ')" } }
+    foreach ($words in 'list', 'current', 'status') { Measure-It "winimectl $words" { $said = Ask-Program $words; "exit $($said.code): $(In-One-Line $said.text)" } }
+    Measure-It 'the names of the two' {
+      foreach ($source in 'us', 'pinyin') {
+        $line = (Ask-Program list).text -split '\r?\n' | Where-Object { $_ -like "*slot $($slots[$source])*" }
+        $names_of[$source] = ($line -split '  ')[1]
+        Need $names_of[$source] "no line of the list has the slot $($slots[$source])"
+      }
+      $names_of.us, $names_of.pinyin -join ', '
+    }
+    Measure-It 'its icon' { "$(Show-Icon); $(Pause-For 3000)$(Read-Icon)" }
     Measure-It 'the settings of a first run' { Need (Test-Path $settings_file) 'there is no file'; (Get-Content $settings_file -Raw | ConvertFrom-Json).bindings.trigger.keyName -join ', ' }
     foreach ($name in $hosts) {
-      $script:proved = $null
-      Measure-Ways $name $tap_ways $Rounds { if ($script:mode_now -ne 'going') { $script:proved = $null; $script:mode_now = 'going' }; Try-Keys @args }
-      Measure-Ways $name @('switch chinese', 'switch english') 1 { if ($script:mode_now -ne 'going') { $script:proved = $null; $script:mode_now = 'going' }; Try-Command @args }
-    }
-    foreach ($name in 'lab', 'notepad') {
-      Measure-Ways $name $no_tap_ways $Rounds { if ($script:mode_now -ne 'going') { $script:proved = $null; $script:mode_now = 'going' }; Try-Keys @args }
+      Measure-Ways $name $tap_ways $Rounds { & $go; Try-Keys @args }
+      Measure-Ways $name $once_ways $seldom { & $go; Try-Keys @args }
+      Measure-Ways $name $look_ways 1 { & $go; Try-Look @args }
     }
     $null = Bring $script:elsewhere 'after the documents'
+    foreach ($last in 'us', 'pinyin') { Measure-It "a window behind, the last tap to $last" { Try-Behind $last } }
+    $null = Bring $script:elsewhere 'after that'
+
     Measure-It 'exchanged keys in the settings file' {
-      $kept = Get-Content $settings_file -Raw
-      $file = $kept | ConvertFrom-Json
-      $file.bindings[0].trigger, $file.bindings[1].trigger = $file.bindings[1].trigger, $file.bindings[0].trigger
-      $file | ConvertTo-Json -Depth 20 | Set-Content $settings_file -Encoding utf8
-      Pause-For 3000
-      try {
-        $said = foreach ($side in 'right', 'left') {
-          $script:proved = $null
-          $other = if ($side -eq 'right') { 'left' } else { 'right' }
-          # What the key gave before is what the other one has to give now.
-          $before_exchange = $sides.Clone()
-          $sides[$side], $sides[$other] = ($sides[$side][0..2] + $sides[$other][3]), ($sides[$other][0..2] + $sides[$side][3])
-          try { Try-Keys $script:elsewhere "tap, $side, 80" } finally { $before_exchange.Keys | ForEach-Object { $sides[$_] = $before_exchange[$_] } }
-        }
-        Need (-not ($said -like 'WRONG*')) "$said"
-        "$said"
-      } finally { Set-Content $settings_file $kept -NoNewline -Encoding utf8; Pause-For 3000 }
+      With-Settings { param($file) $file.bindings[0].trigger, $file.bindings[1].trigger = $file.bindings[1].trigger, $file.bindings[0].trigger } {
+        $kept = $sides.left[3], $sides.right[3]
+        $sides.left[3], $sides.right[3] = $sides.right[3], $sides.left[3]
+        try { Tap-Once right; Tap-Once left } finally { $sides.left[3], $sides.right[3] = $kept }
+      }
+      'each does what the other one did'
     }
+    $refused = [ordered]@{
+      'right Shift' = @{ kind = 'oneShotModifier'; gesture = 'tap'; keyCode = 60; keyName = 'right-shift'; modifiers = @() }
+      'left Win' = @{ kind = 'oneShotModifier'; gesture = 'tap'; keyCode = 55; keyName = 'left-command'; modifiers = @() }
+      'control+space' = @{ kind = 'keyPress'; keyCode = 49; keyName = 'space'; modifiers = @('control') }
+    }
+    foreach ($key in $refused.Keys) {
+      Measure-It "a key it does not take: $key" {
+        With-Settings { param($file) $file.bindings[0].trigger = [pscustomobject] $refused[$key] } {
+          $line = (Ask-Program status).text -split '\r?\n' | Where-Object { $_ -like "*binding 1 ($key)*" }
+          Need $line 'it says nothing of it'
+          Tap-Once right
+          Tap-In-Vain left
+          Need ((Read-Icon) -match '\n') 'the icon does not say that something is off'
+          "$line; the other key works"
+        }
+      }
+    }
+    foreach ($delay in 1000, 3000, 0) { Measure-It "a window that changes after $delay ms" { Try-Slow $delay } }
+    Measure-It 'a window that changes after 1000 ms and is left' { Try-Slow 1000 $true }
+    $null = Bring $script:elsewhere 'after the slow windows'
     Measure-It 'a window with more rights in front' {
       $again = Count-Log 'saw nothing for a second'
       # This script has them, and whatever it starts.
@@ -265,7 +543,12 @@ function Measure-Product {
     Measure-It 'a thousand keys and the time they took' {
       Tap-Once left
       Press-Letters 520
-      (Ask-Program status).text -replace '\r?\n', ' | '
+      $times = (Ask-Program times).text -split '\r?\n' | ForEach-Object { , [long[]] ($_ -split ' ') }
+      $times | ForEach-Object { "$_" } | Set-Content "$Out/times.txt" -Encoding utf8
+      Need ($times.Count -eq 1000 -and $times[-1][0] - $times[0][0] -eq 999) "there are $($times.Count) of them"
+      $sorted = @($times | ForEach-Object { $_[1] } | Sort-Object)
+      Need ($sorted[-1] -lt 50000 -and $sorted[989] -lt 5000) "the longest took $($sorted[-1]) us, 99% of them at most $($sorted[989]) us"
+      "the longest took $($sorted[-1]) us, 99% of them at most $($sorted[989]) us"
     }
     Measure-It 'nobody touches anything for ten seconds' {
       $process = Get-Process winime
@@ -280,30 +563,78 @@ function Measure-Product {
       'not a single time'
     }
     Measure-It 'the program ends' { Stop-Product }
+    Measure-It 'a keyboard layout at the end' { $null = Bring $script:elsewhere end; $null = Send-To $script:elsewhere us; 'selected' }
+    Close-Other
+    Measure-It 'nothing is left behind' {
+      Pause-For 3000
+      $now = Take-Snapshot "$Out/after.json"
+      $other = @($now.Keys | Where-Object { ($now[$_] -join '|') -cne ($script:snapshot[$_] -join '|') } | ForEach-Object { "$_ was '$($script:snapshot[$_] -join '; ')' and is '$($now[$_] -join '; ')'" })
+      Need (-not $other) ($other -join ' / ')
+      "the same input sources ($($now.enabled.Count) values), default $($now.default), current $($now.current), $($now.startup.Count) things that start with Windows, no process"
+    }
 
-    # The other build: its hook is held up, and then taken away.
-    Measure-It 'the program with a hook that can fail' { "process $(Start-Product product/stall)" }
-    foreach ($loss in @('stall', 1500), @('stall', 12000), @('lose')) {
-      Measure-It "the hook is lost: $($loss -join ' ')" {
+    # What follows changes settings of the machine, or takes the hook away.
+    Open-Other
+    $null = Bring $script:elsewhere 'for the rest'
+    Measure-It 'the program starts again' { "process $(Start-Product)" }
+    foreach ($hang in @('hook', 1500), @('hook', 12000), @('program', 12000)) {
+      $who, $long = $hang
+      Measure-It "the $who does nothing for $long ms" {
         $null = Bring $script:elsewhere 'before it'
         # The keys below are for a layout: Pinyin would begin to compose.
         Tap-Once left
-        $again = Count-Log 'is installed again'
-        $null = Ask-Program @loss
-        Press-Letters 20
-        for ($n = 0; $n -lt 80 -and (Count-Log 'is installed again') -eq $again; $n++) { Pause-For 250; Press-Letters 1 }
-        Need ((Count-Log 'is installed again') -gt $again) 'it was not installed again'
-        $noticed = (Read-Log | Where-Object { $_ -like '*installed again*' -or $_ -like '*saw nothing*' } | Select-Object -Last 2) -join '; '
+        $again, $seen = (Count-Log 'is installed again'), (Keys-Seen)
+        $threads = (Get-Process winime).Threads
+        if ($who -eq 'hook') { $threads = $threads | Where-Object BasePriority -eq 15; Need (@($threads).Count -eq 1) 'its thread was not found' }
+        $held = [Diagnostics.Stopwatch]::StartNew()
+        $pressed = 0
+        try {
+          [Lab.Product]::Hold([int[]] $threads.Id)
+          while ($held.ElapsedMilliseconds -lt $long) { Press-Letters 1; $pressed++ }
+        } finally { [Lab.Product]::LetGo() }
+        $since = [Diagnostics.Stopwatch]::StartNew()
+        while ($since.ElapsedMilliseconds -lt 15000 -and (Count-Log 'is installed again') -eq $again) { Press-Letters 1; $pressed++; Pause-For 200 }
+        $took = $since.ElapsedMilliseconds
+        $now = Keys-Seen
         Tap-Once right
         Tap-Once left
-        "after $($n * 290) ms: $noticed; both keys switch"
+        $lines = Read-Log | Where-Object { $_ -like '*installed again*' -or $_ -like '*saw nothing*' } | Select-Object -Last 2
+        $noticed = if ((Count-Log 'is installed again') -gt $again) { "noticed $took ms after it: $($lines -join '; ')" } else { 'it was not installed again' }
+        "$pressed letters pressed, the hook saw $($now - $seen) movements; $noticed; both keys switch"
       }
     }
-    Measure-It 'the other build ends' { Stop-Product }
+    Measure-It 'two input methods with one layout' {
+      try {
+        $null = Set-Tips 'pinyin', 'wubi'
+        # The sources are listed again after a switch.
+        $why = $null
+        for ($n = 0; $n -lt 6 -and -not $why; $n++) {
+          Tap-Once left
+          Pause-For 5000
+          $why = (Ask-Program status).text -split '\r?\n' | Where-Object { $_ -like '*ambiguous*' }
+        }
+        Need $why 'it says nothing of it'
+        Tap-In-Vain right
+        $null = Send-To $script:elsewhere pinyin
+        $now, $icon = (Ask-Program current).text, (Read-Icon)
+        Need ("$now $icon" -notlike "*$($names_of.pinyin)*") "it is still called $now, $icon"
+        "$why; the key does nothing; current: $now; icon: $(In-One-Line $icon)"
+      } finally { $null = Set-Tips @('pinyin') }
+    }
+    Measure-It 'one of them again' {
+      for ($n = 0; $n -lt 6; $n++) {
+        Tap-Once left
+        Pause-For 5000
+        if ((Ask-Program status).text -notlike '*ambiguous*') { break }
+      }
+      Tap-Once right
+      'both keys switch'
+    }
+    Measure-It 'the program ends again' { Stop-Product }
   } finally {
     Get-Process winime -ErrorAction Ignore | Stop-Process -Force
     Copy-Item $log_file "$Out/log.txt" -ErrorAction Ignore
-    Measure-It 'a keyboard layout at the end' { $null = Bring $script:elsewhere end; $null = Send-To $script:elsewhere us; 'selected' }
+    if ($script:elsewhere) { Measure-It 'a keyboard layout at the very end' { $null = Bring $script:elsewhere end; $null = Send-To $script:elsewhere us; 'selected' } }
     Close-Other
     if ($script:caller) { $script:caller.StandardInput.WriteLine('quit') }
   }

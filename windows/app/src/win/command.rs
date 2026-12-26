@@ -10,6 +10,7 @@ const HELP: &str = "winimectl list            the enabled input sources, their l
 winimectl current         what the window in front has
 winimectl switch <slot>   select the source of a slot in the window in front; WinIME has to be running
 winimectl status          what every key does, what is off, and how the keyboard hook is doing
+winimectl times           how long the keyboard hook took for each of the last thousand keys, in microseconds
 ";
 
 pub fn command(words: &[String]) -> i32 {
@@ -19,10 +20,7 @@ pub fn command(words: &[String]) -> i32 {
         ["current"] => current(),
         ["switch", slot] => from_program(&format!("switch {slot}")),
         ["status"] => from_program("status"),
-        #[cfg(feature = "stall")]
-        ["stall", milliseconds] => from_program(&format!("stall {milliseconds}")),
-        #[cfg(feature = "stall")]
-        ["lose"] => from_program("lose"),
+        ["times"] => from_program("times"),
         ["help" | "--help" | "-h"] => (true, HELP.into()),
         _ => (false, HELP.into()),
     };

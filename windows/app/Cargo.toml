@@ -52,10 +52,5 @@ windows = { version = "0.101", features = [
   "Win32_UI_WindowsAndMessaging",
 ] }
 
-[features]
-# For a test on the cloud desktop only: `winimectl stall` holds up the next callback of the hook, and `winimectl lose`
-# removes the hook without telling the program. No released program is built with it.
-stall = []
-
 # The repository root holds a workspace of its own; this package is not part of it.
 [workspace]
