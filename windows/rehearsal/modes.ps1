@@ -12,7 +12,7 @@
 # Every reading goes to OUT/PART.jsonl as it came. The exit code is the number of things that could not be measured or,
 # in part restore, that came out wrong. What a switch does to a mode is a finding and no reason to fail.
 param(
-  [Parameter(Mandatory)] [ValidateSet('own', 'hosts', 'restore', 'away', 'keys', 'same', 'each', 'cut', 'flicker', 'english', 'product')] [string] $Part,
+  [Parameter(Mandatory)] [ValidateSet('own', 'hosts', 'restore', 'away', 'keys', 'same', 'each', 'cut', 'flicker', 'english', 'back', 'product')] [string] $Part,
   [Parameter(Mandatory)] [string] $Out,
   [string] $Lab = "$PWD/lab.exe",
   [string] $Protocol = 'windows/lab/PROTOCOL.md',
@@ -1359,7 +1359,7 @@ switch ($Part) {
   'hosts' { Measure-Hosts; Measure-Back }
   'restore' { Measure-Restore; Measure-SameLanguage }
   { $_ -in 'away', 'keys' } { Measure-Away }
-  { $_ -in 'same', 'each', 'cut', 'flicker', 'english' } { . "$PSScriptRoot/gaps.ps1"; Measure-Gaps }
+  { $_ -in 'same', 'each', 'cut', 'flicker', 'english', 'back' } { . "$PSScriptRoot/gaps.ps1"; Measure-Gaps }
   'product' { . "$PSScriptRoot/gaps.ps1"; . "$PSScriptRoot/product.ps1"; Measure-Product }
 }
 "could not be measured or came out wrong: $script:failed"

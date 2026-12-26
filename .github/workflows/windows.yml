@@ -33,6 +33,7 @@ on:
           - away from Pinyin
           - single keys
           - open questions
+          - mode written back
           - product
           - rehearsal of the measurement
           - measurement
@@ -858,7 +859,7 @@ jobs:
   away:
     name: Tried from outside, part ${{ matrix.part }}, machine ${{ matrix.machine }}
     needs: lab
-    if: ${{ inputs.what == 'away from Pinyin' || inputs.what == 'single keys' || inputs.what == 'open questions' }}
+    if: ${{ inputs.what == 'away from Pinyin' || inputs.what == 'single keys' || inputs.what == 'open questions' || inputs.what == 'mode written back' }}
     runs-on: windows-latest
     strategy:
       fail-fast: false
@@ -867,7 +868,7 @@ jobs:
         machine: [1, 2, 3]
         part: >-
           ${{ fromJSON(inputs.what == 'open questions' && '["same", "each", "cut", "flicker", "english"]'
-          || inputs.what == 'single keys' && '["keys"]' || '["away"]') }}
+          || inputs.what == 'single keys' && '["keys"]' || inputs.what == 'mode written back' && '["back"]' || '["away"]') }}
     continue-on-error: true
     timeout-minutes: 150
     env:

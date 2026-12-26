@@ -7,6 +7,7 @@
 #   cut      Something is still being composed when the switch comes. What becomes of it, and of the switch?
 #   flicker  What Pinyin answers about its mode while somebody types, and shortly after.
 #   english  Pinyin begins in its English mode. In which mode is it after a switch away and back?
+#   back     A mode is remembered before a switch away and written back after the switch back. Is it the mode that is typed in?
 
 Add-Type -TypeDefinition @'
 using System;
@@ -377,19 +378,23 @@ function Make-English {
   throw 'no value made a new window begin in English'
 }
 
+# Pinyin in this mode, as typing says. What it answers then.
+function Enter-Mode($app, $wanted) {
+  $null = Send-To $app us
+  $null = Send-To $app pinyin
+  for ($n = 0; (Type-Into $app) -ne $wanted; $n++) {
+    if ($n -eq 2) { throw "Shift did not make Pinyin type $wanted" }
+    Need-Front $app Shift
+    Press 0xa0 0x2a
+    $null = Rest $app 'after Shift'
+  }
+  Rest $app 'to remember'
+}
+
 function Try-English($app, $way) {
   $kept = $null
   if ($way -ne 'new') {
-    $wanted = $way -replace '^left in '
-    $null = Send-To $app us
-    $null = Send-To $app pinyin
-    for ($n = 0; (Type-Into $app) -ne $wanted; $n++) {
-      if ($n -eq 2) { throw "Shift did not make Pinyin type $wanted" }
-      Need-Front $app Shift
-      Press 0xa0 0x2a
-      $null = Rest $app 'after Shift'
-    }
-    $kept = Rest $app 'to remember'
+    $kept = Enter-Mode $app ($way -replace '^left in ')
     $null = Send-To $app us
   }
   Need-Front $app 'the switch'
@@ -406,6 +411,56 @@ function Try-English($app, $way) {
   "$(if ($kept) { "left with $(Show $kept), " })came back to $(Show $came), types $typed; $($seen -join '; ')"
 }
 
+# ---- back
+
+# What a program would do that keeps the mode of a window over a switch away and back: remember what Pinyin answers, wait
+# after the way back until it answers something else and stays with it, or until the limit is up, and write what it
+# remembered if the answer is not the same then. "Not written" leaves the writing out. "After Shift" is no switch: Shift
+# changes the mode, and the one from before is written. A program without more rights than the window writes.
+function Try-Back($app, $way) {
+  $wanted = if ($way -like '*Chinese*') { 'Chinese' } else { 'English' }
+  $kept = Enter-Mode $app $wanted
+  $remembered = "0x08040804 $(Show $kept)"
+  $switched, $said = $null, $null
+  if ($way -like '*after Shift') {
+    Need-Front $app Shift
+    Press 0xa0 0x2a
+    $null = Rest $app 'after Shift'
+    if ((Type-Into $app) -eq $wanted) { throw 'Shift did not change the mode' }
+    [Lab.Native]::Seen.Clear()
+    [Lab.Native]::Last = $null
+    [Lab.Native]::Watch($app.top, [Lab.Native]::Now() + 1)
+  } else {
+    $null = Send-To $app us
+    Need-Front $app 'the switch'
+    $switched = [Lab.Native]::AskFor($app.top, $layouts.pinyin)
+    if ($null -eq $switched) { throw 'the message did not switch it' }
+    do {
+      $was = [Lab.Native]::Last
+      [Lab.Native]::Watch($app.top, [Lab.Native]::Now() + 1)
+      $is = [Lab.Native]::Last
+    } until (($is -cne $remembered -and $is -ceq $was) -or [Lab.Native]::Now() -ge $switched + $Limit)
+  }
+  $different = [Lab.Native]::Last -cne $remembered
+  if ($different -and $way -notlike '*not written') {
+    $said = Tell $script:writer "write`t$([long] $app.top)`t$($kept.open)`t$($kept.conversion)"
+    [Lab.Native]::Seen.Add("$([Lab.Native]::Now()) ms: written")
+  }
+  [Lab.Native]::Watch($app.top, [Lab.Native]::Now() + $Later)
+  $typed = Type-Any $app
+  $end = Rest $app 'at the end'
+  $seen = @([Lab.Native]::Seen)
+  $row = [ordered]@{
+    cell = $script:cell; step = 'result'; program = $app.name; way = $script:way; wanted = $wanted; kept = Show $kept; switched_ms = $switched
+    different = $different; said = $said; seen = $seen; typed = $typed; end = Show $end; right = $typed -ceq $wanted
+  }
+  # In another layout the probe comes out in English whatever the mode is.
+  $strayed = @($seen) + "end: $($end.layout) " | Where-Object { $_ -notlike '*: 0x08040804 *' -and $_ -notlike '* ms: written' } | Select-Object -First 1
+  if ($strayed) { Record $row; throw "Pinyin did not stay active: $strayed" }
+  Keep-Row $row
+  "remembered $(Show $kept), $(if ($said) { "wrote it: $said" } elseif ($different) { 'did not write it' } else { 'nothing to write' }), types $typed; $($seen -join '; ')"
+}
+
 # ---- all of them
 
 $gap_ways = @{
@@ -414,6 +469,7 @@ $gap_ways = @{
   each = 'in front, to pinyin', 'in front, to us', 'behind, to pinyin', 'behind, to us'
   cut = 'nothing', 'left Ctrl', 'message to us; rest', 'message to us', 'left Ctrl, message to us', 'Win and Space; rest', 'message to pinyin', 'right Ctrl, message to pinyin'
   english = 'new', 'left in Chinese', 'left in English'
+  back = 'left in Chinese', 'left in English'
 }
 $flicker_often = @('Chinese; nihao_; 80; Ctrl', 'Chinese; nihao_; 80; nothing', 'Chinese; nihao_; 30; Ctrl', 'Chinese; nihao_; 30; nothing', 'Chinese; nihao; 80; Ctrl') * 3
 $flicker_seldom = @('English; nihao_; 80; Ctrl', 'English; nihao_; 30; Ctrl') * 3
@@ -452,7 +508,7 @@ function Say-Ways {
 }
 
 function Measure-Gaps {
-  $script:caller, $script:program, $script:rows, $script:document = $null, '', @(), $null
+  $script:caller, $script:writer, $script:program, $script:rows, $script:document = $null, $null, '', @(), $null
   $hosts = 'lab', 'notepad', 'chromium', 'vscode', 'terminal'
   Measure-It 'the program that opens the others' { $script:program = Build-Caller; 'built' }
   Open-Other
@@ -506,11 +562,28 @@ function Measure-Gaps {
         Measure-It 'Pinyin begins in English' { Make-English }
         if ($script:failed -eq $lost) { foreach ($name in $hosts) { Measure-Ways $name $gap_ways.english $Rounds ${function:Try-English} } }
       }
+      'back' {
+        $lost = $script:failed
+        Measure-It 'the program that writes' {
+          $script:writer = Start-Caller $script:program
+          $level = Tell $script:writer level
+          if ($level -ne '0x00002000') { throw "it runs at level $level" }
+          'started'
+        }
+        foreach ($mode in 'Chinese', 'English') {
+          if ($mode -eq 'English') { Measure-It 'Pinyin begins in English' { Make-English } }
+          if ($script:failed -ne $lost) { break }
+          # Where Pinyin begins in Chinese it never comes back in English, so there the writing of Chinese needs a Shift.
+          $ways = $gap_ways.back + $(if ($mode -eq 'Chinese') { 'Chinese, after Shift' } else { 'left in Chinese, not written' })
+          foreach ($name in $hosts | Where-Object { $_ -ne 'lab' }) { Measure-Ways $name $ways (2 * $Rounds) ${function:Try-Back} "$mode by default: " }
+          $lost = $script:failed
+        }
+      }
     }
   } finally {
     Measure-It 'a keyboard layout at the end' { $null = Bring $script:elsewhere end; $null = Send-To $script:elsewhere us; 'selected' }
     Close-Other
-    if ($script:caller) { $script:caller.StandardInput.WriteLine('quit') }
+    foreach ($program in $script:caller, $script:writer) { if ($program) { $program.StandardInput.WriteLine('quit') } }
   }
   Say-Ways
 }
