@@ -34,7 +34,9 @@ namespace Lab {
     [DllImport("advapi32.dll")] static extern bool GetTokenInformation(IntPtr token, int what, IntPtr into, int room, out int length);
     [DllImport("advapi32.dll")] static extern IntPtr GetSidSubAuthorityCount(IntPtr sid);
     [DllImport("advapi32.dll")] static extern IntPtr GetSidSubAuthority(IntPtr sid, uint which);
+    [DllImport("shell32.dll")] static extern int Shell_NotifyIconGetRect(ref IconName icon, out Area area);
     [StructLayout(LayoutKind.Sequential)] struct Area { public int Left, Top, Right, Bottom; }
+    [StructLayout(LayoutKind.Sequential)] struct IconName { public int Size; public IntPtr Window; public uint Number; public Guid Unused; }
 
     public static double[] Sent;
     // Sends every key at its time. Below zero it is the mouse: a button down, a button up, one step of the wheel.
@@ -56,6 +58,15 @@ namespace Lab {
       SetCursorPos(area.Left + (area.Right - area.Left) * 85 / 100, area.Top + (area.Bottom - area.Top) * 3 / 4);
     }
     public static IntPtr Main() { return FindWindowW("WinIME", null); }
+    // The middle of the icon in the taskbar.
+    public static int[] IconAt() {
+      var icon = new IconName { Window = Main(), Number = 1 };
+      icon.Size = Marshal.SizeOf(icon);
+      Area area;
+      var said = Shell_NotifyIconGetRect(ref icon, out area);
+      if (said != 0) throw new Exception("the shell does not say where the icon is: 0x" + said.ToString("x"));
+      return new[] { (area.Left + area.Right) / 2, (area.Top + area.Bottom) / 2 };
+    }
     public static void Quit() { PostMessageW(Main(), 0x10, IntPtr.Zero, IntPtr.Zero); }
 
     // What the indicator says, and nothing while it is not to be seen.
@@ -120,7 +131,7 @@ namespace Lab {
   }
 }
 '@
-Add-Type -AssemblyName System.Drawing, UIAutomationClient, UIAutomationTypes
+Add-Type -AssemblyName System.Drawing, UIAutomationClient, UIAutomationTypes, WindowsBase
 
 # The window in front, with what lies over it, and the bar at the bottom. Nothing of what else is open.
 function Save-Picture($file) {
@@ -148,14 +159,20 @@ function Show-Icon {
   }
   throw 'the shell has no entry for its icon'
 }
-# The names of everything in the taskbar that is one of ours: the icon has the name of the source, and more when something is off.
+# What the shell says of the icon: the name of the source, and more when something is off.
 function Read-Icon {
+  $x, $y = [Lab.Product]::IconAt()
+  $there = [Windows.Automation.AutomationElement]::FromPoint([Windows.Point]::new($x, $y))
+  if ($there.Current.AutomationId -ne 'NotifyItemIcon') { throw "at $x, $y is no icon but $($there.Current.ClassName) $($there.Current.AutomationId)" }
+  $there.Current.Name
+}
+function Keep-Taskbar {
   $class = [Windows.Automation.PropertyCondition]::new([Windows.Automation.AutomationElement]::ClassNameProperty, 'Shell_TrayWnd')
   $bar = [Windows.Automation.AutomationElement]::RootElement.FindFirst('Children', $class)
-  $names = $bar.FindAll('Descendants', [Windows.Automation.Condition]::TrueCondition) | ForEach-Object { $_.Current.Name }
-  $ours = @($names | Where-Object { $_ -match "^($([regex]::Escape($names_of.us))|$([regex]::Escape($names_of.pinyin))|0x[0-9a-f]{8})(,|\r?\n|$)" } | Select-Object -Unique)
-  if ($ours.Count -ne 1) { throw "$($ours.Count) icons in the taskbar could be ours" }
-  $ours[0]
+  $all = $bar.FindAll('Descendants', [Windows.Automation.Condition]::TrueCondition) | ForEach-Object { $_.Current } |
+    ForEach-Object { [ordered]@{ name = $_.Name; class = $_.ClassName; id = $_.AutomationId; at = "$($_.BoundingRectangle)" } }
+  Record ([ordered]@{ cell = $script:cell; step = 'taskbar'; icon_at = $(try { "$([Lab.Product]::IconAt())" } catch { "$_" }); all = @($all) })
+  "$(@($all).Count) parts"
 }
 
 $sides = @{ left = 0xa2, 0x1d, 0, 'us'; right = 0xa3, 0x1d, 1, 'pinyin' }
@@ -682,7 +699,9 @@ function Measure-Product {
     if (-not $script:has_icon) {
       Measure-It 'the program, elevated like the taskbar' { "process $(Start-Product $true)" }
       $script:has_icon = $true
-      Measure-It 'its icon' { "$(Show-Icon); $(Pause-For 3000)$(Read-Icon)" }
+      Measure-It 'its icon is put in sight' { "$(Show-Icon)$(Pause-For 3000)" }
+      Measure-It 'what the taskbar has' { Keep-Taskbar }
+      Measure-It 'its icon' { Read-Icon }
       foreach ($name in 'lab', 'notepad') { Measure-Ways $name $look_ways 1 { & $go; Try-Look @args } 'with the icon: ' }
       $null = Bring $script:elsewhere 'after the looks'
       Measure-It 'the icon when something is off' { Try-Refused 'right Shift' }
