@@ -3,7 +3,7 @@
 
 use std::cell::RefCell;
 
-use winime::keys::Key;
+use winime::keys::{Held, Key};
 use winime::queue::Seen;
 use winime::sources::{Layout, Listing, PINYIN, Source, US};
 use winime::worker::{Desktop, Input, Output, Window, Worker};
@@ -40,7 +40,7 @@ struct Things {
     refusal: Option<String>,
     coming: Vec<(f64, Window, Layout)>,
     asked: Vec<(Window, Layout)>,
-    held: Vec<i64>,
+    held: Held,
 }
 
 #[derive(Default)]
@@ -77,10 +77,6 @@ impl Desktop for Pretended {
         let at = things.delay.map(|delay| things.now + delay);
         things.coming.extend(at.map(|at| (at, window, layout)));
         Ok(())
-    }
-
-    fn held(&self) -> Vec<i64> {
-        self.0.borrow().held.clone()
     }
 }
 
@@ -141,8 +137,7 @@ impl Program {
 
     /// What Windows says is held, whatever the program has seen of it.
     pub fn hold(&mut self, keys: &[u16]) {
-        let codes = keys.iter().filter_map(|key| winime::keys::code_of(*key)).collect();
-        self.desktop.0.borrow_mut().held = codes;
+        self.desktop.0.borrow_mut().held = Held::ask(|key| keys.contains(&key));
     }
 
     pub fn send(&mut self, input: Input) -> &mut Self {
@@ -177,13 +172,16 @@ impl Program {
     }
 
     fn key(&mut self, virtual_key: u16, is_down: bool) -> &mut Self {
-        let seen = Seen::Key { key: Key::of(virtual_key), is_down };
-        if let Some(code) = winime::keys::code_of(virtual_key) {
-            let mut things = self.desktop.0.borrow_mut();
-            things.held.retain(|held| *held != code);
-            things.held.extend(is_down.then_some(code));
-        }
+        let seen = self.happens(virtual_key, is_down);
         self.send(Input::Seen { seen, happened_at: self.now })
+    }
+
+    /// What the hook sees of a key. Windows changes what it says is held only after that.
+    pub fn happens(&self, virtual_key: u16, is_down: bool) -> Seen {
+        let held = &mut self.desktop.0.borrow_mut().held;
+        let (key, before) = (Key::of(virtual_key), *held);
+        *held = before.after(key, is_down);
+        Seen::Key { key, is_down, before }
     }
 
     pub fn tap(&mut self, virtual_key: u16) -> &mut Self {

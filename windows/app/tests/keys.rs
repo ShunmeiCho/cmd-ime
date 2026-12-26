@@ -3,7 +3,7 @@ mod common;
 use cmdime_core::gesture::{EventKind, flags, modifier_key};
 use cmdime_core::shortcut::ONE_SHOT_NAMES;
 use common::*;
-use winime::keys::{Key, Keyboard, MODIFIER_KEYS, code_of, name_of, virtual_key_of};
+use winime::keys::{Held, Key, Keyboard, MODIFIER_KEYS, code_of, name_of, virtual_key_of};
 use winime::queue::{Next, Pace, Queue, Seen};
 use winime::worker::Input;
 
@@ -47,8 +47,12 @@ fn only_modifiers_can_be_told_apart() {
 
 #[test]
 fn events_say_what_is_held_and_on_which_side() {
-    let mut keyboard = Keyboard::default();
-    let mut event = |key, is_down| keyboard.event(Key::of(key), is_down, 1.0, 1.0);
+    let (mut keyboard, mut held) = (Keyboard::default(), Held::default());
+    let mut event = |key, is_down| {
+        let (key, before) = (Key::of(key), held);
+        held = before.after(key, is_down);
+        keyboard.event(key, is_down, before, 1.0, 1.0)
+    };
     let down = event(RIGHT_CTRL, true).unwrap();
     assert_eq!((down.kind, down.key_code, down.flags), (EventKind::FlagsChanged, 62, flags::CONTROL | 0x2000));
     assert_eq!(event(RIGHT_CTRL, true), None, "Windows repeats a modifier that is held");
@@ -58,10 +62,28 @@ fn events_say_what_is_held_and_on_which_side() {
 }
 
 #[test]
+fn what_is_held_is_known_key_by_key() {
+    let keys: Vec<_> = (0..=0xff).filter(|key| Key::of(*key) != Key::Another).collect();
+    assert_eq!(keys.len(), 8);
+    for one in &keys {
+        let held = Held::ask(|key| key == *one);
+        assert_eq!(held, Held::default().after(Key::of(*one), true));
+        assert_eq!(held.after(Key::of(*one), false), Held::default());
+        assert_eq!(held.after(Key::of(LETTER), true), held);
+        let has: Vec<_> = keys.iter().filter(|key| held.has(code_of(**key).unwrap())).collect();
+        assert_eq!(has, [one], "and no other");
+        assert_eq!(held.has_ctrl(), [LEFT_CTRL, RIGHT_CTRL].contains(one));
+        let others = Held::ask(|_| true).after(Key::of(*one), false);
+        assert_eq!(others, Held::ask(|key| key != *one));
+    }
+    assert_eq!(Held::ask(|key| key == 0x14), Held::default(), "Caps Lock is on or off, not held");
+}
+
+#[test]
 fn a_tap_of_each_key_selects_its_source() {
     let mut program = Program::new();
-    program.tap(RIGHT_CTRL).wait(1.0).tap(LEFT_CTRL).wait(1.0);
-    assert_eq!(program.asked(), [(NOTEPAD, CHINESE), (NOTEPAD, ENGLISH)]);
+    program.tap(RIGHT_CTRL).wait(1.0).tap(LEFT_CTRL).wait(1.0).tap(LEFT_CTRL).wait(1.0);
+    assert_eq!(program.asked(), [(NOTEPAD, CHINESE), (NOTEPAD, ENGLISH), (NOTEPAD, ENGLISH)]);
 }
 
 /// Everything here ends with the key let go. How often did that switch?
@@ -130,8 +152,8 @@ fn the_time_of_the_key_counts_and_not_when_it_arrived() {
         let late = |program: &mut Program| {
             program.wait(5.0);
             for (is_down, happened_at) in [(true, 2.0), (false, 2.0 + held)] {
-                let key = Key::of(RIGHT_CTRL);
-                program.send(Input::Seen { seen: Seen::Key { key, is_down }, happened_at });
+                let seen = program.happens(RIGHT_CTRL, is_down);
+                program.send(Input::Seen { seen, happened_at });
             }
         };
         assert_eq!(requests(late), expected, "held for {held} seconds");
@@ -159,17 +181,36 @@ fn nothing_begun_before_missed_events_counts() {
 }
 
 #[test]
-fn a_release_that_nobody_saw_costs_one_tap_at_most() {
+fn a_release_that_nobody_saw_costs_no_tap() {
     // Ctrl, Shift and Enter ask for more rights, and the keys are let go on the screen that covers everything then.
     for stuck in [&[LEFT_SHIFT][..], &[RIGHT_CTRL], &[LEFT_CTRL, LEFT_SHIFT]] {
         let mut program = Program::new();
         stuck.iter().for_each(|key| _ = program.press(*key));
         program.press(LETTER).wait(0.1).hold(&[]);
         program.wait(5.0).tap(RIGHT_CTRL).wait(1.0);
-        let before = program.asked().len();
-        program.tap(RIGHT_CTRL).wait(1.0);
-        assert_eq!(program.asked().len(), before + 1, "{stuck:x?}");
+        assert_eq!(program.asked(), [(NOTEPAD, CHINESE)], "{stuck:x?}");
     }
+}
+
+#[test]
+fn a_ctrl_key_that_another_program_keeps_for_itself_is_not_pressed_again_by_its_repeats() {
+    // That program comes after this one, so the key is seen here, and Windows never calls it held.
+    let kept = |seconds: f64, between: Option<u16>| {
+        move |program: &mut Program| {
+            program.press(LETTER).wait(0.1).press(RIGHT_CTRL).wait(0.1).release(LETTER).wait(0.4);
+            for _ in 0..(((seconds - 0.5) / 0.033) as usize) {
+                program.hold(&[]);
+                program.press(RIGHT_CTRL).wait(0.033);
+            }
+            between.map(|key| program.tap(key));
+            program.hold(&[]);
+            program.release(RIGHT_CTRL);
+        }
+    };
+    assert_eq!(requests(kept(3.0, None)), 0, "held for three seconds");
+    assert_eq!(requests(kept(1.0, None)), 0, "held for one, and a letter from before let go meanwhile");
+    assert_eq!(requests(kept(0.6, None)), 1, "tapped");
+    assert_eq!(requests(kept(0.6, Some(LETTER))), 0, "with a letter");
 }
 
 #[test]
@@ -191,6 +232,29 @@ fn nothing_is_left_of_the_keys_that_a_dead_hook_missed() {
             assert_eq!(program.asked(), [(NOTEPAD, CHINESE)], "{seen:x?}, {held:x?}");
         }
     }
+}
+
+#[test]
+fn a_release_that_is_lost_while_windows_still_calls_the_key_held_costs_no_later_tap() {
+    // The worker hears of the miss before the callback for the release is through.
+    let mut program = Program::new();
+    program.press(RIGHT_CTRL).wait(0.55).send(Input::Missed).wait(0.01).hold(&[]);
+    program.wait(1.0).tap(RIGHT_CTRL).wait(1.0);
+    assert_eq!(program.asked(), [(NOTEPAD, CHINESE)]);
+}
+
+#[test]
+fn what_comes_after_a_miss_counts_however_late_the_worker_is() {
+    let queue = Queue::new();
+    let mut program = Program::new();
+    queue.put(program.happens(RIGHT_CTRL, true), 1_000_000);
+    queue.miss();
+    queue.put(program.happens(RIGHT_CTRL, false), 1_050_000);
+    queue.put(program.happens(LEFT_CTRL, true), 1_100_000);
+    queue.put(program.happens(LEFT_CTRL, false), 1_150_000);
+    program.wait(0.2);
+    drain(&queue, &mut program);
+    assert_eq!(program.asked(), [(NOTEPAD, ENGLISH)], "the first was begun before it, and the second after it");
 }
 
 #[test]
@@ -218,10 +282,6 @@ fn a_key_held_when_the_program_starts_is_known_to_be_held() {
     assert_eq!(ctrl.asked(), [], "Windows repeats it, and that is no press");
 }
 
-fn key(virtual_key: u16, is_down: bool) -> Seen {
-    Seen::Key { key: Key::of(virtual_key), is_down }
-}
-
 /// Gives the program what the queue has, as its thread does.
 fn drain(queue: &Queue, program: &mut Program) {
     while let Some(next) = queue.take() {
@@ -236,13 +296,13 @@ fn drain(queue: &Queue, program: &mut Program) {
 fn a_key_that_was_dropped_between_ctrl_and_its_release_makes_no_tap() {
     let queue = Queue::new();
     let mut program = Program::new();
-    (0..1023).for_each(|_| queue.put(key(LETTER, false), 1_000_000));
-    queue.put(key(RIGHT_CTRL, true), 1_000_000);
-    queue.put(key(LETTER, true), 1_010_000);
+    (0..1023).for_each(|_| queue.put(program.happens(LETTER, false), 1_000_000));
+    queue.put(program.happens(RIGHT_CTRL, true), 1_000_000);
+    queue.put(program.happens(LETTER, true), 1_010_000);
     program.wait(0.06);
     // The queue has room again when the release comes.
     let first = queue.take();
-    queue.put(key(RIGHT_CTRL, false), 1_060_000);
+    queue.put(program.happens(RIGHT_CTRL, false), 1_060_000);
     drain(&queue, &mut program);
     program.wait(1.0);
     assert_eq!((first, program.asked()), (Some(Next::Missed), vec![]));
@@ -252,16 +312,16 @@ fn a_key_that_was_dropped_between_ctrl_and_its_release_makes_no_tap() {
 fn a_tap_that_waits_when_something_was_missed_does_not_count() {
     let queue = Queue::new();
     let mut program = Program::new();
-    queue.put(key(RIGHT_CTRL, true), 1_000_000);
+    queue.put(program.happens(RIGHT_CTRL, true), 1_000_000);
     program.wait(0.15);
     // The screen was locked and unlocked, and that is said before the worker has come to the release.
     drain(&queue, &mut program);
     queue.miss();
-    queue.put(key(RIGHT_CTRL, false), 1_150_000);
+    queue.put(program.happens(RIGHT_CTRL, false), 1_150_000);
     drain(&queue, &mut program);
     assert_eq!(program.asked(), []);
     let now = |program: &mut Program, is_down| {
-        queue.put(key(RIGHT_CTRL, is_down), 1_200_000 + u64::from(!is_down) * 50_000);
+        queue.put(program.happens(RIGHT_CTRL, is_down), 1_200_000 + u64::from(!is_down) * 50_000);
         program.wait(0.05);
         drain(&queue, program);
     };
@@ -285,9 +345,9 @@ fn a_hook_thread_that_stood_still_with_ctrl_down_makes_no_tap() {
                 queue.miss();
             }
             if let Some((virtual_key, is_down)) = called_for {
-                is_held = if *virtual_key == RIGHT_CTRL { *is_down } else { is_held };
-                program.hold(if is_held { &[RIGHT_CTRL] } else { &[] });
-                queue.put(key(*virtual_key, *is_down), 1_000_000 + at * 1000);
+                let is_down = *is_down;
+                queue.put(program.happens(*virtual_key, is_down), 1_000_000 + at * 1000);
+                is_held = if *virtual_key == RIGHT_CTRL { is_down } else { is_held };
             }
             drain(&queue, &mut program);
         }
@@ -315,9 +375,12 @@ fn the_queue_keeps_order_and_says_when_it_was_full() {
     let seen = |index: u64| match index % 5 {
         0 => Seen::Click,
         1 => Seen::Scroll,
-        2 => Seen::Key { key: Key::Another, is_down: true },
-        3 => Seen::Key { key: Key::Another, is_down: false },
-        _ => Seen::Key { key: Key::Modifier(54 + index as i64 % 9), is_down: index.is_multiple_of(2) },
+        2 => Seen::Key { key: Key::Another, is_down: true, before: Held(index as u8) },
+        3 => Seen::Key { key: Key::Another, is_down: false, before: Held(!(index as u8)) },
+        _ => {
+            let key = Key::Modifier(54 + index as i64 % 9);
+            Seen::Key { key, is_down: index.is_multiple_of(2), before: Held((index >> 3) as u8) }
+        }
     };
     let writer = std::thread::spawn(move || {
         for index in 0..100_000 {

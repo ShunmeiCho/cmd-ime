@@ -2,14 +2,19 @@
 
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 
-use crate::keys::Key;
+use crate::keys::{Held, Key};
 
 /// More keys than anybody types while the worker is held up for seconds.
 const PLACES: usize = 1024;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Seen {
-    Key { key: Key, is_down: bool },
+    /// With what Windows says was held before it.
+    Key {
+        key: Key,
+        is_down: bool,
+        before: Held,
+    },
     Click,
     Scroll,
 }
@@ -29,6 +34,8 @@ pub struct Queue {
     written: AtomicUsize,
     read: AtomicUsize,
     has_missed: AtomicBool,
+    /// How many had been written when that was last said.
+    missed_at: AtomicUsize,
 }
 
 impl Queue {
@@ -39,6 +46,7 @@ impl Queue {
             written: AtomicUsize::new(0),
             read: AtomicUsize::new(0),
             has_missed: AtomicBool::new(false),
+            missed_at: AtomicUsize::new(0),
         }
     }
 
@@ -48,20 +56,21 @@ impl Queue {
         if written.wrapping_sub(self.read.load(Ordering::Acquire)) == PLACES {
             return self.miss();
         }
-        self.places[written % PLACES].store(happened_at << 8 | u64::from(packed(seen)), Ordering::Relaxed);
+        self.places[written % PLACES].store(happened_at << 16 | u64::from(packed(seen)), Ordering::Relaxed);
         self.written.store(written.wrapping_add(1), Ordering::Release);
     }
 
-    /// Something may have gone by unseen.
+    /// Something may have gone by unseen, before everything that is put here from now on.
     pub fn miss(&self) {
+        self.missed_at.fetch_max(self.written.load(Ordering::Acquire), Ordering::AcqRel);
         self.has_missed.store(true, Ordering::Release);
     }
 
-    /// What was missed may belong anywhere among what still waits here, so all of that is thrown away: a tap that was
-    /// begun before must not end after it, and one tap too few does no harm.
+    /// What was missed may belong anywhere among what waited here when that was said, so all of that is thrown away: a tap
+    /// that was begun before must not end after it, and one tap too few does no harm.
     pub fn take(&self) -> Option<Next> {
         if self.has_missed.swap(false, Ordering::AcqRel) {
-            self.read.store(self.written.load(Ordering::Acquire), Ordering::Release);
+            self.read.fetch_max(self.missed_at.load(Ordering::Acquire), Ordering::AcqRel);
             return Some(Next::Missed);
         }
         let read = self.read.load(Ordering::Relaxed);
@@ -70,7 +79,7 @@ impl Queue {
         }
         let place = self.places[read % PLACES].load(Ordering::Relaxed);
         self.read.store(read.wrapping_add(1), Ordering::Release);
-        Some(Next::Seen(unpacked(place as u8), place >> 8))
+        Some(Next::Seen(unpacked(place as u16), place >> 16))
     }
 }
 
@@ -95,29 +104,29 @@ impl Pace {
     }
 }
 
-const CLICK: u8 = 0xfe;
-const SCROLL: u8 = 0xff;
+const CLICK: u16 = 0xfe;
+const SCROLL: u16 = 0xff;
 
-/// Two bits of a byte say what happened to a key; the codes of the modifiers are below 64.
-fn packed(seen: Seen) -> u8 {
+/// One byte says what happened to which key, and the other what was held before; the codes of the modifiers are below 64.
+fn packed(seen: Seen) -> u16 {
     match seen {
         Seen::Click => CLICK,
         Seen::Scroll => SCROLL,
-        Seen::Key { key, is_down } => {
-            let code = if let Key::Modifier(code) = key { code as u8 } else { 0 };
-            code | u8::from(is_down) << 6
+        Seen::Key { key, is_down, before } => {
+            let code = if let Key::Modifier(code) = key { code as u16 } else { 0 };
+            u16::from(before.0) << 8 | u16::from(is_down) << 6 | code
         }
     }
 }
 
-fn unpacked(byte: u8) -> Seen {
-    match byte {
+fn unpacked(bits: u16) -> Seen {
+    match bits {
         CLICK => Seen::Click,
         SCROLL => Seen::Scroll,
         _ => {
-            let code = byte & 0x3f;
+            let code = bits & 0x3f;
             let key = if code == 0 { Key::Another } else { Key::Modifier(i64::from(code)) };
-            Seen::Key { key, is_down: byte & 0x40 != 0 }
+            Seen::Key { key, is_down: bits & 0x40 != 0, before: Held((bits >> 8) as u8) }
         }
     }
 }

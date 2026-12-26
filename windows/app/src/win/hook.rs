@@ -2,7 +2,7 @@
 //! this thread allocates, writes or calls the core, or waits for another thread: what it has to say it leaves in
 //! numbers, and the interface thread puts them into words.
 
-use std::sync::atomic::{AtomicBool, AtomicI32, AtomicIsize, AtomicU8, AtomicU32, AtomicU64, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicI32, AtomicIsize, AtomicU32, AtomicU64, AtomicUsize, Ordering};
 use std::time::Duration;
 
 use windows::Win32::Foundation::{HANDLE, HINSTANCE, LPARAM, LRESULT, WPARAM};
@@ -38,14 +38,13 @@ static KEYBOARD_ERROR: AtomicI32 = AtomicI32::new(0);
 static MOUSE_ERROR: AtomicI32 = AtomicI32::new(0);
 /// It has been asked for a new hook and has not come to it. A thread that hangs would otherwise find many requests.
 static IS_ASKED: AtomicBool = AtomicBool::new(false);
-/// One bit for each Ctrl key that is down. Clicks matter only then.
-static CTRL: AtomicU8 = AtomicU8::new(0);
+/// Whether a Ctrl key went down and is held, so that a tap may have begun. Clicks matter only then.
+static CTRL: AtomicBool = AtomicBool::new(false);
 
-const MOUSE: u32 = WM_APP;
+const FOLLOW_CTRL: u32 = WM_APP;
 const AGAIN: u32 = WM_APP + 1;
-const LOOK_AT_CTRL: u32 = WM_APP + 2;
 #[cfg(feature = "stall")]
-const TAKE_AWAY: u32 = WM_APP + 3;
+const TAKE_AWAY: u32 = WM_APP + 2;
 
 /// How often this thread runs at the least while a Ctrl key is down, in milliseconds.
 const BEAT: u32 = 50;
@@ -149,20 +148,19 @@ pub fn install_again() -> bool {
     is_new
 }
 
-/// Keys may have gone by unseen. What is known about Ctrl may be wrong then.
+/// Keys may have gone by unseen. No tap that has begun counts any more, so there is nothing to look out for until Ctrl
+/// is pressed again. In this order: the other way round, a press between the two would count, and a click after it would
+/// go by unseen.
 pub fn missed() {
-    tell_missed();
-    post(LOOK_AT_CTRL);
-}
-
-fn tell_missed() {
+    CTRL.swap(false, Ordering::AcqRel);
     QUEUE.miss();
     wake();
+    post(FOLLOW_CTRL);
 }
 
 /// Wherever this thread comes to run. After a long pause with Ctrl down nobody knows what else was pressed.
 fn runs() {
-    if PACE.runs(micros()) && CTRL.load(Ordering::Relaxed) != 0 {
+    if PACE.runs(micros()) && CTRL.load(Ordering::Relaxed) {
         missed();
     }
 }
@@ -174,14 +172,6 @@ fn wake() {
 fn post(message: u32) {
     // SAFETY: the message carries nothing; a thread that is gone only makes this fail.
     let _ = unsafe { PostThreadMessageW(THREAD.load(Ordering::Relaxed), message, WPARAM(0), LPARAM(0)) };
-}
-
-fn bit(code: i64) -> u8 {
-    match code {
-        LEFT_CTRL => 1,
-        RIGHT_CTRL => 2,
-        _ => 0,
-    }
 }
 
 /// When an event happened, from the time it carries, in microseconds.
@@ -207,16 +197,15 @@ unsafe extern "system" fn on_key(code: i32, what: WPARAM, about: LPARAM) -> LRES
         #[cfg(feature = "stall")]
         stall::sleep();
         let (key, is_down) = (Key::of(event.vkCode as u16), !event.flags.contains(LLKHF_UP));
-        QUEUE.put(Seen::Key { key, is_down }, happened_at(event.time));
+        let before = desktop::held();
+        QUEUE.put(Seen::Key { key, is_down, before }, happened_at(event.time));
         wake();
         KEYS.fetch_add(1, Ordering::Relaxed);
         seen_now();
-        if let Key::Modifier(code @ (LEFT_CTRL | RIGHT_CTRL)) = key {
-            let before = CTRL.load(Ordering::Relaxed);
-            let after = if is_down { before | bit(code) } else { before & !bit(code) };
-            if after != before {
-                CTRL.store(after, Ordering::Relaxed);
-                post(MOUSE);
+        if let Key::Modifier(LEFT_CTRL | RIGHT_CTRL) = key {
+            let has_ctrl = before.after(key, is_down).has_ctrl();
+            if CTRL.swap(has_ctrl, Ordering::AcqRel) != has_ctrl {
+                post(FOLLOW_CTRL);
             }
         }
     }
@@ -227,7 +216,7 @@ unsafe extern "system" fn on_key(code: i32, what: WPARAM, about: LPARAM) -> LRES
         TIMES.note(micros() - began);
         if PACE.runs(micros()) {
             // So long a callback may have cost keys, and the hook itself, whatever the limit of this machine is.
-            tell_missed();
+            missed();
             install_again();
         }
     }
@@ -289,8 +278,7 @@ fn run(module: HINSTANCE) {
     while unsafe { GetMessageW(&mut message, None, 0, 0) }.0 > 0 {
         runs();
         match message.message {
-            MOUSE => hooks.follow_ctrl(),
-            LOOK_AT_CTRL => hooks.look_at_ctrl(),
+            FOLLOW_CTRL => hooks.follow_ctrl(),
             AGAIN => {
                 IS_ASKED.store(false, Ordering::Relaxed);
                 #[cfg(feature = "stall")]
@@ -326,8 +314,7 @@ impl Hooks {
                 KEYBOARD_ERROR.store(0, Ordering::Relaxed);
                 INSTALLED.fetch_add(1, Ordering::Release);
                 // Keys that are down already were pressed unseen.
-                tell_missed();
-                self.look_at_ctrl();
+                missed();
             }
             Err(error) => {
                 KEYBOARD_ERROR.store(error.code().0, Ordering::Relaxed);
@@ -340,18 +327,11 @@ impl Hooks {
         }
     }
 
-    fn look_at_ctrl(&mut self) {
-        CTRL.store(
-            [LEFT_CTRL, RIGHT_CTRL].map(|code| bit(code) * u8::from(desktop::is_down(code))).iter().sum(),
-            Ordering::Relaxed,
-        );
-        self.follow_ctrl();
-    }
-
     /// Clicks are only looked at while Ctrl is down, and so are pauses of this thread.
     fn follow_ctrl(&mut self) {
-        if CTRL.load(Ordering::Relaxed) == 0 {
-            remove(&mut self.mouse);
+        // Nothing says that a hook from an earlier press is still there.
+        remove(&mut self.mouse);
+        if !CTRL.load(Ordering::Relaxed) {
             // SAFETY: a timer of this thread.
             self.beat.take().map(|beat| unsafe { KillTimer(None, beat) });
             return;
@@ -361,15 +341,13 @@ impl Hooks {
             let beat = unsafe { SetTimer(None, 0, BEAT, None) };
             self.beat = (beat != 0).then_some(beat);
         }
-        if self.mouse.is_none() {
-            let hook = self.set(WH_MOUSE_LL, Some(on_pointer));
-            MOUSE_ERROR.store(hook.as_ref().err().map_or(0, |error| error.code().0), Ordering::Relaxed);
-            if hook.is_err() {
-                // A click would go by unseen, so this is no tap.
-                tell_missed();
-            }
-            self.mouse = hook.ok();
+        let hook = self.set(WH_MOUSE_LL, Some(on_pointer));
+        MOUSE_ERROR.store(hook.as_ref().err().map_or(0, |error| error.code().0), Ordering::Relaxed);
+        if hook.is_err() {
+            // A click would go by unseen, so this is no tap.
+            missed();
         }
+        self.mouse = hook.ok();
     }
 
     fn set(&self, kind: WINDOWS_HOOK_ID, callback: HOOKPROC) -> windows::core::Result<HHOOK> {

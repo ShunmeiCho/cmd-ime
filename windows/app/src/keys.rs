@@ -52,46 +52,76 @@ impl Key {
     }
 }
 
-/// Which modifier keys are down, and the events the core gets from that.
+/// Modifier keys that are held, one bit for each in the order of the table. Caps Lock, its last one, is none.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Held(pub u8);
+
+impl Held {
+    /// Those of these keys for which this says so.
+    pub fn ask(is_down: impl Fn(u16) -> bool) -> Held {
+        let keys = MODIFIER_KEYS.iter().filter(|(key, _, _)| is_down(*key));
+        Held(keys.fold(0, |bits, (_, code, _)| bits | bit(*code)))
+    }
+
+    pub fn has(self, code: i64) -> bool {
+        self.0 & bit(code) != 0
+    }
+
+    pub fn has_ctrl(self) -> bool {
+        self.has(LEFT_CTRL) || self.has(RIGHT_CTRL)
+    }
+
+    /// What is held once this has happened to the key.
+    pub fn after(self, key: Key, is_down: bool) -> Held {
+        match key {
+            Key::Modifier(code) if is_down => Held(self.0 | bit(code)),
+            Key::Modifier(code) => Held(self.0 & !bit(code)),
+            Key::Another => self,
+        }
+    }
+}
+
+fn bit(code: i64) -> u8 {
+    let place = MODIFIER_KEYS.iter().position(|(_, known, _)| *known == code);
+    // Caps Lock has the ninth place, and none in a byte.
+    place.map_or(0, |place| (1_u32 << place) as u8)
+}
+
+/// The events the core gets. What is held comes from Windows with every key, so nothing that went by unseen can leave a
+/// key behind that counts as held.
 #[derive(Debug, Default)]
 pub struct Keyboard {
-    held: Vec<i64>,
+    /// The key that went down last, until it is let go.
+    last: Option<Key>,
 }
 
 impl Keyboard {
-    /// The keys that are down now, when presses and releases may have gone by unseen.
-    pub fn set_held(&mut self, held: Vec<i64>) {
-        self.held = held;
+    /// Keys may have gone by unseen.
+    pub fn missed(&mut self) {
+        self.last = None;
     }
 
-    /// Takes a key that Windows does not say is down for let go. The core learns of it from the flags of the next event.
-    pub fn forget_released(&mut self, really_held: impl FnOnce() -> Vec<i64>) {
-        if !self.held.is_empty() {
-            let really = really_held();
-            self.held.retain(|held| really.contains(held));
-        }
-    }
-
-    /// None for the press of a key that is down already. Windows repeats it while a modifier is held, and to
-    /// the core it would be a new press: holding Ctrl for three seconds would then end in a tap.
-    pub fn event(&mut self, key: Key, is_down: bool, happened_at: f64, arrived_at: f64) -> Option<KeyEvent> {
+    /// `before` is what was held before this key. None for a press that Windows repeats because the key is held: to the
+    /// core it would be a new press, and holding Ctrl for three seconds would then end in a tap. Windows does not call a
+    /// key held that another program keeps for itself, but only repeats the one that went down last.
+    pub fn event(&mut self, key: Key, is_down: bool, before: Held, happened_at: f64, now: f64) -> Option<KeyEvent> {
         let (kind, key_code) = match key {
-            Key::Modifier(code) => {
-                if is_down && self.held.contains(&code) {
-                    return None;
-                }
-                self.held.retain(|held| *held != code);
-                if is_down {
-                    self.held.push(code);
-                }
-                (EventKind::FlagsChanged, code)
-            }
+            Key::Modifier(code) => (EventKind::FlagsChanged, code),
             Key::Another if is_down => (EventKind::KeyDown, ANOTHER_KEY),
             Key::Another => (EventKind::KeyUp, ANOTHER_KEY),
         };
-        let held = self.held.iter().filter_map(|code| gesture::modifier_key(*code));
-        let flags = held.fold(0, |bits, (key, side)| bits | flags::of(key) | flags::of_side(key, side));
+        let was_last = self.last == Some(key);
+        if is_down || was_last {
+            self.last = is_down.then_some(key);
+        }
+        if is_down && key != Key::Another && (was_last || before.has(key_code)) {
+            return None;
+        }
+        let after = before.after(key, is_down);
+        let held = MODIFIER_KEYS.iter().filter(|(_, code, _)| after.has(*code));
+        let flags = held.filter_map(|(_, code, _)| gesture::modifier_key(*code));
+        let flags = flags.fold(0, |bits, (key, side)| bits | flags::of(key) | flags::of_side(key, side));
         let (is_repeat, is_own, typed) = (false, false, None);
-        Some(KeyEvent { kind, key_code, flags, is_repeat, is_own, typed, happened_at, arrived_at })
+        Some(KeyEvent { kind, key_code, flags, is_repeat, is_own, typed, happened_at, arrived_at: now })
     }
 }

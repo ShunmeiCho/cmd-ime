@@ -7,7 +7,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
     WM_INPUTLANGCHANGEREQUEST,
 };
 
-use crate::keys::{self, Key, MODIFIER_KEYS};
+use crate::keys::Held;
 use crate::sources::Layout;
 use crate::worker::{Desktop, Window};
 
@@ -33,10 +33,6 @@ impl Desktop for Screen {
                 error.to_string()
             }
         })
-    }
-
-    fn held(&self) -> Vec<i64> {
-        held()
     }
 }
 
@@ -73,14 +69,8 @@ pub fn layout_in(window: Window) -> Option<Layout> {
     (layout != 0).then_some(layout)
 }
 
-/// Whether a modifier key is down now, by the code of the core.
-pub fn is_down(code: i64) -> bool {
+/// The modifier keys that are down now. In the callback of the hook, those from before the key it is called for.
+pub fn held() -> Held {
     // SAFETY: takes the number of a key. The highest bit says that it is down.
-    keys::virtual_key_of(code).is_some_and(|key| unsafe { GetAsyncKeyState(i32::from(key)) } < 0)
-}
-
-/// The modifier keys that are down now.
-fn held() -> Vec<i64> {
-    let held = |key: &(u16, i64, &str)| matches!(Key::of(key.0), Key::Modifier(_)) && is_down(key.1);
-    MODIFIER_KEYS.iter().filter(|key| held(key)).map(|(_, code, _)| *code).collect()
+    Held::ask(|key| unsafe { GetAsyncKeyState(i32::from(key)) } < 0)
 }

@@ -617,10 +617,11 @@ function Try-Left-Out($first) {
       $took = [Lab.Product]::Took[1]
       Need ($said -like 'right*') "$what, $side, of which C took $took ms: $said"
       Need ($took -ge 280) "Windows only waited $took ms for C, so the hook was not left out"
+      Tap-Once $side
       $took
     }
   }
-  "Windows waited $($waited -join ', ') ms for the press of C and went on without the hook; nothing was switched"
+  "Windows waited $($waited -join ', ') ms for the press of C and went on without the hook; nothing was switched, and a whole tap of the same key right after it switches"
 }
 # As close to a removal as it can be made: the hook is gone, its thread is well, and the program has not been told. From the
 # first key that is missed then, the program has two seconds to find out and to install the hook again. Nothing is switched
@@ -671,7 +672,7 @@ $sign = [Threading.EventWaitHandle]::new($false, 'AutoReset', 'cmdime-change')
 function Start-Change($what) {
   $null = $sign.Reset()
   $start = [Diagnostics.ProcessStartInfo]::new('powershell.exe')
-  '-NoProfile', '-Command', ('$sign = [Threading.EventWaitHandle]::OpenExisting(''cmdime-change''); $list = Get-WinUserLanguageList; ' + $changes[$what] +
+  '-NoProfile', '-Command', ('$WarningPreference = ''SilentlyContinue''; $sign = [Threading.EventWaitHandle]::OpenExisting(''cmdime-change''); $list = Get-WinUserLanguageList; ' + $changes[$what] +
     '; ''ready''; if ($sign.WaitOne(60000)) { Set-WinUserLanguageList $list -Force; ''done'' }') | ForEach-Object { $start.ArgumentList.Add($_) }
   $start.RedirectStandardInput = $start.RedirectStandardOutput = $start.RedirectStandardError = $start.CreateNoWindow = $true
   $run = [Diagnostics.Process]::Start($start)
@@ -687,7 +688,7 @@ function End-Change($run) {
 }
 # Pinyin alone again, in its place, and the program knows it.
 function Undo-Change {
-  $said = powershell -NoProfile -Command ('$list = Get-WinUserLanguageList; if (@($list.LanguageTag) -notcontains ''zh-Hans-CN'') { $list.Insert(1, (New-WinUserLanguageList zh-Hans-CN)[0]) }; ' +
+  $said = powershell -NoProfile -Command ('$WarningPreference = ''SilentlyContinue''; $list = Get-WinUserLanguageList; if (@($list.LanguageTag) -notcontains ''zh-Hans-CN'') { $list.Insert(1, (New-WinUserLanguageList zh-Hans-CN)[0]) }; ' +
     '$tips = ($list | Where-Object LanguageTag -like ''zh-Hans*'').InputMethodTips; $tips.Clear(); $tips.Add(''' + $tips.pinyin + '''); Set-WinUserLanguageList $list -Force; ''done''')
   Need ("$said" -eq 'done') "the input sources could not be put back: $said"
   for ($n = 0; $n -lt 100 -and (Ask-Program status).text -like '*(off)*'; $n++) { Pause-For 200 }
@@ -847,7 +848,8 @@ function Try-Behind($last) {
     $came = Bring $behind 'again'
     $typed = Type-Any $behind
     $layout = [Lab.Native]::LayoutOf($behind.top)
-    Need ($typed -eq 'English' -and $layout -eq $layouts.pinyin) ("it types $typed, with the layout 0x{0:x8}" -f $layout)
+    # As shipped, Windows has one layout for all windows, and that is the one of the last tap.
+    Need ($typed -eq 'English' -and $layout -eq $layouts[$last]) ("it types $typed, with the layout 0x{0:x8}" -f $layout)
     # Pinyin as it was found: Shift once more, when it is active here.
     $null = Send-To $behind pinyin
     if ((Type-Any $behind) -ne 'Chinese') { Press 0xa0 0x2a; $null = Rest $behind 'after Shift again'; $null = Type-Into $behind }
@@ -1249,41 +1251,44 @@ function Measure-Product {
         Try-Left-Out { [Lab.Product]::HoldLater($thread, 20, $long) }
       }
     }
-    Measure-It 'two input methods with one layout' {
-      try {
-        Tap-Once left
-        $null = Set-Tips 'pinyin', 'wubi'
-        $took, $why = Wait-Ambiguous $true
-        Tap-In-Vain right
-        $null = Send-To $script:elsewhere pinyin
-        $said, $icon = (Ask-Program current), $(if ($script:has_icon) { Read-Icon })
-        $now = $said.text
-        Need ($said.code -eq 0 -and $now -like '*several input methods*') "the command current ends with $($said.code) and says $now"
-        Need ("$now $icon" -notlike "*$($names_of.pinyin)*") "it is still called $now, $icon"
-        "noticed $took ms after it was added, without a key and in the same window: $why; the key does nothing; current: $now; icon: $(In-One-Line $icon)"
-      } finally { $null = Set-Tips @('pinyin') }
-    }
-    Measure-It 'one of them again' {
-      $took = (Wait-Ambiguous $false)[0]
-      Tap-Once left
-      Tap-Once right
-      "noticed $took ms later; both keys switch"
-    }
-    $script:entered = Read-Sources "$Out/entered.json"
-    foreach ($what in 'added', 'removed', 'exchanged') {
-      Measure-It "$what, no key" { Try-Changing $what }
-      $count = if ($Rounds -lt 5) { 2 } elseif ($what -eq 'exchanged') { $seldom } else { $Rounds }
-      for ($round = 1; $round -le $count; $round++) {
-        # Half of the times at once, and then later and later, but long before a new list can be there.
-        $delay = [Math]::Max(0, $round - [Math]::Ceiling($count / 2)) * 30
-        Measure-It "$what, right Ctrl, $round" { Try-Changing $what $delay }
+    # The list of input sources belongs to the person, so only a machine that is thrown away afterwards has it changed.
+    if ($env:GITHUB_ACTIONS) {
+      Measure-It 'two input methods with one layout' {
+        try {
+          Tap-Once left
+          $null = Set-Tips 'pinyin', 'wubi'
+          $took, $why = Wait-Ambiguous $true
+          Tap-In-Vain right
+          $null = Send-To $script:elsewhere pinyin
+          $said, $icon = (Ask-Program current), $(if ($script:has_icon) { Read-Icon })
+          $now = $said.text
+          Need ($said.code -eq 0 -and $now -like '*several input methods*') "the command current ends with $($said.code) and says $now"
+          Need ("$now $icon" -notlike "*$($names_of.pinyin)*") "it is still called $now, $icon"
+          "noticed $took ms after it was added, without a key and in the same window: $why; the key does nothing; current: $now; icon: $(In-One-Line $icon)"
+        } finally { $null = Set-Tips @('pinyin') }
       }
-    }
-    Measure-It 'the input sources after all that' {
-      $other = @(Compare-Object $script:entered (Read-Sources "$Out/put-back.json") | ForEach-Object { "$($_.SideIndicator) $($_.InputObject)" })
-      Need (-not $other) ($other -join ' / ')
-      'the same as before'
-    }
+      Measure-It 'one of them again' {
+        $took = (Wait-Ambiguous $false)[0]
+        Tap-Once left
+        Tap-Once right
+        "noticed $took ms later; both keys switch"
+      }
+      $script:entered = Read-Sources "$Out/entered.json"
+      foreach ($what in 'added', 'removed', 'exchanged') {
+        Measure-It "$what, no key" { Try-Changing $what }
+        $count = if ($Rounds -lt 5) { 2 } elseif ($what -eq 'exchanged') { $seldom } else { $Rounds }
+        for ($round = 1; $round -le $count; $round++) {
+          # Half of the times at once, and then later and later, but long before a new list can be there.
+          $delay = [Math]::Max(0, $round - [Math]::Ceiling($count / 2)) * 30
+          Measure-It "$what, right Ctrl, $round" { Try-Changing $what $delay }
+        }
+      }
+      Measure-It 'the input sources after all that' {
+        $other = @(Compare-Object $script:entered (Read-Sources "$Out/put-back.json") | ForEach-Object { "$($_.SideIndicator) $($_.InputObject)" })
+        Need (-not $other) ($other -join ' / ')
+        'the same as before'
+      }
+    } else { 'what changes the list of input sources                NOT TRIED: this is no cloud desktop' }
     Measure-It 'sixteen callers that say nothing' { Try-Silent }
     Measure-It 'the program ends again' { Stop-Product }
     Measure-It 'a key held while the program starts' { Try-Held-At-Start }

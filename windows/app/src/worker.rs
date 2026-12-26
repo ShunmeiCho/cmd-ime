@@ -1,10 +1,10 @@
 //! The worker: every decision of the program, as a plain state machine. Things that happened go in with the time in
 //! seconds, things to do come out, and Windows is reached through Desktop alone.
 
-use cmdime_core::gesture::Arbiter;
+use cmdime_core::gesture::{Arbiter, KeyEvent};
 use cmdime_core::model::{Config, SlotId};
 
-use crate::keys::{Key, Keyboard};
+use crate::keys::Keyboard;
 use crate::plan::{self, Plan};
 use crate::queue::Seen;
 use crate::shared;
@@ -27,8 +27,6 @@ pub trait Desktop {
     fn layout_in(&self, window: Window) -> Option<Layout>;
     /// Asks a window to change its layout. Success only means that the request is on its way.
     fn ask(&self, window: Window, layout: Layout) -> Result<(), String>;
-    /// The modifier keys that are down, by the codes of the core.
-    fn held(&self) -> Vec<i64>;
 }
 
 /// Whoever waits for the answer to a command.
@@ -123,13 +121,15 @@ impl Default for Worker {
 impl Worker {
     pub fn handle(&mut self, now: f64, input: Input, desktop: &impl Desktop, out: &mut Vec<Output>) {
         match input {
-            Input::Seen { seen: Seen::Key { key, is_down }, happened_at } => {
-                self.key(now, key, is_down, happened_at, desktop, out);
+            Input::Seen { seen: Seen::Key { key, is_down, before }, happened_at } => {
+                if let Some(event) = self.keyboard.event(key, is_down, before, happened_at, now) {
+                    self.key(now, &event, desktop, out);
+                }
             }
             Input::Seen { seen, .. } => self.arbiter.pointer_used(seen == Seen::Click),
             Input::Missed => {
                 self.arbiter.interrupted();
-                self.keyboard.set_held(desktop.held());
+                self.keyboard.missed();
             }
             Input::File(file) => {
                 self.read(file, out);
@@ -158,27 +158,13 @@ impl Worker {
         }
     }
 
-    fn key(
-        &mut self,
-        now: f64,
-        key: Key,
-        is_down: bool,
-        happened_at: f64,
-        desktop: &impl Desktop,
-        out: &mut Vec<Output>,
-    ) {
-        let Some(event) = self.keyboard.event(key, is_down, happened_at, now) else { return };
-        let verdict = self.arbiter.handle(&event);
+    fn key(&mut self, now: f64, event: &KeyEvent, desktop: &impl Desktop, out: &mut Vec<Output>) {
+        let verdict = self.arbiter.handle(event);
         for fired in verdict.fired() {
             let slot = self.arbiter.bindings()[fired.binding].action.role.clone();
             if let Some(target) = slot.and_then(|slot| self.target_of(&slot)) {
                 self.switch(now, target, None, desktop, out);
             }
-        }
-        // The screen that asks for more rights hides the release of a key. It would count as held from then on, and no
-        // tap of another one would be a tap again.
-        if !is_down && key != Key::Another {
-            self.keyboard.forget_released(|| desktop.held());
         }
     }
 

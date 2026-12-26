@@ -3,7 +3,7 @@ mod common;
 use cmdime_core::gesture::Arbiter;
 use common::*;
 use serde_json::{Value, json};
-use winime::keys::{Key, Keyboard};
+use winime::keys::{Held, Key, Keyboard};
 use winime::shared;
 use winime::sources::{PINYIN, US};
 use winime::worker::{Input, Output};
@@ -157,7 +157,9 @@ fn by_the_core(file: &str, taps: usize) -> Vec<String> {
     let mut arbiter = Arbiter::new(config.bindings.clone());
     let mut keyboard = Keyboard::default();
     let moves = (0..2 * taps).map(|step| (step % 2 == 0, 1.0 + 0.06 * step as f64));
-    let events = moves.map(|(is_down, at)| keyboard.event(Key::of(RIGHT_CTRL), is_down, at, at).unwrap());
+    let held = |is_held| Held::ask(|key| is_held && key == RIGHT_CTRL);
+    let events =
+        moves.map(|(is_down, at)| keyboard.event(Key::of(RIGHT_CTRL), is_down, held(!is_down), at, at).unwrap());
     let fired = events.flat_map(|event| arbiter.handle(&event).fired().collect::<Vec<_>>());
     fired.map(|fired| config.bindings[fired.binding].action.role.clone().unwrap().0).collect()
 }
