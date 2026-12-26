@@ -40,17 +40,19 @@ namespace Lab {
     [StructLayout(LayoutKind.Sequential)] struct Area { public int Left, Top, Right, Bottom; }
     [StructLayout(LayoutKind.Sequential)] struct IconName { public int Size; public IntPtr Window; public uint Number; public Guid Unused; }
 
-    public static double[] Sent;
+    public static double[] Sent, Took;
     // Sends every key at its time. Below zero it is the mouse: a button down, a button up, one step of the wheel.
     public static void Play(double[] times, int[] keys, int[] scans, uint[] how) {
       var clock = Stopwatch.StartNew();
       Sent = new double[times.Length];
+      Took = new double[times.Length];
       for (int n = 0; n < times.Length; n++) {
         for (double left; (left = times[n] - clock.Elapsed.TotalMilliseconds) > 0;) { if (left > 20) Thread.Sleep(1); else Thread.SpinWait(50); }
         Sent[n] = Math.Round(clock.Elapsed.TotalMilliseconds, 1);
         if (keys[n] >= 0) keybd_event((byte)keys[n], (byte)scans[n], how[n], IntPtr.Zero);
         else if (keys[n] == -3) mouse_event(0x800, 0, 0, 120, IntPtr.Zero);
         else mouse_event(keys[n] == -1 ? 2u : 4u, 0, 0, 0, IntPtr.Zero);
+        Took[n] = Math.Round(clock.Elapsed.TotalMilliseconds - Sent[n], 1);
       }
     }
     // To the right, where a click puts the cursor behind the text, but still in the field of the page.
@@ -194,7 +196,7 @@ function Count-Log($text) { @(Read-Log | Where-Object { $_ -like "*$text*" }).Co
 
 # What a command prints and its exit code. It has no window, so the one in front stays there.
 function Ask-Program {
-  $start = [Diagnostics.ProcessStartInfo]::new("$PWD\product\winimectl.exe")
+  $start = [Diagnostics.ProcessStartInfo]::new("$script:folder\winimectl.exe")
   $args | ForEach-Object { $start.ArgumentList.Add($_) }
   $start.RedirectStandardOutput = $start.RedirectStandardError = $start.CreateNoWindow = $true
   $start.StandardOutputEncoding = $start.StandardErrorEncoding = [Text.UTF8Encoding]::new($false)
@@ -215,7 +217,7 @@ function Start-Medium($program, $words) {
   [int] $number
 }
 function Start-Product($elevated) {
-  $file = "$PWD\product\winime.exe"
+  $file = "$script:folder\winime.exe"
   $number = if ($elevated) { (Start-Process $file -PassThru).Id } else { Start-Medium $file '' }
   for ($n = 0; $n -lt 40; $n++) {
     if ([Lab.Product]::Main() -ne [IntPtr]::Zero -and (Ask-Program status).text -like '*hook: installed*') { return $number }
@@ -238,14 +240,16 @@ function Save-Versions($file) {
   $about = Get-ItemProperty 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion'
   $edge = (Get-ItemProperty 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\App Paths\msedge.exe').'(default)'.Trim('"')
   $files = "$env:windir\System32\notepad.exe", $edge, "$env:ProgramFiles\Microsoft VS Code\Code.exe",
-    "$env:LOCALAPPDATA\Microsoft\WindowsApps\WindowsTerminal.exe", $Lab, "$PWD\product\winime.exe", "$PWD\product\winimectl.exe"
+    "$env:LOCALAPPDATA\Microsoft\WindowsApps\WindowsTerminal.exe", $Lab, "$PWD\product\winime.exe", "$PWD\product\winimectl.exe",
+    "$PWD\product\stall\winime.exe", "$PWD\product\stall\winimectl.exe"
   $versions = [ordered]@{
+    place = if ($env:GITHUB_ACTIONS) { 'cloud' } else { 'real machine' }
     windows = "$($about.ProductName) $($about.DisplayVersion), build $($about.CurrentBuild).$($about.UBR)"
     each_window_has_its_own_source = [Lab.Gaps]::EachWindow()
-    programs = @($files | ForEach-Object { [ordered]@{ file = Split-Path $_ -Leaf; version = (Get-Item $_).VersionInfo.FileVersion; sha256 = (Get-FileHash $_).Hash.ToLower() } })
+    programs = @($files | ForEach-Object { [ordered]@{ file = $_ -replace '^.*\\(?=(stall\\)?[^\\]+$)'; version = (Get-Item $_).VersionInfo.FileVersion; sha256 = (Get-FileHash $_).Hash.ToLower() } })
   }
   $versions | ConvertTo-Json -Depth 4 | Set-Content $file -Encoding utf8
-  "$($versions.windows); $(($versions.programs | ForEach-Object { "$($_.file) $($_.version) $($_.sha256.Substring(0, 8))" }) -join ', ')"
+  "$($versions.place), $($versions.windows); $(($versions.programs | ForEach-Object { "$($_.file) $($_.version) $($_.sha256.Substring(0, 8))" }) -join ', ')"
 }
 
 # What must be the same before and after: the input sources, the one a new program begins with, the one of the window in
@@ -392,6 +396,38 @@ function Tap-In-Vain($side) {
 }
 function Press-Letters($count) {
   for ($n = 0; $n -lt $count; $n++) { Press 0x58 0x2d; Pause-For 40 }
+}
+
+# With the build whose own callback can be told to sleep. Sent without a pause, so that the hook's thread comes to nothing
+# else in between. A key that Windows waits for takes as long as Windows waits; once the hook is gone, no time at all.
+function Try-Removed {
+  $script:folder = "$PWD\product\stall"
+  try {
+    $limit = (Get-ItemProperty 'HKCU:\Control Panel\Desktop').LowLevelHooksTimeout
+    $null = Start-Product
+    $null = Bring $script:elsewhere 'before the hook goes'
+    Tap-Once left
+    $again, $seen = (Count-Log 'is installed again'), (Keys-Seen)
+    Need ((Ask-Program stall 1000 1500).code -eq 0) 'it cannot be told to sleep'
+    $count = 120
+    try { [Lab.Product]::Play([double[]]::new($count), [int[]] @(0x58) * $count, [int[]] @(0x2d) * $count, [uint32[]] @(0, 2) * ($count / 2)) }
+    finally { $null = Ask-Program stall 0 0 }
+    $took = [Lab.Product]::Took
+    Record @{ cell = $script:cell; step = 'waits'; took = $took; limit = $limit }
+    $since = [Diagnostics.Stopwatch]::StartNew()
+    while ($since.ElapsedMilliseconds -lt 15000 -and (Count-Log 'is installed again') -eq $again) { Pause-For 100 }
+    $noticed = $since.ElapsedMilliseconds
+    $lines = @(Read-Log | Where-Object { $_ -like '*is installed again*' } | Select-Object -Skip $again)
+    $waited = @($took | Where-Object { $_ -ge 50 } | Sort-Object)
+    $about = "the limit in the registry: $(if ($null -eq $limit) { 'none' } else { "$limit ms" }); Windows waited for $($waited.Count) of $count movements, $($waited[0]) to $($waited[-1]) ms each, the last of them number $([Array]::FindLastIndex($took, [Predicate[double]] { $args[0] -ge 50 }) + 1); the hook saw $((Keys-Seen) - $seen); $noticed ms later: $($lines -join '; ')"
+    Tap-Once right
+    Tap-Once left
+    Need ("$lines" -like '*Windows had removed it*') "Windows did not remove it: $about; both keys switch"
+    "$about; both keys switch"
+  } finally {
+    Get-Process winime -ErrorAction Ignore | Stop-Process -Force
+    $script:folder = "$PWD\product"
+  }
 }
 
 # Another settings file for as long as something is tried.
@@ -596,6 +632,7 @@ $once_ways = @('again, right, 80', 'again, left, 80', 'letter let go, right, 300
 $look_ways = 'look: tap to pinyin', 'look: tap to us', 'look: command to pinyin', 'look: command to us', 'look: Win and Space to pinyin', 'look: Win and Space to us'
 
 function Measure-Product {
+  $script:folder = "$PWD\product"
   $script:caller, $script:program, $script:rows, $script:document, $script:proved = $null, '', @(), $null, $null
   $hosts = 'lab', 'notepad', 'chromium', 'vscode', 'terminal'
   $seldom = if ($Rounds -ge 5) { 3 } else { 1 }
@@ -720,7 +757,7 @@ function Measure-Product {
     Measure-It 'the program starts again' { "process $(Start-Product)" }
     foreach ($hang in @('hook', 1500), @('hook', 12000), @('program', 12000)) {
       $who, $long = $hang
-      Measure-It "the $who does nothing for $long ms" {
+      Measure-It "a stand-in for a removed hook: the $who is held for $long ms" {
         $null = Bring $script:elsewhere 'before it'
         # The keys below are for a layout: Pinyin would begin to compose.
         Tap-Once left
@@ -772,6 +809,7 @@ function Measure-Product {
       'both keys switch'
     }
     Measure-It 'the program ends again' { Stop-Product }
+    Measure-It 'Windows removes the hook' { Try-Removed }
     if (-not $script:has_icon) {
       Measure-It 'the program, elevated like the taskbar' { "process $(Start-Product $true)" }
       $script:has_icon = $true

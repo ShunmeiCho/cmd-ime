@@ -13,10 +13,14 @@ on:
     paths:
       - "windows/**"
       - "docs/adr/windows-*"
+      - "crates/cmdime-core/**"
+      - "Cargo.toml"
       - ".github/workflows/windows.yml"
   pull_request:
     paths:
       - "windows/**"
+      - "crates/cmdime-core/**"
+      - "Cargo.toml"
       - ".github/workflows/windows.yml"
   workflow_dispatch:
     inputs:
@@ -104,6 +108,10 @@ jobs:
       - name: Test
         run: cargo test --locked --manifest-path windows/app/Cargo.toml
 
+      # For one trial alone: its callback can be told to sleep until Windows removes the hook.
+      - name: Build one that can be made to stall
+        run: cargo build --locked --release --features stall --manifest-path windows/app/Cargo.toml --target-dir windows/app/target/stall
+
       - name: Keep the program
         uses: actions/upload-artifact@v7
         with:
@@ -111,6 +119,16 @@ jobs:
           path: |
             windows/app/target/release/winime.exe
             windows/app/target/release/winimectl.exe
+          if-no-files-found: error
+          retention-days: 90
+
+      - name: Keep the one that can be made to stall
+        uses: actions/upload-artifact@v7
+        with:
+          name: winime-stall
+          path: |
+            windows/app/target/stall/release/winime.exe
+            windows/app/target/stall/release/winimectl.exe
           if-no-files-found: error
           retention-days: 90
 
@@ -915,6 +933,12 @@ jobs:
         with:
           name: winime
           path: product
+
+      - name: Fetch the one that can be made to stall
+        uses: actions/download-artifact@v8
+        with:
+          name: winime-stall
+          path: product/stall
 
       - *rights
       - *editor

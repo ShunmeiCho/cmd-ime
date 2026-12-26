@@ -21,6 +21,8 @@ pub fn command(words: &[String]) -> i32 {
         ["switch", slot] => from_program(&format!("switch {slot}")),
         ["status"] => from_program("status"),
         ["times"] => from_program("times"),
+        #[cfg(feature = "stall")]
+        ["stall", callbacks, milliseconds] => from_program(&format!("stall {callbacks} {milliseconds}")),
         ["help" | "--help" | "-h"] => (true, HELP.into()),
         _ => (false, HELP.into()),
     };

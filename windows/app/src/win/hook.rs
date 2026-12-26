@@ -148,6 +148,8 @@ unsafe extern "system" fn on_key(code: i32, what: WPARAM, about: LPARAM) -> LRES
     if code == HC_ACTION as i32 {
         // SAFETY: with this code the parameter points to the event for as long as the callback runs.
         let event = unsafe { &*(about.0 as *const KBDLLHOOKSTRUCT) };
+        #[cfg(feature = "stall")]
+        stall::sleep();
         let key = Key::of(event.vkCode as u16);
         let is_down = !event.flags.contains(LLKHF_UP);
         note(Seen::Key { key, is_down }, event.time);
@@ -238,7 +240,7 @@ fn run(to_worker: &ToWorker, tell: &impl Fn(Option<String>), ready: &Sender<()>)
     // SAFETY: message is valid for writes. The hooks are called while this waits.
     while unsafe { GetMessageW(&mut message, None, 0, 0) }.0 > 0 {
         match message.message {
-            MOUSE if CTRL.load(Ordering::Relaxed) == 0 => remove(&mut mouse),
+            MOUSE if CTRL.load(Ordering::Relaxed) == 0 => _ = remove(&mut mouse),
             MOUSE if mouse.is_none() => {
                 mouse = set(WH_MOUSE_LL, Some(on_pointer))
                     .inspect_err(|error| {
@@ -248,7 +250,8 @@ fn run(to_worker: &ToWorker, tell: &impl Fn(Option<String>), ready: &Sender<()>)
             }
             AGAIN => {
                 IS_ASKED.store(false, Ordering::Relaxed);
-                files::log(&format!("the keyboard hook is installed again after {} keys", keys_seen()));
+                let before = if remove(&mut keyboard) { "it was still there" } else { "Windows had removed it" };
+                files::log(&format!("the keyboard hook is installed again after {} keys; {before}", keys_seen()));
                 install(&mut keyboard);
                 to_worker.send(Input::Missed);
             }
@@ -276,9 +279,30 @@ fn set(
     }
 }
 
-fn remove(hook: &mut Option<HHOOK>) {
-    if let Some(hook) = hook.take() {
-        // SAFETY: the handle is used once. It fails when Windows has removed the hook already.
-        let _ = unsafe { UnhookWindowsHookEx(hook) };
+/// False when Windows has removed it already.
+fn remove(hook: &mut Option<HHOOK>) -> bool {
+    // SAFETY: the handle is used once.
+    hook.take().is_none_or(|hook| unsafe { UnhookWindowsHookEx(hook) }.is_ok())
+}
+
+#[cfg(feature = "stall")]
+pub mod stall {
+    use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
+    use std::time::Duration;
+
+    static LEFT: AtomicU32 = AtomicU32::new(0);
+    static MILLISECONDS: AtomicU64 = AtomicU64::new(0);
+
+    /// The next so many callbacks take so long.
+    pub fn begin(callbacks: u32, milliseconds: u64) {
+        MILLISECONDS.store(milliseconds, Ordering::Relaxed);
+        LEFT.store(callbacks, Ordering::Relaxed);
+    }
+
+    pub fn sleep() {
+        let left = LEFT.load(Ordering::Relaxed);
+        if left > 0 && LEFT.compare_exchange(left, left - 1, Ordering::Relaxed, Ordering::Relaxed).is_ok() {
+            std::thread::sleep(Duration::from_millis(MILLISECONDS.load(Ordering::Relaxed)));
+        }
     }
 }

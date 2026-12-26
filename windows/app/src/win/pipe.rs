@@ -107,6 +107,13 @@ fn reply(request: &str, to_worker: &ToWorker) -> (bool, String) {
         ("switch", slot) => Input::Switch { slot: slot.into(), caller },
         ("status", _) => Input::Status { caller },
         ("times", _) => return (true, hook::times()),
+        #[cfg(feature = "stall")]
+        ("stall", numbers) => {
+            let numbers: Vec<u32> = numbers.split(' ').filter_map(|number| number.parse().ok()).collect();
+            let [callbacks, milliseconds] = numbers[..] else { return (false, "stall takes two numbers".into()) };
+            hook::stall::begin(callbacks, milliseconds.into());
+            return (true, format!("the next {callbacks} callbacks take {milliseconds} ms"));
+        }
         _ => return (false, "the running program does not know this command".into()),
     };
     let is_status = matches!(input, Input::Status { .. });
