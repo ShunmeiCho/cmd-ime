@@ -1,5 +1,7 @@
 //! The icon in the notification area of the taskbar, and its menu.
 
+use std::time::{Duration, Instant};
+
 use windows::Win32::Foundation::{COLORREF, HWND, POINT, RECT};
 use windows::Win32::Graphics::Gdi::{
     BLACKNESS, CreateBitmap, CreateCompatibleBitmap, CreateCompatibleDC, CreateSolidBrush, DT_CENTER, DT_SINGLELINE,
@@ -25,9 +27,10 @@ pub const CLICKED: u32 = windows::Win32::UI::WindowsAndMessaging::WM_APP + 1;
 
 const ICON: u32 = 1;
 
-/// Windows keeps the first tip an icon ever had: it names the icon with it in its settings, and a screen reader hears it
-/// before the present tip. So the first one is this and never the name of a source.
+/// Windows keeps the first tip of an icon: it names the icon with it in its settings, and a screen reader hears it before
+/// the present tip. So the first one is this and not the name of a source, and it stays until Windows has taken it in.
 const NAME: &str = "WinIME";
+const TAKEN_IN: Duration = Duration::from_millis(200);
 
 pub struct Tray {
     window: HWND,
@@ -35,13 +38,22 @@ pub struct Tray {
     shown: (String, String),
     icon: HICON,
     is_there: bool,
+    /// Since when it is there with the name of the program as its tip, for as long as it has that.
+    is_new_since: Option<Instant>,
     /// The log has it that the taskbar takes no icon.
     is_refused: bool,
 }
 
 impl Tray {
     pub fn new(window: HWND) -> Tray {
-        Tray { window, shown: Default::default(), icon: HICON::default(), is_there: false, is_refused: false }
+        Tray {
+            window,
+            shown: Default::default(),
+            icon: HICON::default(),
+            is_there: false,
+            is_new_since: None,
+            is_refused: false,
+        }
     }
 
     /// Changes the icon when there is something to change.
@@ -52,7 +64,7 @@ impl Tray {
         let icon = draw(&badge);
         let before = std::mem::replace(&mut self.icon, icon);
         self.shown = (badge, text);
-        self.is_there = self.is_there && self.tell(NIM_MODIFY, &self.shown.1);
+        self.is_there = self.is_there && self.tell(NIM_MODIFY, self.tip());
         self.keep();
         if !before.is_invalid() {
             // SAFETY: made by draw, and no longer shown.
@@ -64,8 +76,8 @@ impl Tray {
     /// of the screen changed and the icon is still there; it does not take the same one twice.
     pub fn add(&mut self) {
         self.remove();
-        self.is_there =
-            self.tell(NIM_ADD, NAME) && self.tell(NIM_SETVERSION, NAME) && self.tell(NIM_MODIFY, &self.shown.1);
+        self.is_there = self.tell(NIM_ADD, NAME) && self.tell(NIM_SETVERSION, NAME);
+        self.is_new_since = Some(Instant::now());
         if self.is_refused == self.is_there {
             self.is_refused = !self.is_there;
             files::log(if self.is_there {
@@ -76,11 +88,18 @@ impl Tray {
         }
     }
 
-    /// Tries again when there was no taskbar to take the icon.
+    /// Tries again when there was no taskbar to take the icon, and gives a new one its tip.
     pub fn keep(&mut self) {
         if !self.is_there {
             self.add();
+        } else if self.is_new_since.is_some_and(|since| since.elapsed() >= TAKEN_IN) {
+            self.is_new_since = None;
+            self.is_there = self.tell(NIM_MODIFY, self.tip());
         }
+    }
+
+    fn tip(&self) -> &str {
+        if self.is_new_since.is_some() { NAME } else { &self.shown.1 }
     }
 
     pub fn remove(&self) {

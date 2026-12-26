@@ -169,13 +169,13 @@ $script:has_icon = $false
 function Show-Icon {
   for ($n = 0; $n -lt 40; $n++) {
     $entry = Get-ChildItem 'HKCU:\Control Panel\NotifyIconSettings' -ErrorAction Ignore | Where-Object { $_.GetValue('ExecutablePath') -like '*\winime.exe' }
-    if ($entry) { $entry | ForEach-Object { Set-ItemProperty $_.PSPath IsPromoted 1 }; return 'in sight' }
+    if ($entry) { $entry | ForEach-Object { Set-ItemProperty $_.PSPath IsPromoted 1 }; return "in sight; the settings of Windows call it $(@($entry | ForEach-Object { "'$($_.GetValue('InitialTooltip'))'" }) -join ', ')" }
     Pause-For 250
   }
   throw 'the shell has no entry for its icon'
 }
-# What the shell says of the icon: the name of the source, and more when something is off. Windows puts the first tip that
-# the icon ever had before the present one, and that is the name of the program.
+# What the shell says of the icon: its tip, which is the name of the source, and more when something is off. Before the
+# present tip Windows puts the one that the icon had when it was new, should they differ.
 function Read-Icon {
   $x, $y = [Lab.Product]::IconAt()
   $bar = [Windows.Automation.AutomationElement]::FromHandle([Lab.Product]::Taskbar())
@@ -183,8 +183,9 @@ function Read-Icon {
   $there = @($bar.FindAll('Descendants', $is_icon) | ForEach-Object { $_.Current } | Where-Object { $_.BoundingRectangle.Contains($x, $y) })
   if ($there.Count -ne 1) { throw "$($there.Count) icons are at $x, $y" }
   Record @{ cell = $script:cell; step = 'icon'; name = $there[0].Name }
-  $there[0].Name -replace '^WinIME (?=.)'
+  $there[0].Name
 }
+function Test-Icon($said, $name) { $said -ceq $name -or "$said".EndsWith(" $name", 'Ordinal') }
 
 $sides = @{ left = 0xa2, 0x1d, 0, 'us'; right = 0xa3, 0x1d, 1, 'pinyin' }
 $types_as = @{ us = 'nihao '; pinyin = '你好' }
@@ -362,14 +363,14 @@ function Try-Look($app, $way) {
   $shown = @([Lab.Product]::Said)
   Save-Picture "$PWD/$Out/$($app.name)-$($what -replace ' ', '-')-$to.png"
   $icon = $null
-  for ($n = 0; $script:has_icon -and $n -lt 8; $n++) { $icon = Read-Icon; if ($icon -ceq $names_of[$to]) { break }; Pause-For 125 }
+  for ($n = 0; $script:has_icon -and $n -lt 8; $n++) { $icon = Read-Icon; if (Test-Icon $icon $names_of[$to]) { break }; Pause-For 125 }
   $now = (Ask-Program current).text
   Need-Front $app 'after the looks'
   $typed = Type-Into $app (Read-App $app) $false $true
   $wrong = @(
     if ($typed -ne $(if ($to -eq 'us') { 'English' } else { 'Chinese' })) { 'the text' }
     if ("$shown" -cne $(if ($what -eq 'Win and Space') { '' } else { $names_of[$to] })) { 'the indicator' }
-    if ($script:has_icon -and $icon -cne $names_of[$to]) { 'the icon' }
+    if ($script:has_icon -and -not (Test-Icon $icon $names_of[$to])) { 'the icon' }
     if ($now -notlike "*  $($names_of[$to])  *") { 'the command current' }
   )
   $right = $wrong.Count -eq 0
@@ -403,45 +404,49 @@ function Press-Letters($count) {
   for ($n = 0; $n -lt $count; $n++) { Press 0x58 0x2d; Pause-For 40 }
 }
 
-# With the build whose own callback can be told to sleep, and which installs no hook anew for as long as it is told to. The
-# keys come without a pause, so that the thread of the hook comes to nothing else in between. One that Windows waits for
-# takes as long as Windows waits, and one that the hook is not called for no time at all. Then the callbacks are quick
-# again: a hook that sees nothing even now is gone. What the program does about that is its own doing from there on.
-function Send-Letters($count) {
+# With the build whose own callback can be told to sleep, and which installs no hook anew for as long as it is told to. A key
+# that Windows waits for takes as long as Windows waits, and one that the hook is not called for no time at all. Then the
+# callbacks are quick again: a hook that sees nothing even now has been removed, and what the program does about that is its
+# own doing from there on. The documentation does not say when Windows does it, so either end is a finding.
+function Send-Letters($count, $every) {
   $before = Keys-Seen
-  [Lab.Product]::Play([double[]]::new(2 * $count), [int[]] @(0x58) * (2 * $count), [int[]] @(0x2d) * (2 * $count), [uint32[]] @(0, 2) * $count)
+  [Lab.Product]::Play([double[]] @(0..(2 * $count - 1) | ForEach-Object { $_ * $every }), [int[]] @(0x58) * (2 * $count), [int[]] @(0x2d) * (2 * $count), [uint32[]] @(0, 2) * $count)
   $took = [Lab.Product]::Took
   Pause-For 3000
   $seen = (Keys-Seen) - $before
   Record @{ cell = $script:cell; step = 'waits'; took = $took; seen = $seen }
   $waited = @($took | Where-Object { $_ -ge 50 } | Sort-Object)
-  [pscustomobject]@{ seen = $seen; waited = $waited.Count; text = "of $(2 * $count) movements Windows waited for $($waited.Count)$(if ($waited) { ", $($waited[0]) to $($waited[-1]) ms each" }), and the hook saw $seen" }
+  [pscustomobject]@{ seen = $seen; text = "of $(2 * $count) movements Windows waited for $($waited.Count)$(if ($waited) { ", $($waited[0]) to $($waited[-1]) ms each" }), and the hook saw $seen" }
 }
-function Try-Removed {
+function Try-Late($sleep, $every) {
   $script:folder = "$PWD\product\stall"
   try {
     $limit = (Get-ItemProperty 'HKCU:\Control Panel\Desktop').LowLevelHooksTimeout
     $null = Start-Product
-    $null = Bring $script:elsewhere 'before the hook goes'
+    $null = Bring $script:elsewhere 'before the hook is late'
     Tap-Once left
     $again = Count-Log 'is installed again'
     try {
-      Need ((Ask-Program stall 1000 1500).code -eq 0) 'it cannot be told to sleep'
-      $asleep = Send-Letters 60
+      Need ((Ask-Program stall 1000 $sleep).code -eq 0) 'it cannot be told to sleep'
+      $asleep = Send-Letters 60 $every
       $null = Ask-Program stall 1000 0
-      $awake = Send-Letters 5
+      $awake = Send-Letters 5 0
     } finally { $null = Ask-Program stall 0 0 }
     Need ((Count-Log 'is installed again') -eq $again) 'it was installed again too early'
+    $about = "limit in the registry: $(if ($null -eq $limit) { 'none' } else { "$limit ms" }); late: $($asleep.text); quick again: $($awake.text)"
+    if ($awake.seen -gt 0) {
+      Tap-Once right
+      Tap-Once left
+      return "Windows did not remove it. $about; both keys switch"
+    }
     $since = [Diagnostics.Stopwatch]::StartNew()
     while ($since.ElapsedMilliseconds -lt 15000 -and (Count-Log 'is installed again') -eq $again) { Press-Letters 1; Pause-For 200 }
     $noticed = $since.ElapsedMilliseconds
+    Need ((Count-Log 'is installed again') -gt $again) "Windows removed it and it was not installed again. $about"
     $lines = @(Read-Log | Where-Object { $_ -like '*installed again*' -or $_ -like '*missed keys*' } | Select-Object -Last 2)
-    $about = "the limit in the registry: $(if ($null -eq $limit) { 'none' } else { "$limit ms" }); callbacks of 1500 ms: $($asleep.text); quick again: $($awake.text)"
     Tap-Once right
     Tap-Once left
-    Need ($awake.seen -eq 0) "Windows did not remove it: $about; both keys switch"
-    Need ((Count-Log 'is installed again') -gt $again) "it was not installed again: $about"
-    "Windows removed it: $about; left to itself the program noticed after $noticed ms: $($lines -join '; '); both keys switch"
+    "Windows removed it. $about; noticed after $noticed ms: $($lines -join '; '); both keys switch"
   } finally {
     Get-Process winime -ErrorAction Ignore | Stop-Process -Force
     $script:folder = "$PWD\product"
@@ -631,7 +636,7 @@ function Test-Said($old, $new, $changed, $leaves, $said, $at) {
 function Test-Icons {
   $null = Bring $script:elsewhere 'after the new taskbar'
   $icons = foreach ($source in 'us', 'pinyin') { $null = Send-To $script:elsewhere $source; Pause-For 600; Read-Icon }
-  Need (($icons -join '|') -ceq ($names_of.us, $names_of.pinyin -join '|')) "the icon is called $($icons -join ', ')"
+  Need ((Test-Icon $icons[0] $names_of.us) -and (Test-Icon $icons[1] $names_of.pinyin)) "the icon is called $($icons -join ', ')"
   "the icon still follows: $($icons -join ', ')"
 }
 # The taskbar starts anew, as after a crash. That closes windows of the shell, so it is done on the cloud desktop alone.
@@ -830,7 +835,9 @@ function Measure-Product {
       'both keys switch'
     }
     Measure-It 'the program ends again' { Stop-Product }
-    Measure-It 'Windows removes the hook' { Try-Removed }
+    # A second and a half for every key without a pause, and a little too long for every key with time to rest after it.
+    Measure-It 'a callback that sleeps for 1500 ms' { Try-Late 1500 0 }
+    Measure-It 'a callback that sleeps for 400 ms' { Try-Late 400 500 }
     if (-not $script:has_icon) {
       Measure-It 'the program, elevated like the taskbar' { "process $(Start-Product $true)" }
       $script:has_icon = $true
