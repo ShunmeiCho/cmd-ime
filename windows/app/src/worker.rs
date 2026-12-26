@@ -165,6 +165,11 @@ impl Worker {
                 self.switch(now, target, None, desktop, out);
             }
         }
+        // The screen that asks for more rights hides the release of a key. It would count as held from then on, and no
+        // tap of another one would be a tap again.
+        if !is_down && key != Key::Another {
+            self.keyboard.forget_released(|| desktop.held());
+        }
     }
 
     fn target_of(&self, slot: &SlotId) -> Option<Target> {

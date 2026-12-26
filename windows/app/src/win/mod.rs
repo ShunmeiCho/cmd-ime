@@ -100,6 +100,7 @@ pub fn run() {
         files::log(&format!("the program ends: {error}"));
         say(&format!("WinIME cannot run: {error}"));
     }
+    files::finish_log();
 }
 
 fn say(text: &str) {

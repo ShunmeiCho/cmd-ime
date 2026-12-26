@@ -3,7 +3,9 @@
 use std::fs::{self, OpenOptions};
 use std::io::{ErrorKind, Write};
 use std::path::PathBuf;
-use std::sync::Mutex;
+use std::sync::LazyLock;
+use std::sync::mpsc::{Sender, channel};
+use std::time::Duration;
 
 use windows::Win32::System::SystemInformation::GetSystemTime;
 
@@ -25,9 +27,14 @@ pub fn write_first() -> std::io::Result<()> {
     }
     match OpenOptions::new().write(true).create_new(true).open(&path) {
         Ok(mut file) => {
-            file.write_all(shared::text_of(&settings::first()).as_bytes())?;
-            log("wrote the settings of a first run");
-            Ok(())
+            let written = file.write_all(shared::text_of(&settings::first()).as_bytes());
+            drop(file);
+            match &written {
+                Ok(()) => log("wrote the settings of a first run"),
+                // Half a file would stay for good, because the next start leaves it alone.
+                Err(_) => _ = fs::remove_file(&path),
+            }
+            written
         }
         Err(error) if error.kind() == ErrorKind::AlreadyExists => Ok(()),
         Err(error) => Err(error),
@@ -43,25 +50,53 @@ pub fn settings() -> Option<Result<Vec<u8>, String>> {
     }
 }
 
+enum Entry {
+    Line(String),
+    /// Says when everything before it is written.
+    End(Sender<()>),
+}
+
+/// A disk can take its time, and neither a key nor a switch may wait for it, so one thread writes for all.
+static LOG: LazyLock<Sender<Entry>> = LazyLock::new(|| {
+    let (log, entries) = channel();
+    std::thread::spawn(move || {
+        for entry in entries {
+            match entry {
+                Entry::Line(line) => write(&line),
+                Entry::End(done) => _ = done.send(()),
+            }
+        }
+    });
+    log
+});
+
 /// One line with the time. It never holds a key, a text or the title of a window.
 pub fn log(line: &str) {
-    static LOCK: Mutex<()> = Mutex::new(());
+    // SAFETY: takes nothing and returns numbers.
+    let t = unsafe { GetSystemTime() };
+    let _ = LOG.send(Entry::Line(format!(
+        "{:04}-{:02}-{:02}T{:02}:{:02}:{:02}.{:03}Z {line}",
+        t.wYear, t.wMonth, t.wDay, t.wHour, t.wMinute, t.wSecond, t.wMilliseconds
+    )));
+}
+
+/// Before the program ends.
+pub fn finish_log() {
+    let (done, is_done) = channel();
+    let _ = LOG.send(Entry::End(done));
+    let _ = is_done.recv_timeout(Duration::from_secs(1));
+}
+
+fn write(line: &str) {
     const LARGEST: u64 = 1 << 20;
-    let _guard = LOCK.lock();
     let Some(folder) = folder("LOCALAPPDATA") else { return };
     let path = folder.join("log.txt");
     if fs::metadata(&path).is_ok_and(|about| about.len() > LARGEST) {
         let _ = fs::rename(&path, folder.join("log-before.txt"));
     }
-    // SAFETY: takes nothing and returns numbers.
-    let t = unsafe { GetSystemTime() };
-    let time = format!(
-        "{:04}-{:02}-{:02}T{:02}:{:02}:{:02}.{:03}Z",
-        t.wYear, t.wMonth, t.wDay, t.wHour, t.wMinute, t.wSecond, t.wMilliseconds
-    );
     // Without a log the program still works.
     let _ = fs::create_dir_all(&folder);
     if let Ok(mut file) = OpenOptions::new().append(true).create(true).open(path) {
-        let _ = writeln!(file, "{time} {line}");
+        let _ = writeln!(file, "{line}");
     }
 }

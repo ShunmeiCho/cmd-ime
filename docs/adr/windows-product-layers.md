@@ -6,7 +6,7 @@ status: accepted
 
 The first version selects the US keyboard or Microsoft Pinyin with one tap of the left or right Ctrl key, says on the screen what is selected, and has a settings file and a command line. What a key press means, which source a slot stands for and how the settings file is read are decided by the Rust core, as on the Mac. This says how the Windows part around it, `windows/app`, is divided, what each part may do, and how each is tested. It was written before the program; where the program turns out otherwise, this text follows it.
 
-Numbers below come from the measuring tool and its scripts under `windows/`, all of them from a cloud desktop with Windows Server 2025 (build 26100). None is from Windows 11, from a real keyboard or with a keyboard hook in the way. "Not measured" says so.
+Numbers below come from the measuring tool, its scripts and the trials of the program under `windows/`, all of them from a cloud desktop with Windows Server 2025 (build 26100), where keys are sent and not pressed. None is from Windows 11 or from a real keyboard. "Not measured" says so.
 
 ## How a switch is made
 
@@ -22,11 +22,11 @@ The message is documented as posted "to the window with the focus". The program 
 
 | Thread | Owns | May not |
 |---|---|---|
-| Hook | the keyboard hook, the mouse hook while a Ctrl key is down, a message loop | call the core, read the state of the desktop, wait, allocate, log |
+| Hook | the keyboard hook, the mouse hook while a Ctrl key is down, a message loop | call the core, read the state of the desktop, wait, write a file; in the callback, allocate |
 | Worker | the arbiter, the settings in force, the list of sources, the switch on its way, all timers | block on anything but its own queue |
 | Interface | the tray icon, the indicator, notices about the foreground, locking and sleep, a watch over the hook, the settings file and the listing of sources | decide what a key means or post a switch |
 
-The commands are a second, small program, `winimectl`: one that has windows cannot answer on the console it was started from. It talks to the running program through a named pipe, which has a small thread of its own that hands each request to the worker and waits for the answer.
+The commands are a second, small program, `winimectl`: one that has windows cannot answer on the console it was started from. It talks to the running program through a named pipe, which has a small thread of its own that hands each request to the worker and waits for the answer. The log has one too: a disk can take its time, and neither a key nor a switch may wait for it.
 
 Everything between threads is a message. The worker is the only place where a decision is made, so a tap, a command and a changed file always come one after the other. Its logic is a plain state machine: events and times in, a list of things to do out. It reaches Windows through four calls alone (which window is in front, what layout it has, ask it for another, which modifiers are down), and the tests on Linux put a pretended desktop in their place.
 
@@ -44,9 +44,9 @@ A full queue sets a flag. The worker then calls `interrupted` instead of trustin
 
 The time is that of the event itself: the arrival by the monotonic clock, less the age of the event by the tick count it carries. An age that cannot be right counts as zero, and no event is put before the one that came before it, because the tick count goes in steps of up to 16 ms. With the time of arrival alone, a key held through a stall would look like a tap.
 
-**Clicks and scrolling.** The mouse hook sits on the same thread as the keyboard hook. Both are called by a message sent to that thread, so the order of a click and a key should survive; the tests check it. It is installed when a Ctrl key goes down and removed when it is up. Kept in place all day it would put this program into the path of every mouse movement, which some mice report 8000 times a second. How long installing takes, and whether a click right after the press can slip by, is not measured; if it can, the hook stays installed. Raw Input is the other way to see clicks. It costs the mouse nothing, but nothing says how its order relates to the keyboard hook.
+**Clicks and scrolling.** The mouse hook sits on the same thread as the keyboard hook. Both are called by a message sent to that thread, so the order of a click and a key should survive; the tests check it. It is installed when a Ctrl key goes down and removed when it is up. Kept in place all day it would put this program into the path of every mouse movement, which some mice report 8000 times a second. A click 2 ms after the press never slipped past it on the cloud desktop (20 of 20). Should one do so on a real machine, the hook stays installed. Raw Input is the other way to see clicks. It costs the mouse nothing, but nothing says how its order relates to the keyboard hook.
 
-**A letter right after a tap.** On the Mac the tap waits a moment for the switch before it lets the next letter through. Here the callback may not wait. What takes its place is documented: a thread takes posted messages out of its queue before input, so the request only has to be posted before the program in front gets to the next letter. The worker therefore runs at a raised priority and posts before it does anything else. Letters sent right after the message all came out in the new language, in five programs on three machines, but the script posted that message itself. With the hook and the worker in between it is not measured, and it is the first thing to measure. If letters do get ahead, that goes back to whoever decides the scope; the program does not start to hold keys on its own.
+**A letter right after a tap.** On the Mac the tap waits a moment for the switch before it lets the next letter through. Here the callback may not wait. What takes its place is documented: a thread takes posted messages out of its queue before input, so the request only has to be posted before the program in front gets to the next letter. The worker therefore runs at a raised priority and posts before it does anything else. Letters sent right after the message all came out in the new language, in five programs on three machines, but the script posted that message itself. With the hook and the worker in between it is the same: letters sent 0, 10, 30 and 80 ms after the release came out in the new language every time, both ways, in all five programs. On a real keyboard it is not measured. If letters do get ahead there, that goes back to whoever decides the scope; the program does not start to hold keys on its own.
 
 ## Worker thread
 
@@ -54,7 +54,7 @@ The time is that of the event itself: the arrival by the monotonic clock, less t
 
 Windows repeats a modifier that is held, the Mac does not. A repeated press must not reach the core: it takes one for a new press, and then a Ctrl key held for three seconds counts as a tap, and so does Ctrl+C with a repeat after the C. This was tried against the core. The worker drops a press of a key it knows to be down.
 
-The core gets `interrupted`, and the keys held are read afresh with `GetAsyncKeyState`, whenever events may have gone by unseen: the queue was full, the hook was installed again, the screen was locked or unlocked, the machine woke up, or an elevated window was in front and no longer is.
+The core gets `interrupted`, and the keys held are read afresh with `GetAsyncKeyState`, whenever events may have gone by unseen: the queue was full, the hook was installed again, the screen was locked or unlocked, the machine woke up, an elevated window was in front and no longer is, or the screen that asks for more rights came or went. Should a release go by unseen all the same, that key would count as held for good, and no tap of another one would be a tap again. So whenever a modifier is let go and others still count as held, Windows is asked whether they are. One tap is lost that way, and not all that follow.
 
 **A tap** is what the core says it is: up to 0.8 seconds, no other key pressed, no click, no scrolling in between. Letting go of a letter that was down before does not count as another key: a letter still held when Ctrl is tapped does not spoil the tap. The Mac does the same, and the acceptance list has a line for it.
 
@@ -81,7 +81,7 @@ The message carries only a layout number, and several input methods of a languag
 
 The core falls back to another source of the same language when the one a slot names is not there. On Windows that would silently turn Pinyin into Wubi, so slots written here carry no fallback language, and what the core finds is compared with the id that was asked for.
 
-An input method can be registered with a layout of its own. Pinyin is not: Windows leaves that field empty for it. It runs on the layout that bears the number of its language twice, `0x08040804`, and so does Wubi. That is measured for these two and not documented, so it is only relied on when such a layout is loaded; without one the source cannot be bound. A keyboard layout that is enabled under the same number counts as a source that shares it. A listing that ends with an error proves nothing either: a source is then neither unique nor ambiguous, and nothing is bound until a listing succeeds. The sources are listed at the start, after unlocking and waking up, when the settings change, for the command line, and after every switch, so that a method added in between is noticed by the next one. No documented notice for such a change was found.
+An input method can be registered with a layout of its own. Pinyin is not: Windows leaves that field empty for it. It runs on the layout that bears the number of its language twice, `0x08040804`, and so does Wubi. That is measured for these two and not documented, so it is only relied on when such a layout is loaded; without one the source cannot be bound. A keyboard layout that is enabled under the same number counts as a source that shares it. A listing that ends with an error proves nothing either: a source is then neither unique nor ambiguous, and nothing is bound until a listing succeeds. The sources are listed at the start, after unlocking and waking up, for the command line, after every switch, and when another window comes to the front, because whoever adds a method does it in another window. No documented notice for such a change was found.
 
 ## Settings file
 
@@ -98,7 +98,7 @@ The file names keys by the codes of the core on both systems, and says left and 
 
 ## Indicator and tray
 
-The indicator is a plain Win32 window that takes no focus and lets clicks through (`WS_EX_NOACTIVATE`, `WS_EX_TRANSPARENT`, `WS_EX_TOPMOST`, `WS_EX_TOOLWINDOW`), at a fixed place on the monitor of the window in front. It shows the name of the source when one enabled source has the layout, the number and "several input methods" when more do, and the bare number when none does.
+The indicator is a plain Win32 window that takes no focus and lets clicks through (`WS_EX_NOACTIVATE`, `WS_EX_TRANSPARENT`, `WS_EX_TOPMOST`, `WS_EX_TOOLWINDOW`), at a fixed place on the monitor of the window in front. It shows the name of the source when one enabled source has the layout, the number and "several input methods" when more do, and the bare number when none does. While it is to be seen it follows what is so: another layout in the same window is named within a quarter of a second, and another window in front ends it.
 
 The tray icon follows the window in front, also when the person switches with Win and Space. There is a shell notice for a change of language, but the documentation calls the function that subscribes to it not intended for general use, so the layout is read again when the foreground changes and four times a second. The menu says what each key selects and the reason for anything that is off, opens the settings file, and quits. It does not switch: while it is open, no other window is in front. The icon is put back when the taskbar restarts.
 
@@ -110,7 +110,9 @@ The tray icon follows the window in front, also when the person switches with Wi
 
 Windows removes a hook that answers too late, and there is "no way for the application to know". The program looks from outside. Raw Input for keyboards also reaches a program in the background; the interface thread keeps the time of the last one and nothing else about them. When that is later than the last key of the hook, and stays so for a second, the hook is installed again, the worker is interrupted, and the log says so. Times and not counts, because the two observers do not get a key at the same moment: a program that compared counts installed the hook again twice in twenty minutes for nothing. The hook thread also asks for that itself after a callback that took longer than 200 ms. Failing to install is shown in the tray, and tried again at growing intervals.
 
-Whether Raw Input sees the same keys as the hook has to be measured first, for synthetic keys, over a remote desktop, and with an elevated window in front, where the hook sees nothing by design. Installing the hook again on a timer instead would hide the fault and leave gaps of its own.
+On the cloud desktop Raw Input saw the keys that the hook saw, and no trial made the program take one for lost that was not. With an elevated window in front the hook sees nothing by design, so keys that come then do not count. Over a remote desktop it is not measured. Installing the hook again on a timer instead would hide the fault and leave gaps of its own.
+
+The removal itself has not been seen. With the thread of the hook held up from outside for 1.5 and for 12 seconds while letters were typed, the program noticed, installed the hook again as soon as the thread ran, and both keys switched. With the whole program held up for 12 seconds and 78 letters typed, Windows had not taken the hook away: it saw the next keys by itself.
 
 ## What it does not do
 
@@ -124,7 +126,7 @@ Whether Raw Input sees the same keys as the hook has to be measured first, for s
 |---|---|---|---|
 | State machine of the worker | scripted times against a pretended desktop: which request went to which window, what was shown and when. Late layouts at 0, 10, 1990, 2000 and 3300 ms; a window that leaves and comes back; two taps in a row; the first request finishing after the second | — | — |
 | Keys to gestures | with the real core: repeats while held, Ctrl+C, a click or a step of scrolling in between, a press that is never released, a full queue, new settings during a tap; every case counts what fired | keys sent as scan codes through the real hook, with repeated presses added, because sent keys do not repeat by themselves | both Ctrl keys, long holds, fast typing over a tap, touchpad scrolling |
-| Hook | the translation of every key it knows | time spent in 1000 callbacks: below 50 ms at most, 99% below 5 ms. A worker that is held up must not slow it. The thread of the hook, and then the whole program, held up from outside until Windows takes the hook away: noticed, installed again, and a tap then switches, judged by what was typed | the same |
+| Hook | the translation of every key it knows | time spent in 1000 callbacks: below 50 ms at most, 99% below 5 ms. A worker that is held up must not slow it. The thread of the hook, and then the whole program, held up from outside for far longer than a hook may take: noticed, installed again, and a tap then switches, judged by what was typed | the same |
 | Letter right after a tap | — | the first letter 0, 10, 30 and 80 ms after the release, in the window of the tool and four programs, judged by what was typed | the same on a real keyboard |
 | Switching | one request to one window, none after a failure | every slot at least 30 times in the window of the tool and in each program, starting in the other source, each start proved by typing; without the program running, 10 tries stay in the old language | the acceptance list |
 | Input sources | lists with two sources on one layout, a disabled one, one without a layout, an error halfway | compared with what Windows says is enabled; with Wubi added | the sources of that machine |
@@ -136,9 +138,8 @@ The Linux tests put a pretended desktop and a clock in place of Windows and use 
 
 ## Open
 
-- **On the cloud desktop, as soon as there is a program:** whether a letter right after a tap can get ahead of the switch; how long a callback takes; whether a click right after the press can slip past the mouse hook; whether Raw Input sees the keys the hook sees.
 - **Before the first release:** the field for Windows source ids in the core.
-- **On a real machine first:** the time the mouse hook needs, the threshold for the watch over the hook, how scrolling on a touchpad arrives.
+- **On a real machine first:** the time the mouse hook needs, the threshold for the watch over the hook, how scrolling and pinching on a touchpad arrive (a pinch may come as Ctrl and the wheel).
 
 ## Sources
 

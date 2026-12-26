@@ -118,7 +118,10 @@ fn reply(request: &str, to_worker: &ToWorker) -> (bool, String) {
     match answers.recv_timeout(PATIENCE) {
         Ok((is_done, text)) if is_status => (is_done, text + &hook::status()),
         Ok(answer) => answer,
-        Err(_) => (false, "the running program did not answer".into()),
+        Err(_) => {
+            WAITING.lock().ok().and_then(|mut waiting| waiting.as_mut()?.remove(&caller));
+            (false, "the running program did not answer".into())
+        }
     }
 }
 

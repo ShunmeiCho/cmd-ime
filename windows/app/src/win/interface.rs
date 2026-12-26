@@ -3,7 +3,7 @@
 
 use std::cell::RefCell;
 use std::sync::mpsc::{Receiver, Sender, channel};
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use windows::Win32::Foundation::{HANDLE, HINSTANCE, HWND, LPARAM, LRESULT, WPARAM};
 use windows::Win32::Security::{
@@ -19,10 +19,11 @@ use windows::Win32::UI::Accessibility::{HWINEVENTHOOK, SetWinEventHook};
 use windows::Win32::UI::Input::{RAWINPUTDEVICE, RIDEV_INPUTSINK, RegisterRawInputDevices};
 use windows::Win32::UI::Shell::ShellExecuteW;
 use windows::Win32::UI::WindowsAndMessaging::{
-    CreateWindowExW, DefWindowProcW, DispatchMessageW, EVENT_SYSTEM_FOREGROUND, GetMessageTime, GetMessageW, MSG,
-    PBT_APMRESUMEAUTOMATIC, PostMessageW, PostQuitMessage, RegisterClassW, RegisterWindowMessageW, SW_SHOWNORMAL,
-    SetTimer, TranslateMessage, WINDOW_EX_STYLE, WINEVENT_OUTOFCONTEXT, WM_APP, WM_CLOSE, WM_CONTEXTMENU, WM_DESTROY,
-    WM_INPUT, WM_POWERBROADCAST, WM_TIMER, WM_USER, WM_WTSSESSION_CHANGE, WNDCLASSW, WS_POPUP,
+    CreateWindowExW, DefWindowProcW, DispatchMessageW, EVENT_SYSTEM_DESKTOPSWITCH, EVENT_SYSTEM_FOREGROUND,
+    GetMessageTime, GetMessageW, MSG, PBT_APMRESUMEAUTOMATIC, PostMessageW, PostQuitMessage, RegisterClassW,
+    RegisterWindowMessageW, SW_SHOWNORMAL, SetTimer, TranslateMessage, WINDOW_EX_STYLE, WINEVENT_OUTOFCONTEXT, WM_APP,
+    WM_CLOSE, WM_CONTEXTMENU, WM_DESTROY, WM_INPUT, WM_POWERBROADCAST, WM_TIMER, WM_USER, WM_WTSSESSION_CHANGE,
+    WNDCLASSW, WS_POPUP,
 };
 use windows::core::{PCWSTR, w};
 
@@ -39,6 +40,8 @@ const NEWS: u32 = WM_APP;
 /// How often the layout is read for the tray, in milliseconds, and how many times that is a look at the settings file.
 const LOOK: u32 = 250;
 const LOOKS_PER_FILE: u64 = 8;
+/// Listing the sources is worth a line in the log when it takes longer than this, and than ever before.
+const LONG: Duration = Duration::from_millis(50);
 
 /// What the other threads have for this one.
 pub enum News {
@@ -67,10 +70,12 @@ impl ToInterface {
 }
 
 struct Interface {
+    window: Window,
     to_worker: ToWorker,
     news: Receiver<News>,
     profiles: Result<Profiles, String>,
     listing: Listing,
+    longest_list: Duration,
     plan: Plan,
     hook_problem: Option<String>,
     indicator: Indicator,
@@ -84,6 +89,8 @@ struct Interface {
     front: Option<Window>,
     /// A window with more rights is in front. Its keys are not for this program.
     is_blind: bool,
+    /// Windows tells this window when the session is locked and unlocked.
+    hears_of_locks: bool,
     /// The message of a taskbar that has started anew.
     taskbar: u32,
 }
@@ -124,10 +131,12 @@ pub fn run() -> windows::core::Result<()> {
         files::log(&format!("the settings of a first run could not be written: {error}"));
     }
     let interface = Interface {
+        window: to_interface.window,
         to_worker: to_worker.clone(),
         news: interface_news,
         profiles: Profiles::open().map_err(|error| error.to_string()),
         listing: Err("not asked yet".into()),
+        longest_list: LONG,
         plan: Plan::default(),
         hook_problem: None,
         indicator: Indicator::new(module)?,
@@ -138,6 +147,7 @@ pub fn run() -> windows::core::Result<()> {
         raw_key: None,
         front: None,
         is_blind: false,
+        hears_of_locks: false,
         // SAFETY: the name is a constant.
         taskbar: unsafe { RegisterWindowMessageW(w!("TaskbarCreated")) },
     };
@@ -146,6 +156,7 @@ pub fn run() -> windows::core::Result<()> {
     with(|interface| {
         interface.list();
         interface.read_file();
+        interface.hear_of_locks();
     });
     pipe::start(to_worker.clone());
     listen(window)?;
@@ -165,21 +176,14 @@ pub fn run() -> windows::core::Result<()> {
 
 /// Subscribes the window to everything it has to hear of.
 fn listen(window: HWND) -> windows::core::Result<()> {
-    // Keyboards, also while another program is in front. Only how many movements there are is looked at.
+    // Keyboards, also while another program is in front. Only when a key moved is looked at, and not which.
     let keyboards = RAWINPUTDEVICE { usUsagePage: 1, usUsage: 6, dwFlags: RIDEV_INPUTSINK, hwndTarget: window };
     // SAFETY: the callback is a function of this program; the structure says how large it is.
     unsafe {
         SetTimer(Some(window), 0, LOOK, None);
-        SetWinEventHook(
-            EVENT_SYSTEM_FOREGROUND,
-            EVENT_SYSTEM_FOREGROUND,
-            None,
-            Some(on_front),
-            0,
-            0,
-            WINEVENT_OUTOFCONTEXT,
-        );
-        WTSRegisterSessionNotification(window, NOTIFY_FOR_THIS_SESSION)?;
+        for event in [EVENT_SYSTEM_FOREGROUND, EVENT_SYSTEM_DESKTOPSWITCH] {
+            SetWinEventHook(event, event, None, Some(on_event), 0, 0, WINEVENT_OUTOFCONTEXT);
+        }
         RegisterRawInputDevices(&[keyboards], size_of::<RAWINPUTDEVICE>() as u32)
     }
 }
@@ -189,23 +193,24 @@ impl Interface {
         while let Ok(news) = self.news.try_recv() {
             match news {
                 News::Show { window, layout } => {
-                    self.indicator.show(&sources::name_of(layout, &self.listing), window);
+                    self.indicator.show(&sources::name_of(layout, &self.listing), window, layout);
                 }
                 News::Plan(plan) => self.plan = plan,
                 News::ListSources => self.list(),
                 News::Hook(problem) => self.hook_problem = problem,
             }
         }
-        self.show_in_tray();
+        self.show_what_is_there();
     }
 
     /// Windows does not say when an input source is added, so they are listed again whenever that is likely.
     fn list(&mut self) {
         let began = Instant::now();
         let listing = self.profiles.as_ref().map_err(Clone::clone).and_then(Profiles::list);
-        let took = began.elapsed().as_millis();
-        if took > 50 {
-            files::log(&format!("listing the input sources took {took} ms"));
+        let took = began.elapsed();
+        if took > self.longest_list {
+            self.longest_list = took;
+            files::log(&format!("listing the input sources took {} ms", took.as_millis()));
         }
         if listing != self.listing {
             match &listing {
@@ -243,17 +248,23 @@ impl Interface {
             if self.listing.is_err() {
                 self.list();
             }
+            self.hear_of_locks();
         }
-        let is_lost = self.watchdog.look(seconds(), hook::last_seen(), self.raw_key, self.is_blind);
+        // A hook that could not be installed is tried again by its own thread.
+        let is_lost = self.hook_problem.is_none()
+            && self.watchdog.look(seconds(), hook::last_seen(), self.raw_key, self.is_blind);
         if is_lost && hook::install_again() {
             files::log("the hook has missed keys for a second");
         }
-        self.show_in_tray();
+        self.show_what_is_there();
         self.tray.keep();
     }
 
-    fn show_in_tray(&mut self) {
-        let layout = desktop::front().and_then(desktop::layout_in);
+    /// The tray icon always says what the window in front has. The indicator does while it is to be seen.
+    fn show_what_is_there(&mut self) {
+        let front = desktop::front();
+        let layout = front.and_then(desktop::layout_in);
+        self.indicator.follow(front, layout, |layout| sources::name_of(layout, &self.listing));
         let badge = sources::badge(&layout.map(|layout| tag_of(layout as u16)).unwrap_or_default());
         let mut text = layout.map_or("WinIME".into(), |layout| sources::name_of(layout, &self.listing));
         if !self.problems().is_empty() {
@@ -283,7 +294,18 @@ impl Interface {
         if was_blind && !self.is_blind {
             self.missed();
         }
-        self.show_in_tray();
+        // Whoever has just added an input source did it in another window.
+        self.list();
+        self.show_what_is_there();
+    }
+
+    /// Right after somebody has signed in the service behind this may not be there yet.
+    fn hear_of_locks(&mut self) {
+        if !self.hears_of_locks {
+            let window = desktop::handle(self.window);
+            // SAFETY: the window lives as long as the program.
+            self.hears_of_locks = unsafe { WTSRegisterSessionNotification(window, NOTIFY_FOR_THIS_SESSION) }.is_ok();
+        }
     }
 
     fn missed(&self) {
@@ -292,8 +314,15 @@ impl Interface {
     }
 }
 
-unsafe extern "system" fn on_front(_: HWINEVENTHOOK, _: u32, _: HWND, _: i32, _: i32, _: u32, _: u32) {
-    with(Interface::front_changed);
+unsafe extern "system" fn on_event(_: HWINEVENTHOOK, event: u32, _: HWND, _: i32, _: i32, _: u32, _: u32) {
+    with(|interface| {
+        if event == EVENT_SYSTEM_DESKTOPSWITCH {
+            // The screen that asks for more rights comes or goes. Keys let go there are not seen here.
+            interface.missed();
+        } else {
+            interface.front_changed();
+        }
+    });
 }
 
 unsafe extern "system" fn on_message(window: HWND, message: u32, what: WPARAM, about: LPARAM) -> LRESULT {

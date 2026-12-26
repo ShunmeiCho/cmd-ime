@@ -10,13 +10,15 @@ use windows::Win32::Graphics::Gdi::{
 };
 use windows::Win32::UI::HiDpi::{GetDpiForMonitor, MDT_EFFECTIVE_DPI};
 use windows::Win32::UI::WindowsAndMessaging::{
-    CreateWindowExW, DefWindowProcW, HWND_TOPMOST, KillTimer, LWA_ALPHA, RegisterClassW, SW_HIDE, SWP_NOACTIVATE,
-    SWP_SHOWWINDOW, SetLayeredWindowAttributes, SetTimer, SetWindowPos, SetWindowTextW, ShowWindow, WM_PAINT, WM_TIMER,
-    WNDCLASSW, WS_EX_LAYERED, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_EX_TRANSPARENT, WS_POPUP,
+    CreateWindowExW, DefWindowProcW, HWND_TOPMOST, IsWindowVisible, KillTimer, LWA_ALPHA, RegisterClassW, SW_HIDE,
+    SWP_NOACTIVATE, SWP_SHOWWINDOW, SetLayeredWindowAttributes, SetTimer, SetWindowPos, SetWindowTextW, ShowWindow,
+    WM_PAINT, WM_TIMER, WNDCLASSW, WS_EX_LAYERED, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_EX_TRANSPARENT,
+    WS_POPUP,
 };
 use windows::core::{HSTRING, w};
 
 use super::desktop;
+use crate::sources::Layout;
 use crate::worker::Window;
 
 /// How long it stays.
@@ -25,6 +27,8 @@ const HIDE: usize = 1;
 
 pub struct Indicator {
     window: HWND,
+    /// For which window, and what it says. It may be over by now.
+    said: Option<(Window, Layout)>,
 }
 
 thread_local! {
@@ -69,12 +73,26 @@ impl Indicator {
             let (name, title) = (class.lpszClassName, w!("WinIME"));
             let window = CreateWindowExW(look, name, title, WS_POPUP, 0, 0, 0, 0, None, None, Some(module), None)?;
             SetLayeredWindowAttributes(window, COLORREF(0), 235, LWA_ALPHA)?;
-            Ok(Indicator { window })
+            Ok(Indicator { window, said: None })
+        }
+    }
+
+    /// As long as it is to be seen it says what is so: another window in front ends it, and another layout is named.
+    pub fn follow(&mut self, front: Option<Window>, layout: Option<Layout>, name_of: impl FnOnce(Layout) -> String) {
+        // SAFETY: the window belongs to this program.
+        let Some((window, said)) = self.said.filter(|_| unsafe { IsWindowVisible(self.window) }.as_bool()) else {
+            return;
+        };
+        if front != Some(window) {
+            hide(self.window);
+        } else if let Some(layout) = layout.filter(|layout| *layout != said) {
+            self.show(&name_of(layout), window, layout);
         }
     }
 
     /// Low in the middle of the screen that has this window.
-    pub fn show(&self, text_shown: &str, beside: Window) {
+    pub fn show(&mut self, text_shown: &str, beside: Window, layout: Layout) {
+        self.said = Some((beside, layout));
         let text: Vec<u16> = text_shown.encode_utf16().collect();
         // SAFETY: everything is asked with buffers of the size it says, and what is made is deleted. The region belongs
         // to the window once it is set.
@@ -117,15 +135,19 @@ impl Indicator {
 unsafe extern "system" fn on_message(window: HWND, message: u32, what: WPARAM, about: LPARAM) -> LRESULT {
     match message {
         WM_PAINT => paint(window),
-        // SAFETY: the window is the one the message came for.
-        WM_TIMER => unsafe {
-            let _ = KillTimer(Some(window), HIDE);
-            let _ = ShowWindow(window, SW_HIDE);
-        },
+        WM_TIMER => hide(window),
         // SAFETY: the parameters go on as they came.
         _ => return unsafe { DefWindowProcW(window, message, what, about) },
     }
     LRESULT(0)
+}
+
+fn hide(window: HWND) {
+    // SAFETY: the window belongs to this program.
+    unsafe {
+        let _ = KillTimer(Some(window), HIDE);
+        let _ = ShowWindow(window, SW_HIDE);
+    }
 }
 
 fn paint(window: HWND) {

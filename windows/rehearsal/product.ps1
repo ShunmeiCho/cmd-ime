@@ -58,6 +58,7 @@ namespace Lab {
       SetCursorPos(area.Left + (area.Right - area.Left) * 85 / 100, area.Top + (area.Bottom - area.Top) * 3 / 4);
     }
     public static IntPtr Main() { return FindWindowW("WinIME", null); }
+    public static IntPtr Taskbar() { return FindWindowW("Shell_TrayWnd", null); }
     // The middle of the icon in the taskbar.
     public static int[] IconAt() {
       var icon = new IconName { Window = Main(), Number = 1 };
@@ -454,6 +455,32 @@ function Try-Behind($last) {
   }
 }
 
+# The indicator is to be seen for more than a second. What it says has to be so all that time.
+function Try-Follow($what) {
+  $app = $script:document = Open-Any notepad
+  try {
+    $null = Send-To $app pinyin
+    Play (Get-Script tap left -1)
+    for ($n = 0; $n -lt 50 -and [Lab.Product]::Indicator() -cne $names_of.us; $n++) { Pause-For 10 }
+    Need ($n -lt 50) 'the indicator did not come'
+    $wanted = if ($what -eq 'another layout') {
+      $null = [Lab.Native]::PostMessageW($app.top, 0x50, 0, $layouts.pinyin)
+      $names_of.pinyin
+    } else {
+      [Lab.Native]::mouse_event(1, 0, 0, 0, 0)
+      $null = [Lab.Native]::SetForegroundWindow($script:elsewhere.top)
+      ''
+    }
+    [Lab.Product]::WatchIndicator(600)
+    $said, $at = @([Lab.Product]::Said), @([Lab.Product]::SaidAt)
+    $seen = @(for ($n = 0; $n -lt $said.Count; $n++) { "$($at[$n]) ms: '$($said[$n])'" }) -join ', '
+    Need ("$($said | Select-Object -Last 1)" -ceq $wanted -and ($said.Count -eq 0 -or $at[-1] -le 400)) "it said: $seen"
+    "it said: $seen"
+  } finally {
+    if ($script:document) { Close-Any $script:document; $script:document = $null }
+  }
+}
+
 # A window that takes its time to change its layout, or never does. For csc.exe of Windows, so in C# 5.
 $slow_source = @'
 using System;
@@ -521,6 +548,22 @@ function Try-Slow($delay, $leaves) {
   }
 }
 
+# The taskbar starts anew, as after a crash. That closes windows of the shell, so it is done on the cloud desktop alone.
+function Try-New-Taskbar {
+  $before = [Lab.Product]::Taskbar()
+  Get-Process explorer | Stop-Process -Force
+  for ($n = 0; $n -lt 80 -and ($now = [Lab.Product]::Taskbar()) -in [IntPtr]::Zero, $before; $n++) {
+    if ($n -eq 40) { Start-Process explorer }
+    Pause-For 250
+  }
+  Need ($now -notin [IntPtr]::Zero, $before) 'there is no new taskbar'
+  Pause-For 5000
+  $null = Bring $script:elsewhere 'after the new taskbar'
+  $icons = foreach ($source in 'us', 'pinyin') { $null = Send-To $script:elsewhere $source; Pause-For 600; Read-Icon }
+  Need (($icons -join '|') -ceq ($names_of.us, $names_of.pinyin -join '|')) "the icon is called $($icons -join ', ')"
+  "the icon is there again: $($icons -join ', ')"
+}
+
 $tap_ways = foreach ($gap in 0, 10, 30, 80) { "tap, right, $gap"; "tap, left, $gap" }
 $once_ways = @('again, right, 80', 'again, left, 80', 'letter let go, right, 300', 'letter let go, left, 300') +
   @(foreach ($side in 'right', 'left') { 'Ctrl and C', 'click', 'fast click', 'wheel', 'held' | ForEach-Object { "$_, $side, 80" } })
@@ -573,6 +616,7 @@ function Measure-Product {
     }
     $null = Bring $script:elsewhere 'after the documents'
     foreach ($last in 'us', 'pinyin') { Measure-It "a window behind, the last tap to $last" { Try-Behind $last } }
+    foreach ($what in 'another layout', 'another window') { Measure-It "the indicator while it is seen, $what" { Try-Follow $what } }
     $null = Bring $script:elsewhere 'after that'
 
     Measure-It 'exchanged keys in the settings file' {
@@ -591,15 +635,21 @@ function Measure-Product {
       $again = Count-Log 'missed keys for a second'
       # This script has them, and whatever it starts.
       $above = Start-Process notepad -PassThru
+      $down, $up = (0xa2, 0x1d, 0), (0xa2, 0x1d, 2)
       try {
         Pause-For 4000
+        $null = Bring $script:elsewhere 'before it'
+        # Pressed here and let go there, where the hook does not see it.
+        Play (, (0, $down))
+        Pause-For 200
         [Lab.Native]::mouse_event(1, 0, 0, 0, 0)
         $null = [Lab.Native]::SetForegroundWindow($above.MainWindowHandle)
         Pause-For 1000
+        Play (, (0, $up))
         $has = [Lab.Native]::ProcessOf([Lab.Native]::GetForegroundWindow()) -eq $above.Id
         Press-Letters 60
         Pause-For 2000
-      } finally { $above.Kill() }
+      } finally { Play (, (0, $up)); $above.Kill() }
       Need $has 'it was not in front'
       $null = Bring $script:elsewhere 'after it'
       Tap-Once right
@@ -706,6 +756,7 @@ function Measure-Product {
       $null = Bring $script:elsewhere 'after the looks'
       Measure-It 'the icon when something is off' { Try-Refused 'right Shift' }
       Measure-It 'the icon when a window is left' { Try-Slow 1000 $true }
+      Measure-It 'the icon in a new taskbar' { Try-New-Taskbar }
       Measure-It 'the elevated program ends' { Stop-Product }
     }
   } finally {

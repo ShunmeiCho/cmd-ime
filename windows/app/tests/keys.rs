@@ -139,9 +139,32 @@ fn nothing_begun_before_missed_events_counts() {
     };
     assert_eq!(requests(repeated), 0, "still held, and Windows goes on repeating it");
     let let_go = |program: &mut Program| {
-        program.press(RIGHT_CTRL).send(Input::Missed).tap(RIGHT_CTRL);
+        program.press(RIGHT_CTRL).hold(&[]);
+        program.send(Input::Missed).tap(RIGHT_CTRL);
     };
     assert_eq!(requests(let_go), 1, "let go unseen, and tapped again");
+}
+
+#[test]
+fn a_release_that_nobody_saw_costs_one_tap_at_most() {
+    // Ctrl, Shift and Enter ask for more rights, and the keys are let go on the screen that covers everything then.
+    for stuck in [&[LEFT_SHIFT][..], &[RIGHT_CTRL], &[LEFT_CTRL, LEFT_SHIFT]] {
+        let mut program = Program::new();
+        stuck.iter().for_each(|key| _ = program.press(*key));
+        program.press(LETTER).wait(0.1).hold(&[]);
+        program.wait(5.0).tap(RIGHT_CTRL).wait(1.0);
+        let before = program.asked().len();
+        program.tap(RIGHT_CTRL).wait(1.0);
+        assert_eq!(program.asked().len(), before + 1, "{stuck:x?}");
+    }
+}
+
+#[test]
+fn a_modifier_that_is_really_held_stays_held() {
+    let shift = |program: &mut Program| {
+        program.press(LEFT_SHIFT).wait(0.1).tap(RIGHT_CTRL).wait(0.2).tap(RIGHT_CTRL).wait(0.1).release(LEFT_SHIFT);
+    };
+    assert_eq!(requests(shift), 0);
 }
 
 #[test]

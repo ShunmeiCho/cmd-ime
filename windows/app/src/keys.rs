@@ -63,6 +63,14 @@ impl Keyboard {
         self.held = held;
     }
 
+    /// Takes a key that Windows does not say is down for let go. The core learns of it from the flags of the next event.
+    pub fn forget_released(&mut self, really_held: impl FnOnce() -> Vec<i64>) {
+        if !self.held.is_empty() {
+            let really = really_held();
+            self.held.retain(|held| really.contains(held));
+        }
+    }
+
     /// None for the press of a key that is down already. Windows repeats it while a modifier is held, and to
     /// the core it would be a new press: holding Ctrl for three seconds would then end in a tap.
     pub fn event(&mut self, key: Key, is_down: bool, happened_at: f64, arrived_at: f64) -> Option<KeyEvent> {
