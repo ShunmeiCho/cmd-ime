@@ -9,6 +9,7 @@
 #   english  Pinyin begins in its English mode. In which mode is it after a switch away and back?
 #   back     A mode is remembered before a switch away and written back after the switch back. Is it the mode that is typed in?
 #   gone     Pinyin and Wubi have one layout number, and one of them is taken out of the list. What is the number worth then?
+#   moment-  Somebody switches with a message or with Win and Space, or only types, at the moment Wubi takes the place of Pinyin.
 
 Add-Type -TypeDefinition @'
 using System;
@@ -521,6 +522,88 @@ function Try-Gone($way) {
     typed = "message $message, Win and Space $keys, new window $new, called $called, message again $again"
   })
   "$(if ($between) { "between $between, " })it was left with $($left.layout) $($left.named); $($script:rows[-1].typed)"
+}
+
+# ---- moment
+
+# Wubi takes the place of Pinyin in one step. Somebody taps at the first sign of that and goes on typing, and then Pinyin
+# comes back. Once Pinyin typed letters in every window after that, however it was selected. Does it take a message for that,
+# or any switch, or the typing alone? The program is not there; the message is the one it sends. It has the functions of
+# product.ps1 for keys that come at a time.
+function Try-Moment($way) {
+  $app = $script:watched = $script:elsewhere
+  $null = Bring $app 'to begin with'
+  $null = Send-To $app us
+  if ($way -eq 'keys alone') { $null = Send-To $app pinyin }
+  $steps = Get-Script 'tap' right 10
+  $tap = $steps[0..1]
+  $letters = $steps[2..($steps.Count - 1)] | ForEach-Object { , (($_[0] - 70), $_[1]) }
+  $before = Read-App $app
+  $host_programs = { @(Get-Process ChsIME, ctfmon, TextInputHost -ErrorAction Ignore | Sort-Object Id | ForEach-Object { "$($_.Name) $($_.Id)" }) -join ', ' }
+  $had = & $host_programs
+  $change = Start-Change exchanged
+  try {
+    Need-Front $app 'the change'
+    [Lab.Moments]::Begin($places)
+    try {
+      $null = $sign.Set()
+      if (-not [Lab.Moments]::Any.WaitOne(15000)) { throw 'nothing changed' }
+      Play $tap
+      if ($way -eq 'message') { Post-To $app pinyin }
+      if ($way -eq 'Win and Space') { Play ((0, (0x5b, 0x5b, 1)), (50, (0x20, 0x39, 0)), (50, (0x20, 0x39, 2)), (100, (0x5b, 0x5b, 3))) $script:target $true; Pause-For 50 }
+      Play $letters
+      End-Change $change
+    } finally { $null = [Lab.Moments]::End() }
+    Pause-For 3000
+    $after = Read-App $app
+    $typed = if ($null -ne $after -and $after.StartsWith($before, [StringComparison]::Ordinal)) { $after.Substring($before.Length) } else { "another text: $after" }
+    $has = (Outside $app.top).layout
+  } finally { if (-not $change.HasExited) { $change.Kill() } }
+  Set-Only @('pinyin')
+  $null = Bring $app 'with Pinyin again'
+  $then = See-Number $app message
+  $row = [ordered]@{ cell = $script:cell; step = 'result'; program = 'lab'; way = $way; at_once = $typed; layout = $has; then = $then; had = $had; has = & $host_programs; typed = "$typed ($has), then $then" }
+  if ($then -ne 'pinyin') {
+    $script:is_broken = $true
+    $row.keys = See-Number $app 'Win and Space'
+    $script:document = Open-Any notepad
+    try { First-Key $script:document; $row.new = See-Number $script:document message } finally { Close-Any $script:document; $script:document = $null }
+    $null = Bring $app 'to call it'
+    $row.called = try { Call-Tip $app pinyin; Tell-Tip $app } catch { "$_" }
+    $row.again = See-Number $app message
+    Get-Process ChsIME -ErrorAction Ignore | Stop-Process -Force
+    Pause-For 3000
+    $row.without_its_program = See-Number $app message
+    Get-Process ctfmon -ErrorAction Ignore | Stop-Process -Force
+    Pause-For 5000
+    $null = Bring $app 'with a new ctfmon'
+    $row.without_ctfmon = See-Number $app message
+    $row.typed += "; Win and Space $($row.keys), new window $($row.new), called $($row.called), message again $($row.again), its program ended $($row.without_its_program), ctfmon ended $($row.without_ctfmon)"
+  }
+  Keep-Row $row
+  $row.typed
+}
+
+function Measure-Moment {
+  $script:caller, $script:writer, $script:program, $script:rows, $script:document, $script:is_broken = $null, $null, '', @(), $null, $false
+  $changes.exchanged = '$tips = ($list | Where-Object LanguageTag -like ''zh-Hans*'').InputMethodTips; $tips.Clear(); $tips.Add(''' + $tips.wubi + ''')'
+  Measure-It 'the program that opens the others' { $script:program = Build-Caller; 'built' }
+  Open-Other
+  try {
+    Measure-It 'both of them' {
+      $null = Set-Tips 'pinyin', 'wubi'
+      for ($n = 1; $true; $n++) { try { return Learn-Tips } catch { if ($n -eq 6) { throw }; Pause-For 5000 } }
+    }
+    Measure-It 'Pinyin alone' { Set-Only @('pinyin'); Select-Tip $script:elsewhere pinyin; 'Pinyin types Chinese' }
+    $way = $Part -replace '^moment-' -creplace 'Win-and-Space', 'Win and Space' -creplace 'keys-alone', 'keys alone'
+    # Once it is broken whatever follows would say nothing about its own way.
+    for ($round = 1; $round -le 12 -and -not $script:is_broken; $round++) { $script:way = $way; Measure-It "$way, $round" { Try-Moment $way } }
+  } finally {
+    Measure-It 'a keyboard layout at the end' { $null = Bring $script:elsewhere end; $null = Send-To $script:elsewhere us; 'selected' }
+    Close-Other
+    if ($script:caller) { $script:caller.StandardInput.WriteLine('quit') }
+  }
+  $script:rows | Group-Object way, then, at_once -CaseSensitive | ForEach-Object { "$($_.Count) x $($_.Name)" }
 }
 
 # ---- all of them

@@ -870,7 +870,7 @@ jobs:
         part: >-
           ${{ fromJSON(inputs.what == 'open questions' && '["same", "each", "cut", "flicker", "english"]'
           || inputs.what == 'single keys' && '["keys"]' || inputs.what == 'mode written back' && '["back"]'
-          || inputs.what == 'input method taken away' && '["gone"]' || '["away"]') }}
+          || inputs.what == 'input method taken away' && '["gone", "moment-message", "moment-Win-and-Space", "moment-keys-alone"]' || '["away"]') }}
     continue-on-error: true
     timeout-minutes: 150
     env:
