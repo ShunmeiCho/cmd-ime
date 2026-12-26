@@ -141,6 +141,18 @@ The place on the screen is fixed. After every tap and every `winimectl switch`, 
 | Enabled sources, default source, current source, start with Windows and processes, before and after | the two snapshots |
 | Unknown fields in the settings file | the tests of the program |
 
+## Measured on the cloud desktop
+
+By scripts, with keys that are sent, on Windows Server 2025, run 51965009441. It is no part of what is filled in by hand above. How many went which way depends on the moment of the tap and not on the program alone; what counts is that none did anything else.
+
+| What | Limit | Measured |
+|---|---|---|
+| The hook is gone: from the first key it misses until it is installed again | 2 s | 1.28 to 1.69 s in 36 tries; nothing switched meanwhile, and the first whole tap afterwards did |
+| The input sources change: from the first change in the registry until the program has the new list | none | Wubi added beside Pinyin: 1.08 to 1.67 s; Pinyin removed: 0.63 to 0.98 s; 33 times each |
+| How long Windows has a layout unloaded that is still wanted | none | 15 to 64 ms, beginning 30 to 143 ms after that first change; 36 exchanges of Pinyin for Wubi in one step, run 51952047075 |
+| A tap of right Ctrl 0 to 160 ms after that first change, Wubi added | it selects Pinyin or does nothing | 20 times Pinyin; 9 times nothing, because Windows had the layout unloaded for a moment; once nothing, because the key was off already |
+| The same, Pinyin removed | it selects Pinyin while that is still there, or does nothing; Pinyin does not come back | 10 times Pinyin, before Windows took it away; 13 times nothing, because its layout was unloaded; 7 times nothing, because the key was off already |
+
 ## The decision about the scope, word for word
 
 | 号 | 功能 | 在哪些宿主上验 | 应当看到什么 |
