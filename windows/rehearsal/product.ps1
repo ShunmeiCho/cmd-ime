@@ -251,7 +251,7 @@ function Save-Versions($file) {
     place = if ($env:GITHUB_ACTIONS) { 'cloud' } else { 'real machine' }
     windows = "$($about.ProductName) $($about.DisplayVersion), build $($about.CurrentBuild).$($about.UBR)"
     each_window_has_its_own_source = [Lab.Gaps]::EachWindow()
-    programs = @($files | ForEach-Object { [ordered]@{ file = $_ -replace '^.*\\(?=(stall\\)?[^\\]+$)'; version = (Get-Item $_).VersionInfo.FileVersion; sha256 = (Get-FileHash $_).Hash.ToLower() } })
+    programs = @($files | ForEach-Object { [ordered]@{ file = "$(if ($_ -like '*\stall\*') { 'stall/' })$(Split-Path $_ -Leaf)"; version = (Get-Item $_).VersionInfo.FileVersion; sha256 = (Get-FileHash $_).Hash.ToLower() } })
   }
   $versions | ConvertTo-Json -Depth 4 | Set-Content $file -Encoding utf8
   "$($versions.place), $($versions.windows); $(($versions.programs | ForEach-Object { "$($_.file) $($_.version) $($_.sha256.Substring(0, 8))" }) -join ', ')"
@@ -403,8 +403,20 @@ function Press-Letters($count) {
   for ($n = 0; $n -lt $count; $n++) { Press 0x58 0x2d; Pause-For 40 }
 }
 
-# With the build whose own callback can be told to sleep. Sent without a pause, so that the hook's thread comes to nothing
-# else in between. A key that Windows waits for takes as long as Windows waits; once the hook is gone, no time at all.
+# With the build whose own callback can be told to sleep, and which installs no hook anew for as long as it is told to. The
+# keys come without a pause, so that the thread of the hook comes to nothing else in between. One that Windows waits for
+# takes as long as Windows waits, and one that the hook is not called for no time at all. Then the callbacks are quick
+# again: a hook that sees nothing even now is gone. What the program does about that is its own doing from there on.
+function Send-Letters($count) {
+  $before = Keys-Seen
+  [Lab.Product]::Play([double[]]::new(2 * $count), [int[]] @(0x58) * (2 * $count), [int[]] @(0x2d) * (2 * $count), [uint32[]] @(0, 2) * $count)
+  $took = [Lab.Product]::Took
+  Pause-For 3000
+  $seen = (Keys-Seen) - $before
+  Record @{ cell = $script:cell; step = 'waits'; took = $took; seen = $seen }
+  $waited = @($took | Where-Object { $_ -ge 50 } | Sort-Object)
+  [pscustomobject]@{ seen = $seen; waited = $waited.Count; text = "of $(2 * $count) movements Windows waited for $($waited.Count)$(if ($waited) { ", $($waited[0]) to $($waited[-1]) ms each" }), and the hook saw $seen" }
+}
 function Try-Removed {
   $script:folder = "$PWD\product\stall"
   try {
@@ -412,23 +424,24 @@ function Try-Removed {
     $null = Start-Product
     $null = Bring $script:elsewhere 'before the hook goes'
     Tap-Once left
-    $again, $seen = (Count-Log 'is installed again'), (Keys-Seen)
-    Need ((Ask-Program stall 1000 1500).code -eq 0) 'it cannot be told to sleep'
-    $count = 120
-    try { [Lab.Product]::Play([double[]]::new($count), [int[]] @(0x58) * $count, [int[]] @(0x2d) * $count, [uint32[]] @(0, 2) * ($count / 2)) }
-    finally { $null = Ask-Program stall 0 0 }
-    $took = [Lab.Product]::Took
-    Record @{ cell = $script:cell; step = 'waits'; took = $took; limit = $limit }
+    $again = Count-Log 'is installed again'
+    try {
+      Need ((Ask-Program stall 1000 1500).code -eq 0) 'it cannot be told to sleep'
+      $asleep = Send-Letters 60
+      $null = Ask-Program stall 1000 0
+      $awake = Send-Letters 5
+    } finally { $null = Ask-Program stall 0 0 }
+    Need ((Count-Log 'is installed again') -eq $again) 'it was installed again too early'
     $since = [Diagnostics.Stopwatch]::StartNew()
-    while ($since.ElapsedMilliseconds -lt 15000 -and (Count-Log 'is installed again') -eq $again) { Pause-For 100 }
+    while ($since.ElapsedMilliseconds -lt 15000 -and (Count-Log 'is installed again') -eq $again) { Press-Letters 1; Pause-For 200 }
     $noticed = $since.ElapsedMilliseconds
-    $lines = @(Read-Log | Where-Object { $_ -like '*is installed again*' } | Select-Object -Skip $again)
-    $waited = @($took | Where-Object { $_ -ge 50 } | Sort-Object)
-    $about = "the limit in the registry: $(if ($null -eq $limit) { 'none' } else { "$limit ms" }); Windows waited for $($waited.Count) of $count movements, $($waited[0]) to $($waited[-1]) ms each, the last of them number $([Array]::FindLastIndex($took, [Predicate[double]] { $args[0] -ge 50 }) + 1); the hook saw $((Keys-Seen) - $seen); $noticed ms later: $($lines -join '; ')"
+    $lines = @(Read-Log | Where-Object { $_ -like '*installed again*' -or $_ -like '*missed keys*' } | Select-Object -Last 2)
+    $about = "the limit in the registry: $(if ($null -eq $limit) { 'none' } else { "$limit ms" }); callbacks of 1500 ms: $($asleep.text); quick again: $($awake.text)"
     Tap-Once right
     Tap-Once left
-    Need ("$lines" -like '*Windows had removed it*') "Windows did not remove it: $about; both keys switch"
-    "$about; both keys switch"
+    Need ($awake.seen -eq 0) "Windows did not remove it: $about; both keys switch"
+    Need ((Count-Log 'is installed again') -gt $again) "it was not installed again: $about"
+    "Windows removed it: $about; left to itself the program noticed after $noticed ms: $($lines -join '; '); both keys switch"
   } finally {
     Get-Process winime -ErrorAction Ignore | Stop-Process -Force
     $script:folder = "$PWD\product"

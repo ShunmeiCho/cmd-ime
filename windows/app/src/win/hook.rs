@@ -250,6 +250,10 @@ fn run(to_worker: &ToWorker, tell: &impl Fn(Option<String>), ready: &Sender<()>)
             }
             AGAIN => {
                 IS_ASKED.store(false, Ordering::Relaxed);
+                #[cfg(feature = "stall")]
+                if stall::is_on() {
+                    continue;
+                }
                 let before = if remove(&mut keyboard) { "it was still there" } else { "Windows had removed it" };
                 files::log(&format!("the keyboard hook is installed again after {} keys; {before}", keys_seen()));
                 install(&mut keyboard);
@@ -293,10 +297,15 @@ pub mod stall {
     static LEFT: AtomicU32 = AtomicU32::new(0);
     static MILLISECONDS: AtomicU64 = AtomicU64::new(0);
 
-    /// The next so many callbacks take so long.
+    /// The next so many callbacks take so long. Until they are through no hook is installed again, so that it can be seen
+    /// what Windows has done to this one.
     pub fn begin(callbacks: u32, milliseconds: u64) {
         MILLISECONDS.store(milliseconds, Ordering::Relaxed);
         LEFT.store(callbacks, Ordering::Relaxed);
+    }
+
+    pub fn is_on() -> bool {
+        LEFT.load(Ordering::Relaxed) > 0
     }
 
     pub fn sleep() {
