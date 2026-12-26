@@ -510,8 +510,9 @@ final class InputSourceScansTests: XCTestCase {
     func testAfterAFailureTheAppGoesByTheSameListAsTheKeys() throws {
         try pauseWithKotoeriGone()
         try end(resume(), finding: nil)
-        guard case .failed(_, let sources)? = outcomes.last else { return XCTFail("\(outcomes)") }
-        XCTAssertEqual(sources, without)
+        var sources: [InputSourceInfo]?
+        if case .failed(_, let known)? = outcomes.last { sources = known }
+        XCTAssertEqual(sources, without, "\(outcomes)")
     }
 
     // MARK: - What does not change
