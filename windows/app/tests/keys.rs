@@ -268,6 +268,8 @@ fn a_key_pressed_while_windows_left_the_hook_out_makes_no_tap() {
     assert_eq!(taps(&[ctrl, no_ctrl]), 1);
     assert_eq!(taps(&[(LETTER, true), ctrl, (LETTER, false), no_ctrl]), 1, "a letter from before");
     assert_eq!(taps(&[ctrl, (LETTER, false), no_ctrl]), 0, "nobody saw it go down, so it did so meanwhile");
+    assert_eq!(taps(&[(LETTER, true), (LETTER, false), ctrl, (LETTER, false), no_ctrl]), 0, "nor the second time");
+    assert_eq!(taps(&[(0x83, true), ctrl, (LETTER, false), no_ctrl]), 0, "another key that is down is another key");
     assert_eq!(taps(&[ctrl, (LETTER, false), no_ctrl, ctrl, no_ctrl]), 1, "the next one counts again");
     assert_eq!(taps(&[ctrl, (LETTER, true), (LETTER, false), no_ctrl, ctrl, no_ctrl]), 1, "nothing was missed here");
 }
