@@ -1,0 +1,13 @@
+diff --git a/Sources/KeyboardSwitcherCore/ConfigStore.swift b/Sources/KeyboardSwitcherCore/ConfigStore.swift
+index 7e0a1bc..cc0cec2 100644
+--- a/Sources/KeyboardSwitcherCore/ConfigStore.swift
++++ b/Sources/KeyboardSwitcherCore/ConfigStore.swift
+@@ -216,7 +216,7 @@ public struct ConfigStore: Sendable {
+         case nil:
+             break
+         }
+-        try Data((importedText ?? file.text).utf8).write(to: url, options: .atomic)
++        try Data((importedText ?? SettingsFile.text(for: config, over: nil).text).utf8).write(to: url, options: .atomic)
+         return createdBackupURL
+     }
+ }

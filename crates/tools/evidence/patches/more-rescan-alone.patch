@@ -1,0 +1,11 @@
+diff --git a/Sources/KeyboardSwitcherCore/InputSourceSwitcher.swift b/Sources/KeyboardSwitcherCore/InputSourceSwitcher.swift
+--- a/Sources/KeyboardSwitcherCore/InputSourceSwitcher.swift
++++ b/Sources/KeyboardSwitcherCore/InputSourceSwitcher.swift
+@@ -128,7 +128,6 @@
+     private func listedSources() throws -> [InputSourceInfo]? {
+         guard let scan else { return try inputSources.listInputSources() }
+         // Without the first nothing says which ones the scan found gone. Then a list is only good for what is told.
+-        guard scan.listedBefore != nil || onLeftOut != nil else { return nil }
+         do {
+             return try inputSources.listInputSources()
+         } catch {

@@ -1,0 +1,12 @@
+diff --git a/crates/cmdime-core/src/rules.rs b/crates/cmdime-core/src/rules.rs
+index ca2d4bb..23e284a 100644
+--- a/crates/cmdime-core/src/rules.rs
++++ b/crates/cmdime-core/src/rules.rs
+@@ -360,7 +360,6 @@ impl ActivationSettings {
+             || self.restores_after_password
+             || !self.website_rules.is_empty()
+             || (!self.program_rules_paused && !self.program_rules.is_empty())
+-            || self.launcher_slot.as_ref().is_some_and(|slot| self.slots.contains(slot))
+     }
+ 
+     /// Whether the pages of this browser are read.

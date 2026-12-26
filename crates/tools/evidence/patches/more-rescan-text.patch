@@ -1,0 +1,12 @@
+diff --git a/Sources/KeyboardSwitcherCore/InputSourceScans.swift b/Sources/KeyboardSwitcherCore/InputSourceScans.swift
+--- a/Sources/KeyboardSwitcherCore/InputSourceScans.swift
++++ b/Sources/KeyboardSwitcherCore/InputSourceScans.swift
+@@ -161,7 +161,7 @@
+     }
+ 
+     private func failed(_ request: Request, _ problem: String) {
+-        if told?.number != request.number {
++        if told?.text != CoreLocalization.text("Input source refresh failed: %@", problem) {
+             let text = CoreLocalization.text("Input source refresh failed: %@", problem)
+             told = (request.number, text)
+             said = text

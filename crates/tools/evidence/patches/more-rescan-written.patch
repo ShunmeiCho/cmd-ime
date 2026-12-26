@@ -1,0 +1,12 @@
+diff --git a/Sources/KeyboardSwitcherCore/InputSourceScans.swift b/Sources/KeyboardSwitcherCore/InputSourceScans.swift
+--- a/Sources/KeyboardSwitcherCore/InputSourceScans.swift
++++ b/Sources/KeyboardSwitcherCore/InputSourceScans.swift
+@@ -129,7 +129,7 @@
+         } catch {
+             problem = error.localizedDescription
+         }
+-        guard isWanted() else { return .passedOver }
++        _ = isWanted()
+         guard !Task.isCancelled else {
+             open.removeAll { $0 === request }
+             // One before it may have failed without a word, because this one was to say how things are.

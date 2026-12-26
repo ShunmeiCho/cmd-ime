@@ -1,0 +1,11 @@
+diff --git a/Sources/KeyboardSwitcherCore/InputSourceSwitcher.swift b/Sources/KeyboardSwitcherCore/InputSourceSwitcher.swift
+--- a/Sources/KeyboardSwitcherCore/InputSourceSwitcher.swift
++++ b/Sources/KeyboardSwitcherCore/InputSourceSwitcher.swift
+@@ -318,7 +318,6 @@
+             do {
+                 let listed = try listedSources()
+                 resolvedSources[role] = InputSourceMatcher.bestMatch(for: role, sources: inUse(of: listed), config: config)
+-                tellWhatWasLeftOut(of: role, among: listed)
+             } catch {
+                 resolvedSources[role] = nil
+                 reportRefreshFailure(error)

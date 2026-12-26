@@ -1,0 +1,11 @@
+diff --git a/Sources/KeyboardSwitcherCore/InputSourceScans.swift b/Sources/KeyboardSwitcherCore/InputSourceScans.swift
+--- a/Sources/KeyboardSwitcherCore/InputSourceScans.swift
++++ b/Sources/KeyboardSwitcherCore/InputSourceScans.swift
+@@ -153,6 +153,7 @@
+             if let failure = told, failure.number < number { told = nil }
+             // What was said of a source left out is over. A failure of one begun later is not.
+             if said != told?.text { said = told?.text }
++            switcher.onLeftOut = nil
+         } else {
+             return .passedOver
+         }

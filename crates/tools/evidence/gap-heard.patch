@@ -1,0 +1,14 @@
+--- a/Sources/KeyboardSwitcherCore/InputSourceScans.swift
++++ b/Sources/KeyboardSwitcherCore/InputSourceScans.swift
+@@ -140,7 +140,10 @@
+             request.problem = problem
+             // Those before it have nothing more to say, except that they worked.
+             open.removeAll { $0.number < number }
+-            guard request === open.last else { return .passedOver }
++            guard request === open.last else {
++                onScan?(.failed(problem, sources: result?.sources))
++                return .passedOver
++            }
+             switcher.updateConfig(switcher.config)
+             outcome = .failed(problem, sources: try? switcher.currentSources())
+             request.told = nil

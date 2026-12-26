@@ -1,0 +1,12 @@
+diff --git a/Sources/KeyboardSwitcherCore/InputSourceSwitcher.swift b/Sources/KeyboardSwitcherCore/InputSourceSwitcher.swift
+--- a/Sources/KeyboardSwitcherCore/InputSourceSwitcher.swift
++++ b/Sources/KeyboardSwitcherCore/InputSourceSwitcher.swift
+@@ -357,7 +357,7 @@
+                 self.fail(current, CoreLocalization.text("Could not select %@: %@", String(describing: source.localizedName), String(describing: originalError.localizedDescription)))
+                 return
+             }
+-            self.tellWhatWasLeftOut(of: slot, among: self.refreshResolvedSources())
++            self.refreshResolvedSources()
+             guard let fallback = self.resolvedSources[slot], fallback.id != source.id else {
+                 // No different source to fall back to; surface the real reason
+                 // instead of the generic "Action failed".

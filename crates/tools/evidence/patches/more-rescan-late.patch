@@ -1,0 +1,12 @@
+diff --git a/Sources/KeyboardSwitcherCore/InputSourceScans.swift b/Sources/KeyboardSwitcherCore/InputSourceScans.swift
+--- a/Sources/KeyboardSwitcherCore/InputSourceScans.swift
++++ b/Sources/KeyboardSwitcherCore/InputSourceScans.swift
+@@ -145,7 +145,7 @@
+             switcher.updateConfig(switcher.config)
+             outcome = .failed(problem, sources: try? switcher.currentSources())
+             failed(request, problem)
+-        } else if let result, number > taken {
++        } else if let result {
+             taken = number
+             switcher.updateConfig(switcher.config, scan: result)
+             outcome = .taken(result.sources)

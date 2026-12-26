@@ -1,0 +1,11 @@
+diff --git a/Sources/KeyboardSwitcherCore/InputSourceScans.swift b/Sources/KeyboardSwitcherCore/InputSourceScans.swift
+--- a/Sources/KeyboardSwitcherCore/InputSourceScans.swift
++++ b/Sources/KeyboardSwitcherCore/InputSourceScans.swift
+@@ -152,7 +152,6 @@
+             open.removeAll { $0.number <= number }
+             if let failure = told, failure.number < number { told = nil }
+             // What was said of a source left out is over. A failure of one begun later is not.
+-            if said != told?.text { said = told?.text }
+         } else {
+             return .passedOver
+         }

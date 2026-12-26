@@ -1,0 +1,12 @@
+diff --git a/Sources/KeyboardSwitcherCore/InputSourceScans.swift b/Sources/KeyboardSwitcherCore/InputSourceScans.swift
+--- a/Sources/KeyboardSwitcherCore/InputSourceScans.swift
++++ b/Sources/KeyboardSwitcherCore/InputSourceScans.swift
+@@ -167,7 +167,7 @@
+             said = text
+         }
+         // Nobody presses anything while no listener runs, and the next one has the sources scanned for.
+-        guard let run, !request.isWaiting, let wait = request.waits.popFirst() else { return }
++        guard let run, !request.isWaiting, let wait = request.waits.first else { return }
+         request.isWaiting = true
+         Task {
+             await pause(wait)

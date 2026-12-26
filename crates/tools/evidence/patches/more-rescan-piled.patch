@@ -1,0 +1,13 @@
+diff --git a/Sources/KeyboardSwitcherCore/InputSourceScans.swift b/Sources/KeyboardSwitcherCore/InputSourceScans.swift
+--- a/Sources/KeyboardSwitcherCore/InputSourceScans.swift
++++ b/Sources/KeyboardSwitcherCore/InputSourceScans.swift
+@@ -140,8 +140,8 @@
+         if let problem {
+             request.problem = problem
+             // Those before it have nothing more to say, except that they worked.
+-            open.removeAll { $0.number < number }
+             guard request === open.last else { return .passedOver }
++            open = [request]
+             switcher.updateConfig(switcher.config)
+             outcome = .failed(problem, sources: try? switcher.currentSources())
+             failed(request, problem)

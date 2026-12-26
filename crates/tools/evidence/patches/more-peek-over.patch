@@ -1,0 +1,13 @@
+diff --git a/Sources/KeyboardSwitcherCore/EventTapMonitor.swift b/Sources/KeyboardSwitcherCore/EventTapMonitor.swift
+index 9172ab2..9cd4ed8 100644
+--- a/Sources/KeyboardSwitcherCore/EventTapMonitor.swift
++++ b/Sources/KeyboardSwitcherCore/EventTapMonitor.swift
+@@ -331,7 +331,7 @@ public final class EventTapMonitor: @unchecked Sendable {
+         remaps.forEach(postOwn)
+         for _ in 0 ..< peeks {
+             // Like a switch, a Peek does not cross the start of a recording, be it over by now.
+-            onMain(in: run) { if $0.recordings == recordings { $0.onPeek?() } }
++            onMain(in: run) { if !$0.isCapturing { $0.onPeek?() } }
+         }
+         if let isOn = verdict.capsLock {
+             onMain(in: run) { $0.onCapsLockChange?(isOn) }

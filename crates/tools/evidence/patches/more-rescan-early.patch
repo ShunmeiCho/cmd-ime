@@ -1,0 +1,19 @@
+diff --git a/Sources/KeyboardSwitcherCore/EventTapMonitor.swift b/Sources/KeyboardSwitcherCore/EventTapMonitor.swift
+--- a/Sources/KeyboardSwitcherCore/EventTapMonitor.swift
++++ b/Sources/KeyboardSwitcherCore/EventTapMonitor.swift
+@@ -118,6 +118,7 @@
+         // The first ones come before anybody listens to `onMessage`, and without them no trigger does anything.
+         if let bindingsFault { throw bindingsFault }
+         switcher.listenerWillStart()
++        switcher.listenerDidStart()
+         arbiter.seedCapsLock(isOn: access.isCapsLockOn())
+         let keys = access.makeTap(Self.keyEvents, false) { [weak self] type, event in
+             guard let self else { return Unmanaged.passUnretained(event) }
+@@ -139,7 +140,6 @@
+             pointer.watch(with: clicks, on: runLoop)
+         }
+         observeGaps()
+-        switcher.listenerDidStart()
+         onMessage?(CoreLocalization.text("Listener started."))
+     }
+ 

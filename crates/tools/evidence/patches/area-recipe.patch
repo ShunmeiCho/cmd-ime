@@ -1,0 +1,13 @@
+diff --git a/crates/cmdime-core/src/recipe.rs b/crates/cmdime-core/src/recipe.rs
+index 58ba5af..60b17ee 100644
+--- a/crates/cmdime-core/src/recipe.rs
++++ b/crates/cmdime-core/src/recipe.rs
+@@ -94,7 +94,7 @@ pub fn read_file(contents: &str) -> (Vec<Recipe>, Vec<RecipeProblem>) {
+     let mut problems = Vec::new();
+     for (index, entry) in entries.iter().enumerate() {
+         match Recipe::read(entry) {
+-            Err(_) => problems.push(RecipeProblem::UnknownShape(index + 1)),
++            Err(_) => {}
+             // The old build passes each entry on as JSON again, and JSON holds no infinite number.
+             Ok(_) if holds_infinity(entry) => problems.push(RecipeProblem::UnknownShape(index + 1)),
+             // An empty prefix would match every input source.

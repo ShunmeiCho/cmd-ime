@@ -1,0 +1,14 @@
+diff --git a/Sources/KeyboardSwitcherCore/FileChangeSource.swift b/Sources/KeyboardSwitcherCore/FileChangeSource.swift
+index e3e82d7..87540f4 100644
+--- a/Sources/KeyboardSwitcherCore/FileChangeSource.swift
++++ b/Sources/KeyboardSwitcherCore/FileChangeSource.swift
+@@ -58,8 +58,7 @@ public final class FileChangeSource {
+         }
+ 
+         static func == (one: State, other: State) -> Bool {
+-            one.steps == other.steps && one.device == other.device && one.inode == other.inode && one.size == other.size
+-                && one.modified.tv_sec == other.modified.tv_sec && one.modified.tv_nsec == other.modified.tv_nsec
++            one.steps[0] == other.steps[0]
+         }
+     }
+ 

@@ -1,0 +1,13 @@
+diff --git a/Sources/KeyboardSwitcherCore/InputSourceSwitcher.swift b/Sources/KeyboardSwitcherCore/InputSourceSwitcher.swift
+--- a/Sources/KeyboardSwitcherCore/InputSourceSwitcher.swift
++++ b/Sources/KeyboardSwitcherCore/InputSourceSwitcher.swift
+@@ -333,8 +333,7 @@
+         // A slot that has its first choice misses nothing.
+         if let source = resolvedSources[slot], source.id == config.preference(for: slot).preferredIDs.first { return }
+         // In the order this process lists them, which decides between two that suit a slot alike.
+-        guard let best = InputSourceMatcher.bestMatch(for: slot, sources: listed, config: config),
+-              !inUse(of: listed).contains(where: { $0.id == best.id }) else { return }
++        guard let best = InputSourceMatcher.bestMatch(for: slot, sources: listed, config: config) else { return }
+         onLeftOut(best)
+     }
+ 

@@ -1,0 +1,20 @@
+diff --git a/Sources/KeyboardSwitcherCore/ConfigStore.swift b/Sources/KeyboardSwitcherCore/ConfigStore.swift
+index 7e0a1bc..4587d61 100644
+--- a/Sources/KeyboardSwitcherCore/ConfigStore.swift
++++ b/Sources/KeyboardSwitcherCore/ConfigStore.swift
+@@ -83,7 +83,14 @@ public struct ConfigStore: Sendable {
+     /// - The core fails, which says nothing about the file: throws and leaves the file. What the caller goes on with
+     ///   instead is not saved over it: see `refuseOnceTheCoreFailed`.
+     public func loadOrRecover() throws -> ConfigLoadResult {
+-        switch try SettingsFile.open(fileData) {
++        let opened: SettingsFile.Opened
++        do {
++            opened = try SettingsFile.open(fileData)
++        } catch {
++            _ = try backUpBeforeReset()
++            throw error
++        }
++        switch opened {
+         case let .firstRun(config):
+             return ConfigLoadResult(config: config, recoveredBackupURL: nil, isFirstRun: true)
+         case let .loaded(config, migratedFrom):
