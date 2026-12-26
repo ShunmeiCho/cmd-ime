@@ -8,6 +8,7 @@
 #   flicker  What Pinyin answers about its mode while somebody types, and shortly after.
 #   english  Pinyin begins in its English mode. In which mode is it after a switch away and back?
 #   back     A mode is remembered before a switch away and written back after the switch back. Is it the mode that is typed in?
+#   gone     Pinyin and Wubi have one layout number, and one of them is taken out of the list. What is the number worth then?
 
 Add-Type -TypeDefinition @'
 using System;
@@ -461,9 +462,69 @@ function Try-Back($app, $way) {
   "remembered $(Show $kept), $(if ($said) { "wrote it: $said" } elseif ($different) { 'did not write it' } else { 'nothing to write' }), types $typed; $($seen -join '; ')"
 }
 
+# ---- gone
+
+# One of the two is taken out of the list of the person, and Pinyin stays or comes back. Then the message goes to a window
+# that was there, Win and Space go to the same window, and the message to a new one. At the end Pinyin is called by its name,
+# as somebody does who picks it from the list of Windows, and the message is tried once more. "Exchanged" puts Wubi in the
+# place of Pinyin in one step, and then Pinyin back in the place of Wubi.
+function See-Number($app, $by) {
+  try {
+    $null = Send-To $app us
+    if ($by -eq 'Win and Space') { $null = Press-WinSpace { [Lab.Native]::LayoutOf($app.top) -eq $layouts.pinyin } } else { $null = Send-To $app pinyin }
+    # Letters come out of a layout and out of the English mode of Pinyin alike.
+    $types = Tell-Tip $app
+    if ($types -eq 'layout') { "letters, answers $(Show (Outside $app.top))$(if ($app.name -eq 'lab') { ", named $(Name-Of $app)" })" } else { $types }
+  } catch { "$_" }
+}
+
+function Set-Only($order) {
+  $said = Set-Tips $order
+  Pause-For 5000
+  if ("$said" -notlike "*$($tips[$order[-1]])*") { throw "the list is not as it was to be: $said" }
+}
+
+function Try-Gone($way) {
+  $app = $script:elsewhere
+  $null = Bring $app 'to begin with'
+  if ($way -like 'exchanged*') {
+    Set-Only @('pinyin')
+    Select-Tip $app pinyin
+    $null = Send-To $app us
+    if ($way -like '*messages all the while*') {
+      $change = Start-Process powershell -PassThru -WindowStyle Hidden -ArgumentList '-NoProfile', '-Command', ('$list = Get-WinUserLanguageList; $tips = ($list | Where-Object LanguageTag -like ''zh-Hans*'').InputMethodTips; $tips.Clear(); $tips.Add(''' + $tips.wubi + '''); Set-WinUserLanguageList $list -Force')
+      while (-not $change.HasExited) { Post-To $app pinyin; Pause-For 20 }
+      Pause-For 5000
+    } else {
+      Set-Only @('wubi')
+      if ($way -like '*Wubi used*') { $between = See-Number $app message }
+    }
+  } else {
+    Set-Only 'pinyin', 'wubi'
+    Select-Tip $app $(if ($way -like 'Pinyin last*') { 'pinyin' } else { 'wubi' })
+    if ($way -notlike '*still active') { $null = Send-To $app us }
+  }
+  Set-Only @('pinyin')
+  $left = [ordered]@{ layout = (Outside $app.top).layout; named = Name-Of $app }
+  $null = Bring $app 'after the change'
+  $message = See-Number $app message
+  $keys = See-Number $app 'Win and Space'
+  $script:document = Open-Any notepad
+  try { First-Key $script:document; $new = See-Number $script:document message } finally { Close-Any $script:document; $script:document = $null }
+  $null = Bring $app 'to call it'
+  $called = try { Call-Tip $app pinyin; Tell-Tip $app } catch { "$_" }
+  $again = See-Number $app message
+  Keep-Row ([ordered]@{
+    cell = $script:cell; step = 'result'; program = 'lab'; way = $script:way; between = $between; left = $left; message = $message; keys = $keys; new = $new; called = $called; again = $again
+    typed = "message $message, Win and Space $keys, new window $new, called $called, message again $again"
+  })
+  "$(if ($between) { "between $between, " })it was left with $($left.layout) $($left.named); $($script:rows[-1].typed)"
+}
+
 # ---- all of them
 
 $gap_ways = @{
+  gone = 'Pinyin last, Wubi goes', 'Wubi last, Wubi goes', 'Wubi last and still active, Wubi goes', 'exchanged and back', 'exchanged, Wubi used, and back', 'exchanged, messages all the while, and back'
   same = 'us, last pinyin', 'us, last wubi', 'on, last pinyin', 'on, last wubi', 'us, last pinyin, wubi elsewhere', 'us, last wubi, pinyin elsewhere',
     'new, last pinyin', 'new, last wubi'
   each = 'in front, to pinyin', 'in front, to us', 'behind, to pinyin', 'behind, to us'
@@ -549,6 +610,15 @@ function Measure-Gaps {
             foreach ($name in $hosts) { Measure-Ways $name $gap_ways.each $(if ($on) { 4 } else { 2 }) ${function:Try-Each} "$(if ($on) { 'every window' } else { 'all windows' }): " }
           }
         } finally { [Lab.Gaps]::SetEachWindow($false) }
+      }
+      'gone' {
+        Measure-It 'both of them' {
+          $null = Set-Tips 'pinyin', 'wubi'
+          for ($n = 1; $true; $n++) { try { return Learn-Tips } catch { if ($n -eq 6) { throw }; Pause-For 5000 } }
+        }
+        for ($round = 1; $round -le 3; $round++) {
+          foreach ($way in $gap_ways.gone) { $script:way = $way; Measure-It "$way, $round" { Try-Gone $way } }
+        }
       }
       'cut' { foreach ($name in $hosts) { Measure-Ways $name $gap_ways.cut $Rounds ${function:Try-Cut} } }
       'flicker' {

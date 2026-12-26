@@ -664,9 +664,7 @@ function Read-Time($line) { [DateTime]::Parse(($line -split ' ')[0], [cultureinf
 # What changes the input sources of the person, in a Windows PowerShell that has everything ready and waits for a sign.
 $changes = @{
   added = '$tips = ($list | Where-Object LanguageTag -like ''zh-Hans*'').InputMethodTips; $tips.Add(''' + $tips.wubi + ''')'
-  removed = '$list.RemoveAt([array]::IndexOf(@($list.LanguageTag), ''zh-Hans-CN''))'
-  exchanged = '$tips = ($list | Where-Object LanguageTag -like ''zh-Hans*'').InputMethodTips; $tips.Clear(); $tips.Add(''' + $tips.wubi + ''')'
-}
+  removed = '$list.RemoveAt([array]::IndexOf(@($list.LanguageTag), ''zh-Hans-CN''))'}
 $places = 'Control Panel\International\User Profile', 'Keyboard Layout\Preload', 'Software\Microsoft\CTF'
 $sign = [Threading.EventWaitHandle]::new($false, 'AutoReset', 'cmdime-change')
 function Start-Change($what) {
@@ -1274,9 +1272,9 @@ function Measure-Product {
         "noticed $took ms later; both keys switch"
       }
       $script:entered = Read-Sources "$Out/entered.json"
-      foreach ($what in 'added', 'removed', 'exchanged') {
+      foreach ($what in 'added', 'removed') {
         Measure-It "$what, no key" { Try-Changing $what }
-        $count = if ($Rounds -lt 5) { 2 } elseif ($what -eq 'exchanged') { $seldom } else { $Rounds }
+        $count = if ($Rounds -lt 5) { 2 } else { $Rounds }
         for ($round = 1; $round -le $count; $round++) {
           # Half of the times at once, and then later and later, but long before a new list can be there.
           $delay = [Math]::Max(0, $round - [Math]::Ceiling($count / 2)) * 30
