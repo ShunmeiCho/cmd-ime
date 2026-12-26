@@ -30,6 +30,10 @@ fn run(inputs: &Receiver<Input>, wake: Wake, timer: Wake, to_interface: &ToInter
     let mut worker = Worker::default();
     let mut out = Vec::new();
     loop {
+        // First what the others have found out: a list of the sources that waits here is newer than the one in force.
+        while let Ok(input) = inputs.try_recv() {
+            worker.handle(seconds(), input, &Screen, &mut out);
+        }
         while let Some(next) = hook::QUEUE.take() {
             let input = match next {
                 Next::Seen(seen, happened_at) => Input::Seen { seen, happened_at: happened_at as f64 / 1e6 },
@@ -37,23 +41,17 @@ fn run(inputs: &Receiver<Input>, wake: Wake, timer: Wake, to_interface: &ToInter
             };
             worker.handle(seconds(), input, &Screen, &mut out);
         }
-        // One at a time: a key that came meanwhile goes first.
-        let input = inputs.try_recv();
-        let has_more = input.is_ok();
-        if let Ok(input) = input {
-            worker.handle(seconds(), input, &Screen, &mut out);
-        }
         worker.tick(seconds(), &Screen, &mut out);
         out.drain(..).for_each(|output| carry_out(output, to_interface));
-        if !has_more {
-            wait(wake.0, timer.0, worker.next_tick());
-        }
+        // Whatever came meanwhile has woken it again.
+        wait(wake.0, timer.0, worker.next_tick());
     }
 }
 
 fn carry_out(output: Output, to_interface: &ToInterface) {
     match output {
         Output::Show { window, layout } => to_interface.send(News::Show { window, layout }),
+        Output::Hide => to_interface.send(News::Hide),
         Output::Plan(plan) => to_interface.send(News::Plan(plan)),
         Output::ListSources => to_interface.send(News::ListSources),
         Output::Answer { caller, is_done, text } => pipe::answer(caller, is_done, text),

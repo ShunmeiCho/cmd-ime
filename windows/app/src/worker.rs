@@ -64,6 +64,8 @@ pub enum Output {
         window: Window,
         layout: Layout,
     },
+    /// Another window came to the front since.
+    Hide,
     /// What is in force changed.
     Plan(Plan),
     /// List the input sources again: one may have been added meanwhile.
@@ -99,6 +101,8 @@ pub struct Worker {
     listing: Listing,
     plan: Plan,
     request: Option<Request>,
+    /// The window for which something was last shown.
+    shown: Option<Window>,
 }
 
 impl Default for Worker {
@@ -111,6 +115,7 @@ impl Default for Worker {
             listing: Err("not asked yet".into()),
             plan: Plan::default(),
             request: None,
+            shown: None,
         }
     }
 }
@@ -138,6 +143,11 @@ impl Worker {
                 // The notice of the window that is in front already may be late, and says nothing new.
                 if self.request.as_ref().is_some_and(|request| front != Some(request.window)) {
                     self.end("another window came to the front", out);
+                }
+                // This one was there already when it was shown, and has left since, whichever window is in front by now.
+                if self.shown.is_some() && front != self.shown {
+                    self.shown = None;
+                    out.push(Output::Hide);
                 }
             }
             Input::Switch { slot, caller } => self.command(now, &slot, caller, desktop, out),
@@ -251,7 +261,10 @@ impl Worker {
         }
         let name = layout.map_or("an unknown layout".into(), |layout| sources::name_of(layout, &self.listing));
         let is_shown = self.config.as_ref().is_some_and(|config| config.shows_indicator);
-        out.extend(layout.filter(|_| is_shown).map(|layout| Output::Show { window, layout }));
+        if let Some(layout) = layout.filter(|_| is_shown) {
+            self.shown = Some(window);
+            out.push(Output::Show { window, layout });
+        }
         out.extend(caller.map(|caller| Output::Answer { caller, is_done: has_arrived, text: name.clone() }));
         if !has_arrived {
             out.push(Output::Log(format!("switch to {target}: the window has {name}")));

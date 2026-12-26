@@ -203,6 +203,12 @@ impl Program {
         shown.collect()
     }
 
+    /// Whether it is still to be seen, as far as the worker says.
+    pub fn is_shown(&self) -> bool {
+        let last = self.outputs.iter().rev().find(|(_, output)| matches!(output, Output::Show { .. } | Output::Hide));
+        matches!(last, Some((_, Output::Show { .. })))
+    }
+
     pub fn answers(&self) -> Vec<(u64, bool, String)> {
         let answers = self.outputs.iter().filter_map(|(_, output)| match output {
             Output::Answer { caller, is_done, text } => Some((*caller, *is_done, text.clone())),

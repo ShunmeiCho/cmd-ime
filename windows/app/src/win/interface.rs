@@ -50,6 +50,7 @@ const LONG: Duration = Duration::from_millis(50);
 /// What the other threads have for this one.
 pub enum News {
     Show { window: Window, layout: Layout },
+    Hide,
     Plan(Plan),
     ListSources,
 }
@@ -208,6 +209,7 @@ impl Interface {
                         self.indicator.show(&sources::name_of(layout, &self.listing), window);
                     }
                 }
+                News::Hide => self.indicator.hide(),
                 News::Plan(plan) => self.plan = plan,
                 News::ListSources => self.list(),
             }

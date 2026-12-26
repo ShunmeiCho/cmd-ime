@@ -9,7 +9,7 @@ use windows::Win32::System::Registry::{
 use windows::Win32::System::Threading::{CreateEventW, WaitForSingleObject};
 use windows::core::{PCWSTR, PWSTR};
 
-use super::wide;
+use super::{close, wide};
 
 /// A text below HKEY_LOCAL_MACHINE.
 pub fn text(key: &str, value: &str) -> Option<String> {
@@ -66,13 +66,10 @@ impl Watch {
     /// The thread that makes it has to stay.
     pub fn new(key: &str) -> windows::core::Result<Watch> {
         let path = wide(key);
-        let mut opened = HKEY::default();
-        // SAFETY: the path ends in zero, and opened is valid for writes. Neither handle is ever closed.
-        let changed = unsafe {
-            RegOpenKeyExW(HKEY_CURRENT_USER, PCWSTR(path.as_ptr()), None, KEY_NOTIFY, &mut opened).ok()?;
-            CreateEventW(None, false, false, None)?
-        };
-        let watch = Watch { key: opened, changed };
+        // SAFETY: an event without a name and without a security descriptor.
+        let mut watch = Watch { key: HKEY::default(), changed: unsafe { CreateEventW(None, false, false, None) }? };
+        // SAFETY: the path ends in zero, and the key is valid for writes.
+        unsafe { RegOpenKeyExW(HKEY_CURRENT_USER, PCWSTR(path.as_ptr()), None, KEY_NOTIFY, &mut watch.key) }.ok()?;
         watch.ask()?;
         Ok(watch)
     }
@@ -93,5 +90,15 @@ impl Watch {
         let what = REG_NOTIFY_CHANGE_NAME | REG_NOTIFY_CHANGE_LAST_SET;
         // SAFETY: both handles stay open.
         unsafe { RegNotifyChangeKeyValue(self.key, true, what, Some(self.changed), true) }.ok()
+    }
+}
+
+impl Drop for Watch {
+    fn drop(&mut self) {
+        if !self.key.is_invalid() {
+            // SAFETY: nobody else has the key.
+            let _ = unsafe { RegCloseKey(self.key) };
+        }
+        close(self.changed);
     }
 }

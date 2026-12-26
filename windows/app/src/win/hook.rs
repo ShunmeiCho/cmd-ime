@@ -19,9 +19,10 @@ use windows::Win32::UI::WindowsAndMessaging::{
 
 use super::{Wake, desktop, micros};
 use crate::keys::{Key, LEFT_CTRL, RIGHT_CTRL};
-use crate::queue::{Queue, Seen};
+use crate::queue::{Pace, Queue, Seen};
 
 pub static QUEUE: Queue = Queue::new();
+static PACE: Pace = Pace::new();
 /// The keys the callback was called for.
 static KEYS: AtomicU64 = AtomicU64::new(0);
 static SEEN_AT: AtomicU64 = AtomicU64::new(0);
@@ -46,8 +47,8 @@ const LOOK_AT_CTRL: u32 = WM_APP + 2;
 #[cfg(feature = "stall")]
 const TAKE_AWAY: u32 = WM_APP + 3;
 
-/// A callback that took longer may have cost the hook, whatever the limit of this machine is.
-const SLOW: u64 = 200_000;
+/// How often this thread runs at the least while a Ctrl key is down, in milliseconds.
+const BEAT: u32 = 50;
 
 /// When the callback was last called, or the hook installed, in the milliseconds that Windows is running.
 pub fn last_seen() -> u64 {
@@ -159,6 +160,13 @@ fn tell_missed() {
     wake();
 }
 
+/// Wherever this thread comes to run. After a long pause with Ctrl down nobody knows what else was pressed.
+fn runs() {
+    if PACE.runs(micros()) && CTRL.load(Ordering::Relaxed) != 0 {
+        missed();
+    }
+}
+
 fn wake() {
     Wake(HANDLE(WAKE.load(Ordering::Relaxed) as *mut _)).up();
 }
@@ -192,17 +200,18 @@ fn happened_at(message_time: u32) -> u64 {
 unsafe extern "system" fn on_key(code: i32, what: WPARAM, about: LPARAM) -> LRESULT {
     let began = micros();
     let is_key = code == HC_ACTION as i32;
+    runs();
     if is_key {
         // SAFETY: with this code the parameter points to the event for as long as the callback runs.
         let event = unsafe { &*(about.0 as *const KBDLLHOOKSTRUCT) };
         #[cfg(feature = "stall")]
         stall::sleep();
-        let (number, is_down) = (event.vkCode as u16, !event.flags.contains(LLKHF_UP));
-        QUEUE.put_key(number, is_down, happened_at(event.time));
+        let (key, is_down) = (Key::of(event.vkCode as u16), !event.flags.contains(LLKHF_UP));
+        QUEUE.put(Seen::Key { key, is_down }, happened_at(event.time));
         wake();
         KEYS.fetch_add(1, Ordering::Relaxed);
         seen_now();
-        if let Key::Modifier(code @ (LEFT_CTRL | RIGHT_CTRL)) = Key::of(number) {
+        if let Key::Modifier(code @ (LEFT_CTRL | RIGHT_CTRL)) = key {
             let before = CTRL.load(Ordering::Relaxed);
             let after = if is_down { before | bit(code) } else { before & !bit(code) };
             if after != before {
@@ -215,10 +224,9 @@ unsafe extern "system" fn on_key(code: i32, what: WPARAM, about: LPARAM) -> LRES
     let answer = unsafe { CallNextHookEx(None, code, what, about) };
     if is_key {
         // With the hooks of other programs behind this one: Windows counts them too.
-        let took = micros() - began;
-        TIMES.note(took);
-        if took > SLOW {
-            // At once, before the next key: Windows may have left this hook out of some that came meanwhile.
+        TIMES.note(micros() - began);
+        if PACE.runs(micros()) {
+            // So long a callback may have cost keys, and the hook itself, whatever the limit of this machine is.
             tell_missed();
             install_again();
         }
@@ -227,6 +235,7 @@ unsafe extern "system" fn on_key(code: i32, what: WPARAM, about: LPARAM) -> LRES
 }
 
 unsafe extern "system" fn on_pointer(code: i32, what: WPARAM, about: LPARAM) -> LRESULT {
+    runs();
     if code == HC_ACTION as i32 {
         let seen = match what.0 as u32 {
             WM_LBUTTONDOWN | WM_RBUTTONDOWN | WM_MBUTTONDOWN | WM_XBUTTONDOWN => Some(Seen::Click),
@@ -260,6 +269,8 @@ struct Hooks {
     module: HINSTANCE,
     keyboard: Option<HHOOK>,
     mouse: Option<HHOOK>,
+    /// The timer that makes this thread run while Ctrl is down.
+    beat: Option<usize>,
     failures: u32,
 }
 
@@ -272,10 +283,11 @@ fn run(module: HINSTANCE) {
         let _ = PeekMessageW(&mut message, None, 0, 0, PM_NOREMOVE);
         THREAD.store(GetCurrentThreadId(), Ordering::Relaxed);
     }
-    let mut hooks = Hooks { module, keyboard: None, mouse: None, failures: 0 };
+    let mut hooks = Hooks { module, keyboard: None, mouse: None, beat: None, failures: 0 };
     hooks.install();
     // SAFETY: message is valid for writes. The hooks are called while this waits.
     while unsafe { GetMessageW(&mut message, None, 0, 0) }.0 > 0 {
+        runs();
         match message.message {
             MOUSE => hooks.follow_ctrl(),
             LOOK_AT_CTRL => hooks.look_at_ctrl(),
@@ -291,6 +303,7 @@ fn run(module: HINSTANCE) {
             // The program goes on as if it still had the hook, as it does when Windows takes it away.
             #[cfg(feature = "stall")]
             TAKE_AWAY => _ = remove(&mut hooks.keyboard.clone()),
+            WM_TIMER if hooks.beat == Some(message.wParam.0) => {}
             WM_TIMER => {
                 // SAFETY: the number of the timer is the one the message came with.
                 let _ = unsafe { KillTimer(None, message.wParam.0) };
@@ -335,11 +348,20 @@ impl Hooks {
         self.follow_ctrl();
     }
 
-    /// Clicks are only looked at while Ctrl is down.
+    /// Clicks are only looked at while Ctrl is down, and so are pauses of this thread.
     fn follow_ctrl(&mut self) {
         if CTRL.load(Ordering::Relaxed) == 0 {
             remove(&mut self.mouse);
-        } else if self.mouse.is_none() {
+            // SAFETY: a timer of this thread.
+            self.beat.take().map(|beat| unsafe { KillTimer(None, beat) });
+            return;
+        }
+        if self.beat.is_none() {
+            // SAFETY: a timer of the thread, without a window and without a callback.
+            let beat = unsafe { SetTimer(None, 0, BEAT, None) };
+            self.beat = (beat != 0).then_some(beat);
+        }
+        if self.mouse.is_none() {
             let hook = self.set(WH_MOUSE_LL, Some(on_pointer));
             MOUSE_ERROR.store(hook.as_ref().err().map_or(0, |error| error.code().0), Ordering::Relaxed);
             if hook.is_err() {

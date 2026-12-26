@@ -29,8 +29,6 @@ pub struct Queue {
     written: AtomicUsize,
     read: AtomicUsize,
     has_missed: AtomicBool,
-    /// Which keys are down, one bit for each number a key has in Windows. For the hook thread alone.
-    down: [AtomicU64; 4],
 }
 
 impl Queue {
@@ -41,22 +39,7 @@ impl Queue {
             written: AtomicUsize::new(0),
             read: AtomicUsize::new(0),
             has_missed: AtomicBool::new(false),
-            down: [const { AtomicU64::new(0) }; 4],
         }
-    }
-
-    /// A key by its number in Windows, which goes no further than this. Windows leaves the hook out while its callback or
-    /// its thread is late, and says nothing. A release whose press never came shows it: that key may have gone down
-    /// together with a Ctrl key that is still held.
-    pub fn put_key(&self, virtual_key: u16, is_down: bool, happened_at: u64) {
-        let place = &self.down[usize::from(virtual_key / 64) % 4];
-        let bit = 1 << (virtual_key % 64);
-        let before = place.load(Ordering::Relaxed);
-        place.store(if is_down { before | bit } else { before & !bit }, Ordering::Relaxed);
-        if !is_down && before & bit == 0 {
-            self.miss();
-        }
-        self.put(Seen::Key { key: Key::of(virtual_key), is_down }, happened_at);
     }
 
     /// Without room it is dropped, and counts as missed.
@@ -88,6 +71,27 @@ impl Queue {
         let place = self.places[read % PLACES].load(Ordering::Relaxed);
         self.read.store(read.wrapping_add(1), Ordering::Release);
         Some(Next::Seen(unpacked(place as u8), place >> 8))
+    }
+}
+
+/// Windows waits 300 ms for a hook whose thread does not run, then leaves it out and tells nobody.
+const LATE: u64 = 200_000;
+
+/// When the hook thread last ran, in microseconds. It is made to run often while a Ctrl key is down, so a long pause then
+/// means that another key may have gone by unseen.
+pub struct Pace(AtomicU64);
+
+impl Pace {
+    #[expect(clippy::new_without_default, reason = "it is made once, as a static")]
+    pub const fn new() -> Pace {
+        Pace(AtomicU64::new(0))
+    }
+
+    /// The thread runs now. Whether it had not for so long that Windows may have left its hooks out.
+    pub fn runs(&self, now: u64) -> bool {
+        let before = self.0.load(Ordering::Relaxed);
+        self.0.store(now, Ordering::Relaxed);
+        now.saturating_sub(before) > LATE
     }
 }
 

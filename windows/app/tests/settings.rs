@@ -1,7 +1,9 @@
 mod common;
 
+use cmdime_core::gesture::Arbiter;
 use common::*;
 use serde_json::{Value, json};
+use winime::keys::{Key, Keyboard};
 use winime::shared;
 use winime::sources::{PINYIN, US};
 use winime::worker::{Input, Output};
@@ -135,14 +137,52 @@ fn a_binding_that_is_refused_for_what_it_does_still_has_its_key() {
 
 #[test]
 fn a_binding_the_core_never_finds_leaves_its_key_to_the_next_one() {
-    let file = settings_of(|file| {
-        let mut double = file["bindings"][1].clone();
-        double["trigger"]["gesture"] = "doubleTap".into();
-        file["bindings"].as_array_mut().unwrap().insert(0, double);
-    });
-    let mut program = Program::with(&file, Ok(sources()));
-    program.tap(RIGHT_CTRL).wait(1.0);
-    assert_eq!((program.asked().len(), program.problems().len()), (1, 1));
+    for gesture in ["tap", "doubleTap"] {
+        let file = settings_of(|file| {
+            let mut wrong = file["bindings"][1].clone();
+            wrong["trigger"]["keyName"] = "left-control".into();
+            wrong["trigger"]["gesture"] = gesture.into();
+            file["bindings"].as_array_mut().unwrap().insert(0, wrong);
+        });
+        assert_eq!(by_the_core(&file, 1), ["chinese"]);
+        let mut program = Program::with(&file, Ok(sources()));
+        program.tap(RIGHT_CTRL).wait(1.0);
+        assert_eq!((program.asked(), program.problems().len()), (vec![(NOTEPAD, CHINESE)], 1), "{gesture}");
+    }
+}
+
+/// The slots the core switches to when right Ctrl is tapped so many times, 60 ms apart.
+fn by_the_core(file: &str, taps: usize) -> Vec<String> {
+    let (config, _) = shared::read(file.as_bytes()).unwrap();
+    let mut arbiter = Arbiter::new(config.bindings.clone());
+    let mut keyboard = Keyboard::default();
+    let moves = (0..2 * taps).map(|step| (step % 2 == 0, 1.0 + 0.06 * step as f64));
+    let events = moves.map(|(is_down, at)| keyboard.event(Key::of(RIGHT_CTRL), is_down, at, at).unwrap());
+    let fired = events.flat_map(|event| arbiter.handle(&event).fired().collect::<Vec<_>>());
+    fired.map(|fired| config.bindings[fired.binding].action.role.clone().unwrap().0).collect()
+}
+
+#[test]
+fn a_key_with_a_double_tap_does_nothing_at_all() {
+    for place in [0, 2] {
+        let file = settings_of(|file| {
+            let mut double = file["bindings"][1].clone();
+            double["trigger"]["gesture"] = "doubleTap".into();
+            double["action"]["role"] = "english".into();
+            file["bindings"].as_array_mut().unwrap().insert(place, double);
+        });
+        assert_eq!(by_the_core(&file, 2), ["english"], "it waits for the second tap");
+        let mut program = Program::with(&file, Ok(sources()));
+        program.tap(RIGHT_CTRL).wait(0.06).tap(RIGHT_CTRL).wait(1.0);
+        assert_eq!(program.asked(), []);
+        let problems = program.problems().join("\n");
+        assert!(
+            problems.contains("no double tap") && problems.contains("wants a double tap of this key"),
+            "{problems}"
+        );
+        program.tap(LEFT_CTRL).wait(1.0);
+        assert_eq!(program.asked(), [(NOTEPAD, ENGLISH)], "the other key goes on");
+    }
 }
 
 #[test]

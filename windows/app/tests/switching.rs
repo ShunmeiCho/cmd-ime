@@ -71,10 +71,26 @@ fn a_window_that_was_in_front_only_for_a_moment_ends_it_too() {
 }
 
 #[test]
+fn a_window_that_was_left_is_no_longer_spoken_of() {
+    let mut program = Program::new();
+    program.windows_take(Some(0.1)).tap(RIGHT_CTRL).wait(0.1);
+    assert!(program.is_shown());
+    // It was left and came back before that, and the notices come only now.
+    program.send(Input::Front(Some(EDITOR)));
+    assert!(!program.is_shown());
+    program.send(Input::Front(Some(NOTEPAD))).wait(5.0);
+    assert!(!program.is_shown());
+    program.tap(LEFT_CTRL).wait(1.0).send(Input::Front(None));
+    assert!(!program.is_shown(), "no window at all is another one, too");
+}
+
+#[test]
 fn a_late_notice_of_the_window_in_front_changes_nothing() {
     let mut program = Program::new();
     program.windows_take(Some(0.5)).tap(RIGHT_CTRL).send(Input::Front(Some(NOTEPAD))).wait(5.0);
     assert_eq!(program.shown(), [(560, CHINESE)]);
+    program.send(Input::Front(Some(NOTEPAD)));
+    assert!(program.is_shown());
 }
 
 #[test]

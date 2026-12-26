@@ -34,22 +34,31 @@ pub struct Checked {
 pub fn check(config: &Config) -> Checked {
     let mut checked = Checked::default();
     let unread = &config.kept.bindings.0;
-    let mut taken: Vec<(i64, usize)> = Vec::new();
-    for (index, binding) in config.bindings.iter().enumerate().filter(|(_, binding)| binding.enabled) {
-        let number = index + 1 + unread.iter().filter(|entry| entry.after <= index).count();
-        let key = binding.trigger.key_code;
-        let reason = refusal_of_trigger(&binding.trigger).or_else(|| {
-            // The core carries out the first one and says nothing, whatever that one does.
-            let earlier = taken.iter().find(|(known, _)| *known == key).map(|(_, number)| *number);
-            taken.push((key, number));
-            let taken = earlier.map(|earlier| format!("binding {earlier} already has this key"));
-            taken.or_else(|| refusal_of_action(&binding.action))
+    let number_of = |index: usize| index + 1 + unread.iter().filter(|entry| entry.after <= index).count();
+    let enabled: Vec<(usize, &Binding)> =
+        config.bindings.iter().enumerate().filter(|(_, binding)| binding.enabled).collect();
+    for (index, Binding { trigger, action, .. }) in &enabled {
+        let number = number_of(*index);
+        // Those the core finds as well when this key is tapped, once or twice.
+        let same_key = enabled.iter().filter(|(other, it)| {
+            other != index && it.trigger.key_code == trigger.key_code && refusal_of_key(&it.trigger).is_none()
         });
+        let double = same_key.clone().find(|(_, other)| other.trigger.gesture == Gesture::DoubleTap);
+        let earlier = same_key.clone().find(|(other, _)| other < index);
+        let reason = refusal_of_key(trigger)
+            .or_else(|| (trigger.gesture == Gesture::DoubleTap).then(|| format!("{ONLY}, and no double tap")))
+            // A tap may be the first half of it. The core waits for the second one, and this version does not.
+            .or_else(|| {
+                double.map(|(double, _)| format!("binding {} wants a double tap of this key", number_of(*double)))
+            })
+            // The core carries out the first one and says nothing, whatever that one does.
+            .or_else(|| earlier.map(|(earlier, _)| format!("binding {} already has this key", number_of(*earlier))))
+            .or_else(|| refusal_of_action(action));
         match reason {
             Some(reason) => {
-                checked.refused.push(format!("binding {number} ({}): {reason}", trigger_name(&binding.trigger)));
+                checked.refused.push(format!("binding {number} ({}): {reason}", trigger_name(trigger)));
             }
-            None => checked.usable.push(index),
+            None => checked.usable.push(*index),
         }
     }
     for (place, entry) in unread.iter().enumerate() {
@@ -63,9 +72,10 @@ pub fn check(config: &Config) -> Checked {
     checked
 }
 
-/// Why this version does not take what the core would.
-fn refusal_of_trigger(trigger: &KeyTrigger) -> Option<String> {
-    const ONLY: &str = "this version takes a single tap of the left or the right Ctrl key";
+const ONLY: &str = "this version takes a single tap of the left or the right Ctrl key";
+
+/// Why this version does not take a key that the core would, or why the core does not find it.
+fn refusal_of_key(trigger: &KeyTrigger) -> Option<String> {
     if trigger.kind != TriggerKind::OneShotModifier || !trigger.modifiers.is_empty() {
         return Some(format!("{ONLY}, and no keys pressed together"));
     }
@@ -77,9 +87,6 @@ fn refusal_of_trigger(trigger: &KeyTrigger) -> Option<String> {
             _ => "",
         };
         return Some(format!("{ONLY}{why}"));
-    }
-    if trigger.gesture != Gesture::Tap {
-        return Some(format!("{ONLY}, and no double tap"));
     }
     // The core goes by the code and the name and carries out nothing when they differ.
     let named = shortcut::one_shot_for(trigger.key_code).map(|known| known.key_name).unwrap_or_default();

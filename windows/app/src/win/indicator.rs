@@ -91,6 +91,10 @@ impl Indicator {
         }
     }
 
+    pub fn hide(&self) {
+        hide(self.window);
+    }
+
     /// Low in the middle of the screen that has this window.
     pub fn show(&mut self, text_shown: &str, beside: Window) {
         self.said = Some((beside, text_shown.into()));

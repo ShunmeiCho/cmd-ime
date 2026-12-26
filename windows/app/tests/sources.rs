@@ -148,10 +148,51 @@ fn a_hook_that_misses_keys_is_dead() {
 }
 
 #[test]
-fn a_hook_that_misses_only_the_release_is_dead() {
+fn a_hook_that_misses_only_the_release_is_found_at_the_next_key() {
     let mut watchdog = Watchdog::default();
-    assert!(!watchdog.look(1.2, 1_000, 1_060));
-    assert!(watchdog.look(2.3, 1_000, 1_060));
+    for now in [1.2, 2.3, 3600.0] {
+        assert!(!watchdog.look(now, 1_000, 1_100), "nothing was pressed since");
+    }
+    assert!(!watchdog.look(3600.3, 1_000, 3_600_100));
+    assert!(watchdog.look(3601.4, 1_000, 3_600_100));
+}
+
+#[test]
+fn a_hook_that_sees_keys_is_alive_however_far_the_two_are_apart() {
+    for apart in [64, 1_000] {
+        let mut watchdog = Watchdog::default();
+        for key in 0..40 {
+            let at = 1_000 + key * 250;
+            assert!(!watchdog.look((at + apart + 10) as f64 / 1e3, at, at + apart), "{apart} ms");
+        }
+    }
+    let mut watchdog = Watchdog::default();
+    for now in [1.1, 2.0, 3.0] {
+        assert!(!watchdog.look(now, 1_000, 1_064), "and nobody types any more");
+    }
+}
+
+#[test]
+fn a_dead_hook_is_found_a_second_and_a_half_after_the_first_key_it_missed() {
+    // The hook saw its last key at 10.0 seconds. The interface looks every 250 ms.
+    let found_after = |missed: &[u64], first_look: u64| {
+        let mut watchdog = Watchdog::default();
+        let mut looks = (0..60).map(|look| 10_000 + first_look + look * 250);
+        let found = looks.find(|now| {
+            let observer = missed.iter().copied().filter(|at| at <= now).max().unwrap_or(10_000);
+            watchdog.look(*now as f64 / 1e3, 10_000, observer)
+        });
+        found.map(|now| now - missed[0])
+    };
+    for first_look in [0, 1, 90, 249] {
+        for gap in [60, 250, 1_100] {
+            let typed: Vec<u64> = (0..40).map(|key| 10_201 + key * gap).collect();
+            let after = found_after(&typed, first_look).unwrap();
+            assert!((1_000..=1_500).contains(&after), "{after} ms, a key every {gap} ms");
+        }
+        assert!(found_after(&[10_201], first_look).is_some_and(|after| after <= 1_500), "a single key is enough");
+        assert_eq!(found_after(&[10_200], first_look), None, "it may be the one that the hook saw");
+    }
 }
 
 #[test]

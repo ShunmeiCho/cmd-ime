@@ -4,7 +4,7 @@ use cmdime_core::gesture::{EventKind, flags, modifier_key};
 use cmdime_core::shortcut::ONE_SHOT_NAMES;
 use common::*;
 use winime::keys::{Key, Keyboard, MODIFIER_KEYS, code_of, name_of, virtual_key_of};
-use winime::queue::{Next, Queue, Seen};
+use winime::queue::{Next, Pace, Queue, Seen};
 use winime::worker::Input;
 
 #[test]
@@ -173,6 +173,27 @@ fn a_release_that_nobody_saw_costs_one_tap_at_most() {
 }
 
 #[test]
+fn nothing_is_left_of_the_keys_that_a_dead_hook_missed() {
+    // What it still saw of them, and what is held when the new one is installed.
+    let (ctrl, letter) = ((RIGHT_CTRL, true), (LETTER, true));
+    for seen in [&[][..], &[ctrl], &[letter], &[ctrl, letter], &[(LEFT_SHIFT, true), ctrl]] {
+        for held in [&[][..], &[RIGHT_CTRL], &[LEFT_SHIFT, RIGHT_CTRL]] {
+            let mut program = Program::new();
+            seen.iter()
+                .for_each(|(key, is_down)| _ = if *is_down { program.press(*key) } else { program.release(*key) });
+            program.wait(3.0);
+            assert_eq!(program.asked(), [], "{seen:x?}: a hook that is gone brings nothing");
+            program.hold(held);
+            program.send(Input::Missed).wait(0.5);
+            held.iter().for_each(|key| _ = program.release(*key));
+            assert_eq!(program.wait(1.0).asked(), [], "{seen:x?}, {held:x?}: half of it was missed");
+            program.tap(RIGHT_CTRL).wait(1.0);
+            assert_eq!(program.asked(), [(NOTEPAD, CHINESE)], "{seen:x?}, {held:x?}");
+        }
+    }
+}
+
+#[test]
 fn a_modifier_that_is_really_held_stays_held() {
     let shift = |program: &mut Program| {
         program.press(LEFT_SHIFT).wait(0.1).tap(RIGHT_CTRL).wait(0.2).tap(RIGHT_CTRL).wait(0.1).release(LEFT_SHIFT);
@@ -250,28 +271,42 @@ fn a_tap_that_waits_when_something_was_missed_does_not_count() {
 }
 
 #[test]
-fn a_key_pressed_while_windows_left_the_hook_out_makes_no_tap() {
-    let taps = |moves: &[(u16, bool)]| {
-        let queue = Queue::new();
+fn a_hook_thread_that_stood_still_with_ctrl_down_makes_no_tap() {
+    // When the thread of the hook runs, in milliseconds, and what key it is called for then, as in hook.rs. The timer
+    // calls it for none. In between Windows leaves the hook out, and nobody hears of the keys.
+    let taps = |runs: &[(u64, Option<(u16, bool)>)]| {
+        let (queue, pace) = (Queue::new(), Pace::new());
         let mut program = Program::new();
-        for (index, (virtual_key, is_down)) in moves.iter().enumerate() {
-            if *virtual_key == RIGHT_CTRL {
-                program.hold(if *is_down { &[RIGHT_CTRL] } else { &[] });
+        let (mut is_held, mut last) = (false, 0);
+        for (at, called_for) in runs {
+            program.wait((at - last) as f64 / 1000.0);
+            last = *at;
+            if pace.runs(1_000_000 + at * 1000) && is_held {
+                queue.miss();
             }
-            queue.put_key(*virtual_key, *is_down, 1_000_000 + index as u64 * 60_000);
+            if let Some((virtual_key, is_down)) = called_for {
+                is_held = if *virtual_key == RIGHT_CTRL { *is_down } else { is_held };
+                program.hold(if is_held { &[RIGHT_CTRL] } else { &[] });
+                queue.put(key(*virtual_key, *is_down), 1_000_000 + at * 1000);
+            }
             drain(&queue, &mut program);
-            program.wait(0.06);
         }
         program.wait(1.0).asked().len()
     };
-    let (ctrl, no_ctrl) = ((RIGHT_CTRL, true), (RIGHT_CTRL, false));
-    assert_eq!(taps(&[ctrl, no_ctrl]), 1);
-    assert_eq!(taps(&[(LETTER, true), ctrl, (LETTER, false), no_ctrl]), 1, "a letter from before");
-    assert_eq!(taps(&[ctrl, (LETTER, false), no_ctrl]), 0, "nobody saw it go down, so it did so meanwhile");
-    assert_eq!(taps(&[(LETTER, true), (LETTER, false), ctrl, (LETTER, false), no_ctrl]), 0, "nor the second time");
-    assert_eq!(taps(&[(0x83, true), ctrl, (LETTER, false), no_ctrl]), 0, "another key that is down is another key");
-    assert_eq!(taps(&[ctrl, (LETTER, false), no_ctrl, ctrl, no_ctrl]), 1, "the next one counts again");
-    assert_eq!(taps(&[ctrl, (LETTER, true), (LETTER, false), no_ctrl, ctrl, no_ctrl]), 1, "nothing was missed here");
+    let (down, up, c_up) = (Some((RIGHT_CTRL, true)), Some((RIGHT_CTRL, false)), Some((LETTER, false)));
+    let well: Vec<_> = [(500, down)].into_iter().chain((1..8).map(|beat| (500 + beat * 50, None))).collect();
+    assert_eq!(
+        taps(&[&well[..], &[(900, up)]].concat()),
+        1,
+        "nothing else was pressed, and the thread ran all the time"
+    );
+    assert_eq!(taps(&[(500, down), (700, up)]), 1, "so short a pause costs no key");
+    // C goes down after 60 ms. Windows gives up at 360, and at 370 the thread runs again.
+    assert_eq!(taps(&[(500, down), (870, None), (900, c_up), (960, up)]), 0, "C is let go first");
+    assert_eq!(taps(&[(500, down), (870, None), (900, up), (960, c_up)]), 0, "Ctrl is let go first");
+    assert_eq!(taps(&[(500, down), (900, up), (960, c_up)]), 0, "its release is the first thing that is seen");
+    assert_eq!(taps(&[(500, down), (900, up), (2000, down), (2060, up)]), 1, "the next one counts again");
+    assert_eq!(taps(&[(500, Some((LETTER, true))), (2000, down), (2060, c_up), (2100, up)]), 1, "a letter from before");
 }
 
 #[test]
