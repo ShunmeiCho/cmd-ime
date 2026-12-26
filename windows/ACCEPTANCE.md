@@ -158,6 +158,17 @@ By scripts, with keys that are sent, on Windows Server 2025, run 51983740023, an
 | The same, planned alike and in fact 0.2 to 159 ms after it, Pinyin removed; 30 tries | it selects Pinyin while that is still there, or does nothing; Pinyin does not come back | 5 times Pinyin, before Windows took it away; 18 times nothing, because its layout was unloaded; 7 times nothing, because the key was off already |
 | The same, planned for 0, 60, 90, 120, 150 and 200 ms and in fact 0.3 to 206 ms after it, Wubi in the place of Pinyin in one step; 36 tries | as with Pinyin removed | 24 times Pinyin; 5 times nothing, because the layout was unloaded; 6 times nothing, because the key was off already; once it cannot be told, because Windows lost some of the letters; the program had the new list after 1.07 to 1.63 s; run 51983759295. The start in the US keyboard was not yet proved by typing in these |
 
+One machine each, tried before the three and not in place of them. The rules for a kept Ctrl key and for the lost hook are in all of these, but what they are for was not made to happen here:
+
+| What | Run and commit | Came to |
+|---|---|---|
+| The program in every window, two rounds | 52001023838, `c37a95c` | 257 of 257 right; without the program 6 of 6 stayed; the hook was installed again 1.28 to 1.61 s after the first missed key, 4 times; everything was as before at the end |
+| Exchanged in one step, letters 80 ms after the release | 52001052134, `c37a95c` | **failed**: 9 of 15 tries can be told, and none of these went wrong; in 6, all planned for 150 or 200 ms, only the space was left |
+| Exchanged in one step, letters 10 ms after the release of a tap planned for 150 or 200 ms, and 80 ms after the others | 52002912621, `da76b49` | 12 of 12 can be told: 6 times Pinyin, 4 times nothing because the key was off already, 2 times nothing because the layout was unloaded |
+| The same | 52004377036, `c9171b8` | 12 of 12 can be told: 9 times Pinyin, once nothing because the key was off already, 2 times nothing because the layout was unloaded |
+
+The two that passed ran on machines that loaded the layouts again more slowly than the one that failed, so they do not show that the shorter time keeps the letters on every machine.
+
 How the exchange in one step is tried from now on: on each machine until twelve tries can be told, two for each of the six planned moments, and fifteen tries at most. Every start is proved by typing. A try whose letters are not all there is listed by itself: it is no success, and by itself no proof of a wrong switch. One that went wrong is not made up for by another. A machine with fewer than twelve, or whose input sources were not put back, fails.
 
 ## The decision about the scope, word for word

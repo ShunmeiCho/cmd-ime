@@ -172,7 +172,7 @@ The removal itself has not been seen. How late and how often a hook may be is wr
 
 The Linux tests put a pretended desktop and a clock in place of Windows and use the real core. A test counts only if it fails when the line it guards is broken.
 
-The numbers from the cloud desktop in this document are of the program as it was in commit `ff75e1f` or before. The rules for a Ctrl key that is kept for a part of the hold, and the watch right before an elevated window, are newer and were tried on Linux only. Three machines run everything again when the core has its field for Windows.
+The numbers from the cloud desktop in this document are of the program as it was in commit `ff75e1f` or before. The rules for a Ctrl key that is kept for a part of the hold, and the watch right before an elevated window, are newer, and what they are for was tried on Linux only; one machine ran the rest with them, which is in the acceptance list. Three machines run everything again when the core has its field for Windows.
 
 ## Open
 
