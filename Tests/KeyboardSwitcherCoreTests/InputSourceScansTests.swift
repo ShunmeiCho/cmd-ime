@@ -42,13 +42,15 @@ final class InputSourceScansTests: XCTestCase {
     private var waits: [Duration] = []
     private var waiting: [CheckedContinuation<Void, Never>] = []
     private var outcomes: [InputSourceScans.Outcome] = []
-    private var notice: String?
+    /// What the settings window shows of the scans. The user can take it down.
+    private var window = SettingsNotices()
+    private var notice: String? { window.failure(.sourceScan) }
     private var listener: EventTapMonitor?
     private lazy var switcher = InputSourceSwitcher(config: .default, inputSources: listed, postKana: nil)
     private lazy var scans: InputSourceScans = {
         let scans = InputSourceScans(for: switcher, pause: { [unowned self] in await hold($0) }, scan: { [unowned self] in try await scan() })
         scans.onScan = { [unowned self] in outcomes.append($0) }
-        scans.onNotice = { [unowned self] in notice = $0 }
+        scans.onNotice = { [unowned self] in window.sourcesScanned($0) }
         return scans
     }()
 
@@ -426,15 +428,103 @@ final class InputSourceScansTests: XCTestCase {
     }
     #endif
 
+    // MARK: - What is still said once a scan has worked
+
+    private static let failure = "Input source refresh failed: The input-source scanner exited with status 7."
+
+    /// A press that goes to the other one, and says why.
+    private func pressMissesKotoeri(line: UInt = #line) throws {
+        XCTAssertEqual(try pressJapanese(), other, line: line)
+        XCTAssertTrue(notice?.hasPrefix("Hiragana was not used") == true, "the user is told: \(notice ?? "nothing")", line: line)
+    }
+
+    func testASourceIsNotSaidToBeMissingOnceAScanHasFoundIt() throws {
+        try pauseWithKotoeriGone()
+        let earlier = try resume(), later = request()
+        try pressMissesKotoeri()
+        try end(earlier, finding: with)
+        XCTAssertNil(notice, "it has been found")
+        XCTAssertEqual(try pressJapanese(), kana)
+        XCTAssertNil(notice)
+        try end(later, finding: with)
+        XCTAssertEqual(try pressJapanese(), kana)
+        XCTAssertNil(notice)
+    }
+
+    /// The later one may still see it, so the user has to know.
+    func testASourceIsStillSaidToBeMissingWhenOnlyTheEarlierScanIsBackWithoutIt() throws {
+        try pauseWithKotoeriGone()
+        let earlier = try resume(), later = request()
+        try end(earlier, finding: without)
+        try pressMissesKotoeri()
+        try end(later, finding: with)
+        XCTAssertNil(notice)
+        XCTAssertEqual(try pressJapanese(), kana)
+    }
+
+    private enum After: CaseIterable { case itFailed, itIsTriedAgain, anotherIsAskedFor }
+
+    /// The later one has failed. That is still so when the earlier one finds the source, and is no reason for another try.
+    func testOnlyTheLaterFailureIsLeftOnceTheEarlierScanHasFoundTheSource() throws {
+        for after in After.allCases {
+            try pauseWithKotoeriGone()
+            let earlier = try resume()
+            try end(request(), finding: nil)
+            XCTAssertEqual(notice, Self.failure)
+            let last = after == .itFailed ? nil : after == .itIsTriedAgain ? afterTheWaits() : request()
+            let tries = waits
+            try pressMissesKotoeri()
+            try end(earlier, finding: with)
+            XCTAssertEqual(notice, Self.failure, "\(after)")
+            XCTAssertEqual(try pressJapanese(), kana, "\(after)")
+            XCTAssertEqual(notice, Self.failure, "\(after)")
+            XCTAssertEqual(waits, tries, "\(after)")
+
+            try end(last ?? afterTheWaits(), finding: with)
+            XCTAssertNil(notice, "\(after)")
+            XCTAssertEqual(try pressJapanese(), kana, "\(after)")
+            XCTAssertNil(afterTheWaits(), "\(after)")
+            listener?.stop()
+        }
+    }
+
+    func testAFailureTheUserTookDownStaysDownWhenAnEarlierScanWorks() throws {
+        try pauseWithKotoeriGone()
+        let earlier = try resume()
+        try end(request(), finding: nil)
+        window.dismissFailure(.sourceScan)
+        try end(earlier, finding: with)
+        XCTAssertNil(notice)
+        try end(afterTheWaits(), finding: nil)
+        XCTAssertEqual(notice, Self.failure, "it has failed again")
+    }
+
+    /// With the last one on its way. What failed without a word goes on being held back for that one.
+    func testAFailureIsOverOnceALaterScanHasWorked() throws {
+        try pauseWithKotoeriGone()
+        try end(resume(), finding: nil)
+        let next = request(), last = request()
+        XCTAssertEqual(notice, Self.failure)
+        try end(next, finding: with)
+        XCTAssertNil(notice)
+        XCTAssertEqual(try pressJapanese(), kana)
+
+        let more = request()
+        try end(last, finding: nil)
+        XCTAssertNil(notice)
+        try end(more, finding: nil)
+        XCTAssertEqual(notice, Self.failure)
+    }
+
     // MARK: - A request that is cancelled
 
     /// Asks for a scan, and cancels that once the scan has begun and `meanwhile` is over.
     private func requestAndCancel(meanwhile: () throws -> Void = {}) throws {
-        let before = outcomes
         var outcome: InputSourceScans.Outcome?
         var request: Task<Void, Never>?
         XCTAssertNotNil(scan { request = Task { outcome = await scans.refresh() } })
         try meanwhile()
+        let before = outcomes
         request?.cancel()
         runMainLoop(for: 5) { outcome != nil }
         runMainLoop()
@@ -490,6 +580,37 @@ final class InputSourceScansTests: XCTestCase {
         try end(afterTheWaits(), finding: with)
         XCTAssertEqual(try pressJapanese(), kana)
         XCTAssertNil(notice)
+    }
+
+    func testCancellingALaterRequestDoesNotBringBackWhatIsOver() throws {
+        try pauseWithKotoeriGone()
+        let earlier = try resume()
+        try requestAndCancel {
+            try pressMissesKotoeri()
+            try end(earlier, finding: with)
+            XCTAssertNil(notice)
+        }
+        XCTAssertNil(notice)
+        XCTAssertEqual(try pressJapanese(), kana)
+        XCTAssertNil(notice)
+    }
+
+    /// Nobody has seen yet that it is back, whether the one before is on its way or has failed.
+    func testCancellingALaterRequestTakesNothingFromWhatIsSaidOfAMissingSource() throws {
+        for hasFailed in [false, true] {
+            try pauseWithKotoeriGone()
+            var earlier = try resume()
+            if hasFailed { try end(earlier, finding: nil) }
+            let tries = waits
+            try requestAndCancel { try pressMissesKotoeri() }
+            XCTAssertTrue(notice?.hasPrefix("Hiragana was not used") == true, "failed: \(hasFailed), the user is told: \(notice ?? "nothing")")
+            XCTAssertEqual(waits, tries)
+            if hasFailed { earlier = afterTheWaits() }
+            try end(earlier, finding: with)
+            XCTAssertNil(notice)
+            XCTAssertEqual(try pressJapanese(), kana)
+            listener?.stop()
+        }
     }
 
     // MARK: - What the app hears
