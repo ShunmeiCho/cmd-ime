@@ -31,9 +31,8 @@ public final class InputSourceSwitcher: @unchecked Sendable {
     var postKana: (() -> Void)?
     private let queue: SwitchQueue
     private var resolvedSources: [InputRole: InputSourceInfo] = [:]
-    /// The last scan that worked. Each listener that starts works out `sourceSnapshot` from it again.
+    /// The last scan that worked.
     private var scan: InputSourceRefreshResult?
-    private var sourceSnapshot: [InputSourceInfo]?
     /// Slots a switch was confirmed to, most recent first; a Toggle reads it.
     private(set) var recentSlots: [InputRole] = []
     /// When the last posted Kana key has had time to take effect.
@@ -97,38 +96,34 @@ public final class InputSourceSwitcher: @unchecked Sendable {
         refreshResolvedSources()
     }
 
-    /// Adopts a source list taken outside this process. A long-running process can keep
-    /// listing sources the user already removed, so an accepted snapshot replaces the
-    /// in-process enumeration for every later resolution until the next snapshot.
-    /// A scan that failed and fell back on that enumeration replaces nothing.
+    /// Takes in a source list made outside this process, which `currentSources` goes by until
+    /// the next one. A scan that failed and fell back on what this process lists replaces nothing.
     public func updateConfig(_ config: SwitcherConfig, scan: InputSourceRefreshResult) {
         if scan.fallbackReason == nil {
             self.scan = scan
-            sourceSnapshot = scan.sources
         }
         updateConfig(config)
     }
 
-    /// The scan may be older than the last change, and the app may not have heard of that yet. So what this process
-    /// lists and did not when the scan began is added, and what it no longer lists is taken out. What it lists as it
-    /// did then, though the scan did not find it, stays out: that was removed.
     func listenerWillStart() {
-        if let scan, let before = scan.listedBefore {
-            sourceSnapshot = scan.sources
-            do {
-                let listed = try inputSources.listInputSources()
-                let now = Set(listed.map(\.id)), known = before.union(scan.sources.map(\.id))
-                sourceSnapshot = scan.sources.filter { now.contains($0.id) || !before.contains($0.id) }
-                    + listed.filter { !known.contains($0.id) }
-            } catch {
-                reportRefreshFailure(error)
-            }
-        }
         refreshResolvedSources()
     }
 
+    /// What this process lists now, less what the last scan found gone. A long-running process can keep listing
+    /// sources the user removed: those it listed when the scan began and the scan did not find. Never kept: the scan
+    /// may be older than the last change, and this process may see a change at any time.
     private func currentSources() throws -> [InputSourceInfo] {
-        try sourceSnapshot ?? inputSources.listInputSources()
+        guard let scan else { return try inputSources.listInputSources() }
+        // Without it nothing says which ones the scan found gone.
+        guard let before = scan.listedBefore else { return scan.sources }
+        do {
+            let listed = try inputSources.listInputSources()
+            let now = Set(listed.map(\.id)), known = before.union(scan.sources.map(\.id))
+            return scan.sources.filter { now.contains($0.id) } + listed.filter { !known.contains($0.id) }
+        } catch {
+            reportRefreshFailure(error)
+            return scan.sources
+        }
     }
 
     private func refreshResolvedSources() {
