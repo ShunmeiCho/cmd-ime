@@ -761,7 +761,7 @@ function Try-Unloaded($way, $delay) {
       $at = [Math]::Round(([DateTime]::UtcNow - $moment).TotalMilliseconds)
       $had = [Lab.Gaps]::Loaded()
       $pressed = [DateTime]::UtcNow
-      if ($null -eq $delay) { } elseif ($has_program) { Play $steps } else {
+      if ($null -eq $delay) { } elseif ($has_program) { Play $steps; $sent = [Lab.Product]::Sent } else {
         # As long as the tap takes that the others make.
         Pause-For 60
         if ($way -notin 'nothing', 'exchanged-keys') { Post-To $app pinyin }
@@ -800,7 +800,7 @@ function Try-Unloaded($way, $delay) {
   if ($has_program) {
     $row.changed = Compare-Sources $without_key[$way] $sources
     $row.not_put_back = Compare-Sources $script:entered $back
-    foreach ($one in (Judge-Tap $moment $pressed $typed ([Convert]::ToInt64($has, 16)) $shown).GetEnumerator()) { $row[$one.Key] = $one.Value }
+    foreach ($one in (Judge-Tap $moment $pressed $sent $typed ([Convert]::ToInt64($has, 16)) $shown).GetEnumerator()) { $row[$one.Key] = $one.Value }
     $row.lost = $typed -cmatch '^n?i?h?a?o? ?$' -and $typed -cne $types_as.us -and $has -in '0x04090409', '0x08040804'
     $row.right = ($row.right -or $row.lost) -and -not $row.changed -and -not $row.not_put_back
     $row.typed += "; $(if (-not $row.right) { 'WRONG' } elseif ($row.lost) { 'letters were lost' } else { 'right' })"

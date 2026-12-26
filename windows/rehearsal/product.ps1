@@ -731,8 +731,9 @@ function Compare-Sources($before, $after) { @(Compare-Object $before $after | Fo
 # What one tap of right Ctrl came to while the input sources changed. Either it switched to Pinyin, or it did nothing at all:
 # the window kept its layout, nothing was shown, and the log of the program has the reason, which is that the key was off
 # already when it was let go or that the layout was not loaded. That the two times are close to each other is no reason.
-function Judge-Tap($moment, $pressed, $typed, $has, $shown) {
-  $released = [Math]::Round(($pressed - $moment).TotalMilliseconds + [Lab.Product]::Sent[1])
+# $sent is when each key of this very tap went out: keys that are sent later leave other times behind.
+function Judge-Tap($moment, $pressed, $sent, $typed, $has, $shown) {
+  $released = [Math]::Round(($pressed - $moment).TotalMilliseconds + $sent[1])
   $lines = @(Read-Log | Where-Object { ($_ -like '*off: slot Chinese*' -or $_ -like '*taken its layout away*') -and (Read-Time $_) -gt $moment })
   $off = $lines | Where-Object { $_ -like '*off: slot Chinese*' } | Select-Object -First 1
   $noticed = if ($off) { [Math]::Round(((Read-Time $off) - $moment).TotalMilliseconds) }
@@ -742,7 +743,7 @@ function Judge-Tap($moment, $pressed, $typed, $has, $shown) {
     $typed -ceq $types_as.us -and $has -eq $layouts.us -and ($knew -or $refused) -and $shown.Count -eq 0
   }
   [ordered]@{
-    right = $right; layout = '0x{0:x8}' -f $has; sent = [Lab.Product]::Sent; released = $released; noticed = $noticed; knew = $knew; refused = $refused
+    right = $right; layout = '0x{0:x8}' -f $has; sent = $sent; released = $released; noticed = $noticed; knew = $knew; refused = $refused
     shown = $shown; moment = $moment.ToString('o'); pressed = $pressed.ToString('o'); log = $lines
   }
 }
@@ -770,7 +771,7 @@ function Try-Changing($what, $delay) {
       $moment = Read-Time ([Lab.Moments]::Seen[0])
       if ($delay -gt 0) { Pause-For $delay }
       $pressed = [DateTime]::UtcNow
-      if ($null -ne $delay) { Play $steps }
+      if ($null -ne $delay) { Play $steps; $sent = [Lab.Product]::Sent }
       End-Change $change
       $line = $null
       for ($n = 0; $n -lt 200 -and -not $line; $n++) {
@@ -800,7 +801,7 @@ function Try-Changing($what, $delay) {
     Need-Front $app 'after the change'
     $changed = Compare-Sources $without_key[$what] $sources
     $row = [ordered]@{ cell = $script:cell; step = 'result'; program = $app.name; way = "$what, right, $delay"; from = 'us'; typed = $typed; settled = $settled; places = $seen; changed = $changed }
-    $row += Judge-Tap $moment $pressed $typed ([Lab.Native]::LayoutOf($app.top)) $shown
+    $row += Judge-Tap $moment $pressed $sent $typed ([Lab.Native]::LayoutOf($app.top)) $shown
     $row.right = $row.right -and -not $changed
     Keep-Row $row
     "$(if ($row.right) { 'right' } else { 'WRONG' }): '$typed' in $($row.layout), the tap ended after $($row.released) ms$(if ($row.refused) { ', when the layout was not loaded' }), the slot was off after $noticed ms and the new list was there after $settled ms; shown: '$($shown -join "', '")'$(if ($changed) { "; other sources than without the key: $($changed -join ' / ')" })"
