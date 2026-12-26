@@ -97,8 +97,8 @@ No program in particular; where text is needed, Notepad.
 |---|---|---|---|---|---|---|---|---|
 | F6.1 | Notepad | | Exchange the two keys in the settings file and save it. Start in the US keyboard, tap left Ctrl, type `nihao` and a space. Tap right Ctrl, type it again. | 你好, then `nihao` and a space | | | | |
 | F6.2 | — | | Write right Shift as the key of one slot and save the file. Then the same with the left Win key, and with Ctrl and Space together. | each time an error that names the binding, the key and the reason; the other slot still switches | | | | |
-| F6.3 | — | | On a machine where a second input method has the layout number of Pinyin: start the program, open the menu of the tray icon, run `winimectl list` and `winimectl current`, tap right Ctrl. | it says that the layout is ambiguous and which sources share it; the slot is not bound and the tap does nothing; nowhere is another source called Microsoft Pinyin | | | | |
-| F6.4 | — | | Add a field the program does not know at the top, in a slot, in a trigger, in an action and in a source. Let the program read the file and write it. | every one of these fields is still there with its value. The first version writes the file only when it is new or migrated, so the evidence is the test that reads and writes it | | | | |
+| F6.3 | — | | On a machine where a second input method has the layout number of Pinyin, also when it was added while the program runs: open the menu of the tray icon, run `winimectl list` and `winimectl current`, tap right Ctrl. | it says that the layout is ambiguous and which sources share it; the slot is not bound and the tap does nothing; nowhere is another source called Microsoft Pinyin | | | | |
+| F6.4 | — | | Add a field the program does not know at the top, in a slot, in a trigger, in an action and in a source. Let the program read the file and write it. | every one of these fields is still there with its value. The first version writes the file only where there is none, so the evidence is the test that reads and writes it | | | | |
 
 ## F7. Command line
 
@@ -112,20 +112,25 @@ Notepad is in front the whole time; the command is started with a delay, so that
 
 ## F8. Indicator and tray icon
 
-The place on the screen is fixed.
+The place on the screen is fixed. After every tap and every `winimectl switch`, in all four programs:
+
+- Nothing is shown before the window in front has the layout that was asked for. The program looks every 10 ms, for at most 2 seconds, and shows it as soon as it is there.
+- After 2 seconds without it, the layout that was read is shown, and a later change is followed.
+- When another window comes to the front before that, nothing is shown for this tap, also when the first window comes back.
 
 | No. | Program | Version | What to do | What should be seen | What was seen | Passed | Evidence | Commit |
 |---|---|---|---|---|---|---|---|---|
-| F8.1a | Notepad | | Start in Pinyin. Tap left Ctrl, look, type `nihao` and a space. Tap right Ctrl, look, type it again. | after each tap the indicator and the tray icon name the source that the text then shows | | | | |
+| F8.1a | Notepad | | Start in Pinyin. Tap left Ctrl, look, type `nihao` and a space. Tap right Ctrl, look, type it again. | after each tap, as soon as the window has it and not before, the indicator and the tray icon name the source that the text then shows | | | | |
 | F8.1b | Notepad | | Select the other source with Win and Space. | the tray icon names it | | | | |
-| F8.2a | Edge | | Start in Pinyin. Tap left Ctrl, look, type `nihao` and a space. Tap right Ctrl, look, type it again. | after each tap the indicator and the tray icon name the source that the text then shows | | | | |
+| F8.2a | Edge | | Start in Pinyin. Tap left Ctrl, look, type `nihao` and a space. Tap right Ctrl, look, type it again. | after each tap, as soon as the window has it and not before, the indicator and the tray icon name the source that the text then shows | | | | |
 | F8.2b | Edge | | Select the other source with Win and Space. | the tray icon names it | | | | |
-| F8.3a | VS Code | | Start in Pinyin. Tap left Ctrl, look, type `nihao` and a space. Tap right Ctrl, look, type it again. | after each tap the indicator and the tray icon name the source that the text then shows | | | | |
+| F8.3a | VS Code | | Start in Pinyin. Tap left Ctrl, look, type `nihao` and a space. Tap right Ctrl, look, type it again. | after each tap, as soon as the window has it and not before, the indicator and the tray icon name the source that the text then shows | | | | |
 | F8.3b | VS Code | | Select the other source with Win and Space. | the tray icon names it | | | | |
-| F8.4a | Windows Terminal | | Start in Pinyin. Tap left Ctrl, look, type `nihao` and a space. Tap right Ctrl, look, type it again. | after each tap the indicator and the tray icon name the source that the text then shows | | | | |
+| F8.4a | Windows Terminal | | Start in Pinyin. Tap left Ctrl, look, type `nihao` and a space. Tap right Ctrl, look, type it again. | after each tap, as soon as the window has it and not before, the indicator and the tray icon name the source that the text then shows | | | | |
 | F8.4b | Windows Terminal | | Select the other source with Win and Space. | the tray icon names it | | | | |
-| F8.5 | A window that is slow to change its layout | | Tap the key of the other slot while the window answers after 1 second, after 3 seconds, and never. | after 1 second: the new source. After 3 seconds: the old one at 2 seconds, then the new one. Never: the old one | | | | |
-| F8.6 | A window that is slow to change its layout, and Notepad | | Tap the key of the other slot and bring Notepad to the front before the window has changed. | no indicator for that tap; the tray icon names what Notepad has | | | | |
+| F8.5 | A window that is slow to change its layout | | Tap the key of the other slot while the window answers after 1 second, after 3 seconds, and never. | after 1 second: nothing until then, then the new source. After 3 seconds: nothing until 2 seconds, then the old one, then the new one. Never: nothing until 2 seconds, then the old one | | | | |
+| F8.6a | A window that is slow to change its layout, and Notepad | | Tap the key of the other slot and bring Notepad to the front before the window has changed. | no indicator for that tap; the tray icon names what Notepad has | | | | |
+| F8.6b | A window that is slow to change its layout, and Notepad | | The same, and go back to the first window before it has changed. | no indicator for that tap; the tray icon names what the first window has, also when it changes | | | | |
 
 ## Shown elsewhere
 

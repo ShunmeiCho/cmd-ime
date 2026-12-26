@@ -142,14 +142,21 @@ namespace Lab {
     static readonly List<IntPtr> held = new List<IntPtr>();
     public static void Hold(int[] threads) {
       foreach (var number in threads) {
+        // One that answered a command may be over by now.
         var thread = OpenThread(2, false, number);
-        if (thread == IntPtr.Zero || SuspendThread(thread) < 0) throw new Exception("a thread could not be held up");
-        held.Add(thread);
+        if (thread != IntPtr.Zero && SuspendThread(thread) >= 0) held.Add(thread);
       }
+      if (held.Count == 0) throw new Exception("no thread could be held up");
     }
     public static void LetGo() {
       foreach (var thread in held) { ResumeThread(thread); CloseHandle(thread); }
       held.Clear();
+    }
+    // The same on its own, so many milliseconds from now and for so many.
+    public static void HoldLater(int number, int after, int time) {
+      // Should it fail, Windows does not wait for the keys, and that is looked at.
+      var holder = new Thread(() => { Thread.Sleep(after); try { Hold(new[] { number }); } catch (Exception) { } Thread.Sleep(time); LetGo(); });
+      holder.Start();
     }
 
     public static int[] AreaOf(IntPtr window) {
@@ -179,6 +186,16 @@ namespace Lab {
 }
 '@
 Add-Type -AssemblyName System.Drawing, UIAutomationClient, UIAutomationTypes, WindowsBase
+
+# Instead of the one of modes.ps1. Every line says which program it is about, by the name it has in versions.json: the one
+# that is released, or the one that can be made to sleep.
+$script:program_file = 'none yet'
+function Record($what) {
+  $line = [ordered]@{ time = [DateTime]::UtcNow.ToString('o') }
+  foreach ($key in $what.Keys) { $line[$key] = $what[$key] }
+  $line.build = $script:program_file
+  Add-Content $journal ($line | ConvertTo-Json -Compress -Depth 6) -Encoding utf8
+}
 
 # Instead of the one of modes.ps1: the window, the field and the document have to be those that were there at first, and the
 # keys that follow go to no others.
@@ -304,6 +321,7 @@ function Start-Medium($program, $words) {
 }
 function Start-Product($elevated) {
   $file = "$script:folder\winime.exe"
+  $script:program_file = if ($script:folder -like '*\stall') { 'stall/winime.exe' } else { 'winime.exe' }
   $number = if ($elevated) { (Start-Process $file -PassThru).Id } else { Start-Medium $file '' }
   for ($n = 0; $n -lt 40; $n++) {
     if ([Lab.Product]::Main() -ne [IntPtr]::Zero -and (Ask-Program status).text -like '*hook: installed*') { return $number }
@@ -393,7 +411,8 @@ function Get-Script($what, $side, $gap) {
   $steps | Sort-Object { $_[0] } -Stable
 }
 
-function Try-Keys($app, $way) {
+# With something that is started right before the keys.
+function Try-Keys($app, $way, $first) {
   $what, $side, $gap = $way -split ', '
   $to = $sides[$side][3]
   $from = if ($what -eq 'again') { $to } else { Other-Than $to }
@@ -404,6 +423,7 @@ function Try-Keys($app, $way) {
   if ($what -like '*click') { [Lab.Product]::PointInto($app.top) }
   $steps = Get-Script $what $side ([int] $gap)
   Need-Front $app 'the keys'
+  if ($first) { & $first }
   Play $steps
   $sent = [Lab.Product]::Sent
   # A letter that was typed before the switch may be there or not.
@@ -485,6 +505,21 @@ function Send-Letters($count, $every) {
   $waited = @($took | Where-Object { $_ -ge 50 } | Sort-Object)
   [pscustomobject]@{ seen = $seen; text = "of $(2 * $count) movements Windows waited for $($waited.Count)$(if ($waited) { ", $($waited[0]) to $($waited[-1]) ms each" }), and the hook saw $seen" }
 }
+# The callback for the press of Ctrl takes so long that Windows leaves the hook out when C goes down.
+function Try-Late-Once {
+  $script:folder = "$PWD\product\stall"
+  try {
+    $null = Start-Product
+    $null = Bring $script:elsewhere 'before the hook is late'
+    $said = Try-Left-Out { Need ((Ask-Program stall 1 700).code -eq 0) 'it cannot be told to sleep' }
+    Tap-Once right
+    Tap-Once left
+    "$said; both keys switch"
+  } finally {
+    Get-Process winime -ErrorAction Ignore | Stop-Process -Force
+    $script:folder = "$PWD\product"
+  }
+}
 # Types until the program has found out that its hook is gone, and then both keys must switch.
 function Wait-Again($again) {
   $since = [Diagnostics.Stopwatch]::StartNew()
@@ -495,6 +530,23 @@ function Wait-Again($again) {
   Tap-Once right
   Tap-Once left
   "noticed $noticed ms later: $($lines -join '; '); both keys switch"
+}
+function Get-HookThread {
+  $thread = @((Get-Process winime).Threads | Where-Object BasePriority -eq 15)
+  Need ($thread.Count -eq 1) 'its thread was not found'
+  $thread[0].Id
+}
+# Ctrl and C while the program is late: Windows waits for its hook, gives up and leaves it out, and what the program sees
+# may look like Ctrl alone. It must not switch. The letters come late enough to find it awake again.
+function Try-Left-Out($first) {
+  $waited = foreach ($side in 'right', 'left') {
+    $said = Try-Keys $script:elsewhere "Ctrl and C, $side, 800" $first
+    $took = [Lab.Product]::Took[1]
+    Need ($said -like 'right*') "$side Ctrl and C, of which C took $took ms: $said"
+    Need ($took -ge 280) "Windows only waited $took ms for C, so the hook was not left out"
+    $took
+  }
+  "Windows waited $($waited -join ' and ') ms for the press of C and went on without the hook; nothing was switched"
 }
 # As close to a removal as it can be made: the hook is gone, its thread is well, and the program has not been told.
 function Try-Taken {
@@ -965,12 +1017,11 @@ function Measure-Product {
         # The keys below are for a layout: Pinyin would begin to compose.
         Tap-Once left
         $again, $seen = (Count-Log 'is installed again'), (Keys-Seen)
-        $threads = (Get-Process winime).Threads
-        if ($who -eq 'hook') { $threads = $threads | Where-Object BasePriority -eq 15; Need (@($threads).Count -eq 1) 'its thread was not found' }
+        $numbers = if ($who -eq 'hook') { Get-HookThread } else { (Get-Process winime).Threads.Id }
         $held = [Diagnostics.Stopwatch]::StartNew()
         $pressed = 0
         try {
-          [Lab.Product]::Hold([int[]] $threads.Id)
+          [Lab.Product]::Hold([int[]] $numbers)
           while ($held.ElapsedMilliseconds -lt $long) { Press-Letters 1; $pressed++ }
         } finally { [Lab.Product]::LetGo() }
         $since = [Diagnostics.Stopwatch]::StartNew()
@@ -982,6 +1033,13 @@ function Measure-Product {
         $lines = Read-Log | Where-Object { $_ -like '*installed again*' -or $_ -like '*missed keys*' } | Select-Object -Last 2
         $noticed = if ((Count-Log 'is installed again') -gt $again) { "noticed $took ms after it: $($lines -join '; ')" } else { 'it was not installed again' }
         "$pressed letters pressed, the hook saw $($now - $seen) movements; $noticed; both keys switch"
+      }
+    }
+    foreach ($long in 350, 450, 550) {
+      Measure-It "Ctrl and C while the hook is held for $long ms" {
+        $null = Bring $script:elsewhere 'before Ctrl and C'
+        $thread = Get-HookThread
+        Try-Left-Out { [Lab.Product]::HoldLater($thread, 20, $long) }
       }
     }
     Measure-It 'two input methods with one layout' {
@@ -1009,6 +1067,7 @@ function Measure-Product {
     # A second and a half for every key without a pause, and a little too long for every key with time to rest after it.
     Measure-It 'a callback that sleeps for 1500 ms' { Try-Late 1500 0 }
     Measure-It 'a callback that sleeps for 400 ms' { Try-Late 400 500 }
+    Measure-It 'a callback that sleeps for 700 ms while Ctrl and C are pressed' { Try-Late-Once }
     Measure-It 'a stand-in for a removed hook: it is taken away behind the back of the program' { Try-Taken }
     if (-not $script:has_icon) {
       Measure-It 'the program, elevated like the taskbar' { "process $(Start-Product $true)" }

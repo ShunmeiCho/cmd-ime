@@ -250,6 +250,29 @@ fn a_tap_that_waits_when_something_was_missed_does_not_count() {
 }
 
 #[test]
+fn a_key_pressed_while_windows_left_the_hook_out_makes_no_tap() {
+    let taps = |moves: &[(u16, bool)]| {
+        let queue = Queue::new();
+        let mut program = Program::new();
+        for (index, (virtual_key, is_down)) in moves.iter().enumerate() {
+            if *virtual_key == RIGHT_CTRL {
+                program.hold(if *is_down { &[RIGHT_CTRL] } else { &[] });
+            }
+            queue.put_key(*virtual_key, *is_down, 1_000_000 + index as u64 * 60_000);
+            drain(&queue, &mut program);
+            program.wait(0.06);
+        }
+        program.wait(1.0).asked().len()
+    };
+    let (ctrl, no_ctrl) = ((RIGHT_CTRL, true), (RIGHT_CTRL, false));
+    assert_eq!(taps(&[ctrl, no_ctrl]), 1);
+    assert_eq!(taps(&[(LETTER, true), ctrl, (LETTER, false), no_ctrl]), 1, "a letter from before");
+    assert_eq!(taps(&[ctrl, (LETTER, false), no_ctrl]), 0, "nobody saw it go down, so it did so meanwhile");
+    assert_eq!(taps(&[ctrl, (LETTER, false), no_ctrl, ctrl, no_ctrl]), 1, "the next one counts again");
+    assert_eq!(taps(&[ctrl, (LETTER, true), (LETTER, false), no_ctrl, ctrl, no_ctrl]), 1, "nothing was missed here");
+}
+
+#[test]
 fn the_queue_keeps_order_and_says_when_it_was_full() {
     let queue: &'static Queue = Box::leak(Box::new(Queue::new()));
     let seen = |index: u64| match index % 5 {

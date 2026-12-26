@@ -176,7 +176,8 @@ fn bit(code: i64) -> u8 {
     }
 }
 
-fn note(seen: Seen, message_time: u32) {
+/// When an event happened, from the time it carries, in microseconds.
+fn happened_at(message_time: u32) -> u64 {
     // The time the event carries counts in steps of up to 16 ms. An age that cannot be right counts as zero, and time
     // does not go back.
     static LAST: AtomicU64 = AtomicU64::new(0);
@@ -185,8 +186,7 @@ fn note(seen: Seen, message_time: u32) {
     let age = if age > 60_000 { 0 } else { u64::from(age) * 1000 };
     let happened_at = micros().saturating_sub(age).max(LAST.load(Ordering::Relaxed));
     LAST.store(happened_at, Ordering::Relaxed);
-    QUEUE.put(seen, happened_at);
-    wake();
+    happened_at
 }
 
 unsafe extern "system" fn on_key(code: i32, what: WPARAM, about: LPARAM) -> LRESULT {
@@ -197,12 +197,12 @@ unsafe extern "system" fn on_key(code: i32, what: WPARAM, about: LPARAM) -> LRES
         let event = unsafe { &*(about.0 as *const KBDLLHOOKSTRUCT) };
         #[cfg(feature = "stall")]
         stall::sleep();
-        let key = Key::of(event.vkCode as u16);
-        let is_down = !event.flags.contains(LLKHF_UP);
-        note(Seen::Key { key, is_down }, event.time);
+        let (number, is_down) = (event.vkCode as u16, !event.flags.contains(LLKHF_UP));
+        QUEUE.put_key(number, is_down, happened_at(event.time));
+        wake();
         KEYS.fetch_add(1, Ordering::Relaxed);
         seen_now();
-        if let Key::Modifier(code @ (LEFT_CTRL | RIGHT_CTRL)) = key {
+        if let Key::Modifier(code @ (LEFT_CTRL | RIGHT_CTRL)) = Key::of(number) {
             let before = CTRL.load(Ordering::Relaxed);
             let after = if is_down { before | bit(code) } else { before & !bit(code) };
             if after != before {
@@ -218,6 +218,8 @@ unsafe extern "system" fn on_key(code: i32, what: WPARAM, about: LPARAM) -> LRES
         let took = micros() - began;
         TIMES.note(took);
         if took > SLOW {
+            // At once, before the next key: Windows may have left this hook out of some that came meanwhile.
+            tell_missed();
             install_again();
         }
     }
@@ -234,7 +236,8 @@ unsafe extern "system" fn on_pointer(code: i32, what: WPARAM, about: LPARAM) -> 
         // Its time does not matter: it only has to come before or after a key.
         if let Some(seen) = seen {
             // SAFETY: takes and returns numbers.
-            note(seen, unsafe { GetTickCount() });
+            QUEUE.put(seen, happened_at(unsafe { GetTickCount() }));
+            wake();
         }
     }
     // SAFETY: the parameters go on as they came.
