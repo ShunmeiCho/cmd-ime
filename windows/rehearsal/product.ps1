@@ -125,22 +125,14 @@ namespace Lab {
       try { return Process.GetProcessById(number).ProcessName; } catch (ArgumentException) { return "a program that is gone"; }
     }
 
-    static readonly string[] shell = { "explorer", "ShellExperienceHost", "TextInputHost" };
-    // What of the shell was in front while keys went out that are for the shell.
-    public static readonly HashSet<string> Between = new HashSet<string>();
-    // Why the next key must not go out, and nothing when it may. With the keys of Windows itself the shell may be in front,
-    // which shows a list of the input sources then.
-    static string Objection(IntPtr window, IntPtr focus, string mark, bool isForShell) {
+    // Why the next key must not go out, and nothing when it may. It is the same for Win and Space: the list of the input
+    // sources that Windows shows then does not take the front.
+    static string Objection(IntPtr window, IntPtr focus, string mark) {
       if (window == IntPtr.Zero) return null;
       var front = GetForegroundWindow();
-      if (front != window) {
-        if (isForShell && front == IntPtr.Zero) return null;
-        var name = NameOf(front);
-        if (!isForShell || Array.IndexOf(shell, name) < 0) return "a window of " + name + " is in front";
-        Between.Add(name);
-        return null;
-      }
-      if (!isForShell && FocusOf(window) != focus) return "another field has the focus";
+      if (front == IntPtr.Zero) return "no window is in front";
+      if (front != window) return "a window of " + NameOf(front) + " is in front";
+      if (FocusOf(window) != focus) return "another field has the focus";
       return string.IsNullOrEmpty(mark) || TextOf(window).Contains(mark) ? null : "it shows another document";
     }
 
@@ -148,7 +140,7 @@ namespace Lab {
     // Sends every key at its time. Below zero it is the mouse: a button down, a button up, one step of the wheel. With a
     // window each of them only goes out while that has the front, the focus is where it was and the title names the test
     // document; else every key and the button are let go and nothing more is sent.
-    public static void Play(double[] times, int[] keys, int[] scans, uint[] how, IntPtr window, IntPtr focus, string mark, bool isForShell) {
+    public static void Play(double[] times, int[] keys, int[] scans, uint[] how, IntPtr window, IntPtr focus, string mark) {
       var down = new List<int[]>();
       bool isPressed = false;
       var clock = Stopwatch.StartNew();
@@ -156,7 +148,7 @@ namespace Lab {
       Took = new double[times.Length];
       for (int n = 0; n < times.Length; n++) {
         for (double left; (left = times[n] - clock.Elapsed.TotalMilliseconds) > 0;) { if (left > 20) Thread.Sleep(1); else Thread.SpinWait(50); }
-        var objection = Objection(window, focus, mark, isForShell);
+        var objection = Objection(window, focus, mark);
         if (objection != null) {
           foreach (var key in down) Move(key[0], (uint)key[1] | 2);
           if (isPressed) mouse_event(4, 0, 0, 0, IntPtr.Zero);
@@ -221,6 +213,24 @@ namespace Lab {
         if (now != last) { Said.Add(now); SaidAt.Add(Math.Round(clock.Elapsed.TotalMilliseconds)); }
         last = now;
       }
+    }
+
+    // Every text it shows while something else goes on.
+    static Thread looker;
+    static volatile bool looks;
+    static List<string> texts;
+    public static void BeginLook() {
+      texts = new List<string>();
+      looks = true;
+      looker = new Thread(() => {
+        for (; looks; Thread.Sleep(5)) { var now = Indicator(); if (now != "" && !texts.Contains(now)) texts.Add(now); }
+      });
+      looker.Start();
+    }
+    public static string[] EndLook() {
+      looks = false;
+      looker.Join();
+      return texts.ToArray();
     }
 
     // Threads that do nothing until they are let go. The time critical one of the program is that of its hook.
@@ -291,23 +301,23 @@ function Need-Front($app, $step) {
   if ($app.mark -and -not [Lab.Native]::TitleOf($app.top).Contains($app.mark)) { throw "it shows another document ($step)" }
   $script:target = $app.top, $focus, $app.mark
 }
-function Play($steps, $target = $script:target, $is_for_shell = $false) {
+function Play($steps, $target = $script:target) {
   [Lab.Product]::Play([double[]] ($steps | ForEach-Object { $_[0] }), [int[]] ($steps | ForEach-Object { $_[1][0] }),
-    [int[]] ($steps | ForEach-Object { $_[1][1] }), [uint32[]] ($steps | ForEach-Object { $_[1][2] }), $target[0], $target[1], $target[2], $is_for_shell)
+    [int[]] ($steps | ForEach-Object { $_[1][1] }), [uint32[]] ($steps | ForEach-Object { $_[1][2] }), $target[0], $target[1], $target[2])
 }
 # For a key that is let go, whatever window it is in.
 $anywhere = [IntPtr]::Zero, [IntPtr]::Zero, ''
 function Press($key, $scan) { Play ((0, ($key, $scan, 0)), (0, ($key, $scan, 2))) }
-# Instead of the one of gaps.ps1. What Windows shows meanwhile may take the front, and nothing else may.
+# Instead of the one of gaps.ps1, whose keys go out whatever is in front.
 function Press-WinSpace($reached) {
   for ($n = 1; $n -le 14; $n++) {
     Need-Front $script:watched 'Win and Space'
     $steps = @(, (0, (0x5b, 0x5b, 1)))
     for ($press = 0; $press -le [Math]::Max(0, $n - 7); $press++) { $steps += (($press * 50 + 50), (0x20, 0x39, 0)), (($press * 50 + 50), (0x20, 0x39, 2)) }
-    Play ($steps + @(, (($press * 50 + 50), (0x5b, 0x5b, 3)))) $script:target $true
+    Play ($steps + @(, (($press * 50 + 50), (0x5b, 0x5b, 3))))
     Pause-For 1500
     if (& $reached) {
-      Record @{ cell = $script:cell; step = 'Win and Space'; presses = $n; between = @([Lab.Product]::Between) }
+      Record @{ cell = $script:cell; step = 'Win and Space'; presses = $n }
       return $n
     }
   }
@@ -568,7 +578,7 @@ function Press-Letters($count) {
 # own doing from there on. The documentation does not say when Windows does it, so either end is a finding.
 function Send-Letters($count, $every) {
   $before = Keys-Seen
-  [Lab.Product]::Play([double[]] @(0..(2 * $count - 1) | ForEach-Object { $_ * $every }), [int[]] @(0x58) * (2 * $count), [int[]] @(0x2d) * (2 * $count), [uint32[]] @(0, 2) * $count, $script:target[0], $script:target[1], $script:target[2], $false)
+  [Lab.Product]::Play([double[]] @(0..(2 * $count - 1) | ForEach-Object { $_ * $every }), [int[]] @(0x58) * (2 * $count), [int[]] @(0x2d) * (2 * $count), [uint32[]] @(0, 2) * $count, $script:target[0], $script:target[1], $script:target[2])
   $took = [Lab.Product]::Took
   Pause-For 3000
   $seen = (Keys-Seen) - $before
@@ -716,6 +726,26 @@ function Undo-Change {
 }
 # What of the machine a key must not change.
 function Read-Sources($file) { $it = Take-Snapshot $file; @($it.enabled) + $it.default }
+function Compare-Sources($before, $after) { @(Compare-Object $before $after | ForEach-Object { "$($_.SideIndicator) $($_.InputObject)" }) }
+
+# What one tap of right Ctrl came to while the input sources changed. Either it switched to Pinyin, or it did nothing at all:
+# the window kept its layout, nothing was shown, and the log of the program has the reason, which is that the key was off
+# already when it was let go or that the layout was not loaded. That the two times are close to each other is no reason.
+function Judge-Tap($moment, $pressed, $typed, $has, $shown) {
+  $released = [Math]::Round(($pressed - $moment).TotalMilliseconds + [Lab.Product]::Sent[1])
+  $lines = @(Read-Log | Where-Object { ($_ -like '*off: slot Chinese*' -or $_ -like '*taken its layout away*') -and (Read-Time $_) -gt $moment })
+  $off = $lines | Where-Object { $_ -like '*off: slot Chinese*' } | Select-Object -First 1
+  $noticed = if ($off) { [Math]::Round(((Read-Time $off) - $moment).TotalMilliseconds) }
+  $knew = $null -ne $noticed -and $noticed -le $released
+  $refused = @($lines | Where-Object { $_ -like '*taken its layout away*' }).Count -gt 0
+  $right = if ($typed -ceq $types_as.pinyin) { -not $knew -and -not $refused } else {
+    $typed -ceq $types_as.us -and $has -eq $layouts.us -and ($knew -or $refused) -and $shown.Count -eq 0
+  }
+  [ordered]@{
+    right = $right; layout = '0x{0:x8}' -f $has; sent = [Lab.Product]::Sent; released = $released; noticed = $noticed; knew = $knew; refused = $refused
+    shown = $shown; moment = $moment.ToString('o'); pressed = $pressed.ToString('o'); log = $lines
+  }
+}
 
 # Right Ctrl is tapped so many milliseconds after the first sign that the input sources of the person changed, before the
 # program can have a new list. Pinyin with another input method beside it: Pinyin is what it switches to. Pinyin gone: to
@@ -733,6 +763,7 @@ function Try-Changing($what, $delay) {
     $steps = Get-Script 'tap' right 80
     Need-Front $app 'the change'
     [Lab.Moments]::Begin($places)
+    [Lab.Product]::BeginLook()
     try {
       $null = $sign.Set()
       Need ([Lab.Moments]::Any.WaitOne(15000)) 'nothing changed'
@@ -755,10 +786,9 @@ function Try-Changing($what, $delay) {
         if (-not $final) { Pause-For 100 }
       }
       Need $final 'the program did not get the new list'
-    } finally { $seen = [Lab.Moments]::End() }
+      Pause-For 1500
+    } finally { $seen = [Lab.Moments]::End(); $shown = @([Lab.Product]::EndLook()) }
     $noticed, $settled = $line, $final | ForEach-Object { [Math]::Round(((Read-Time $_) - $moment).TotalMilliseconds) }
-    $refused = @(Read-Log | Where-Object { $_ -like '*taken its layout away*' -and (Read-Time $_) -gt $moment }).Count -gt 0
-    Pause-For 1500
     $sources = Read-Sources "$Out/$what.json"
     if ($null -eq $delay) {
       $without_key[$what] = $sources
@@ -768,22 +798,12 @@ function Try-Changing($what, $delay) {
     }
     $typed = Type-Keys $app @() $before { $args[0] -cin $types_as.us, $types_as.pinyin }
     Need-Front $app 'after the change'
-    $released = [Math]::Round(($pressed - $moment).TotalMilliseconds + [Lab.Product]::Sent[1])
-    $knew = $noticed -le $released
-    $changed = @(Compare-Object $without_key[$what] $sources | ForEach-Object { "$($_.SideIndicator) $($_.InputObject)" })
-    # When both came at the same time either is as it should be.
-    $is_close = [Math]::Abs($noticed - $released) -lt 50
-    # That it does not switch has one of the reasons it gives in its log.
-    $allowed = @(if ($knew -or $is_close -or $refused) { $types_as.us }; if (-not $knew -or $is_close) { $types_as.pinyin })
-    # Whoever typed letters has to be where the tap left him, and not in a third language that types them as well.
-    $has = [Lab.Native]::LayoutOf($app.top)
-    $right = $typed -cin $allowed -and -not $changed -and ($typed -cne $types_as.us -or $has -eq $layouts.us)
-    Keep-Row ([ordered]@{
-      cell = $script:cell; step = 'result'; program = $app.name; way = "$what, right, $delay"; from = 'us'; expected = $allowed -join ' or '
-      typed = $typed; right = $right; layout = '0x{0:x8}' -f $has; sent = [Lab.Product]::Sent
-      released = $released; noticed = $noticed; settled = $settled; knew = $knew; refused = $refused; places = $seen; changed = $changed
-    })
-    "$(if ($right) { 'right' } else { 'WRONG' }): '$typed' in $('0x{0:x8}' -f $has), the tap ended after $released ms$(if ($refused) { ', when the layout was not loaded' }), the slot was off after $noticed ms and the new list was there after $settled ms$(if ($changed) { "; other sources than without the key: $($changed -join ' / ')" })"
+    $changed = Compare-Sources $without_key[$what] $sources
+    $row = [ordered]@{ cell = $script:cell; step = 'result'; program = $app.name; way = "$what, right, $delay"; from = 'us'; typed = $typed; settled = $settled; places = $seen; changed = $changed }
+    $row += Judge-Tap $moment $pressed $typed ([Lab.Native]::LayoutOf($app.top)) $shown
+    $row.right = $row.right -and -not $changed
+    Keep-Row $row
+    "$(if ($row.right) { 'right' } else { 'WRONG' }): '$typed' in $($row.layout), the tap ended after $($row.released) ms$(if ($row.refused) { ', when the layout was not loaded' }), the slot was off after $noticed ms and the new list was there after $settled ms; shown: '$($shown -join "', '")'$(if ($changed) { "; other sources than without the key: $($changed -join ' / ')" })"
   } finally {
     if (-not $change.HasExited) { $change.Kill() }
     Undo-Change
@@ -939,7 +959,7 @@ class Slow : IMessageFilter {
 
   public bool PreFilterMessage(ref Message message) {
     if (message.Msg != 0x50) return false;
-    form.Text = mark + " asked " + ++count;
+    form.Text = mark + " asked " + ++count + " for 0x" + (message.LParam.ToInt64() & 0xffffffff).ToString("x8");
     if (delay == 0) return true;
     var late = message;
     var timer = new Timer { Interval = delay };
@@ -968,9 +988,9 @@ function Build-Slow {
 }
 
 # What the indicator says after a tap, held against the layout the window really had meanwhile. Zero is a window that never
-# changes. In every case the window has to say in its title that it was asked once. What it does then can take it longer than
-# it was told, and only for this it gets three tries. It can be left for another one meanwhile, and that one can be left for
-# it again.
+# changes. In every case the window has to say in its title that it was asked once, and for the layout of that key. What it
+# does then can take it longer than it was told, and only for this it gets three tries. It can be left for another one
+# meanwhile, and that one can be left for it again; it changes all the same.
 function Try-Slow($delay, $then = 'stays') {
   for ($try = 1; $try -le 3; $try++) {
     $did, $said = Try-Slow-Once $delay $then
@@ -1005,8 +1025,8 @@ function Try-Slow-Once($delay, $then) {
     $front = if ($then -eq 'is left') { $script:elsewhere.top } else { $top }
     Need ([Lab.Native]::GetForegroundWindow() -eq $front) 'the wrong window was in front at the end'
     $title = [Lab.Native]::TitleOf($top)
-    Need ($title -ceq "$mark asked 1") "one tap has to ask it once, and its title is '$title'"
-    Record @{ cell = $script:cell; step = 'indicator'; had = $had; said = $said; at = $at; changed = $changed }
+    Record ([ordered]@{ cell = $script:cell; step = 'indicator'; delay = $delay; then = $then; had = $had; to = $to; title = $title; names = $names_of; said = $said; at = $at; changed = $changed })
+    Need ($title -ceq "$mark asked 1 for 0x$('{0:x8}' -f $layouts[$to])") "one tap has to ask it once, for the layout of $to, and its title is '$title'"
     $seen = "had $had, $(if ($changed -lt 0) { 'which stayed' } else { "another one after $changed ms" }); the indicator said: $(@(for ($n = 0; $n -lt $said.Count; $n++) { "$($at[$n]) ms: '$($said[$n])'" }) -join ', ')"
     Need (Test-Said $names_of[$had] $names_of[$to] $changed ($then -ne 'stays') $said $at) $seen
     if ($script:has_icon) {
@@ -1015,7 +1035,7 @@ function Try-Slow-Once($delay, $then) {
       Need (Test-Icon $icon $names_of[$there]) "the window in front has $there, and the icon says $icon"
       $seen += "; icon '$icon'"
     }
-    $did = if ($then -eq 'is left') { $true } elseif ($delay -eq 0) { $changed -lt 0 } elseif ($delay -lt 2000) { $changed -gt 500 -and $changed -lt 1900 } else { $changed -gt 2100 }
+    $did = if ($delay -eq 0) { $changed -lt 0 } elseif ($delay -lt 2000) { $changed -gt 500 -and $changed -lt 1900 } else { $changed -gt 2100 }
     if ($did -and $then -ne 'is left') {
       $typed = Type-Any $app
       $wanted = $language_of[$(if ($delay -eq 0) { $had } else { $to })]
@@ -1112,12 +1132,28 @@ function Try-Held-At-Start {
   Need ($typed -eq 'English') "it types $typed"
   "process $number; right Ctrl was held before, and its release switches nothing"
 }
-# Pinyin types Chinese in the window of the tool.
+# In which mode Pinyin is in the window of the tool, before anything else is done with it.
+$script:entry_mode = $null
 function See-Mode {
   $null = Bring $script:elsewhere 'the mode of Pinyin'
+  if ([Lab.Native]::LayoutOf($script:elsewhere.top) -ne $layouts.pinyin) { $null = Send-To $script:elsewhere pinyin }
+  $script:entry_mode = Type-Any $script:elsewhere
+  Need ($script:entry_mode -in 'Chinese', 'English') "Pinyin typed $script:entry_mode"
   Begin-Chinese $script:elsewhere
   $null = Send-To $script:elsewhere $script:entry
-  "Pinyin types Chinese, and $script:entry is selected"
+  "Pinyin types $script:entry_mode, and $script:entry is selected"
+}
+# Both as they were. The source also when the mode cannot be had again.
+function Restore-Entry {
+  $mode = 'the mode of Pinyin was not known'
+  try {
+    $null = Bring $script:elsewhere 'the source and the mode from the beginning'
+    if ($script:entry_mode) { $null = Enter-Mode $script:elsewhere $script:entry_mode; $mode = "Pinyin types $script:entry_mode" }
+  } finally {
+    $null = Bring $script:elsewhere 'the source from the beginning'
+    if ([Lab.Native]::LayoutOf($script:elsewhere.top) -ne $layouts[$script:entry]) { $null = Send-To $script:elsewhere $script:entry }
+  }
+  "$mode, and $script:entry is selected"
 }
 
 function Measure-Product {
@@ -1188,25 +1224,30 @@ function Measure-Product {
     $null = Bring $script:elsewhere 'after the slow windows'
     Measure-It 'a window with more rights in front' {
       $again = Count-Log 'missed keys for a second'
-      # This script has them, and whatever it starts.
-      $above = Start-Process notepad -PassThru
+      # This script has them, and whatever it starts. The document is one of its own like all the others.
+      $mark = "cmdime-above-$PID"
+      $folder = "$([IO.Path]::GetTempPath().TrimEnd('\'))\cmdime-apps\$mark"
+      $null = New-Item -ItemType Directory -Force $folder
+      [IO.File]::WriteAllText("$folder\$mark.txt", '')
+      $above = Start-Process "$env:windir\System32\notepad.exe" (Word "$folder\$mark.txt") -PassThru
       $down, $up = (0xa2, 0x1d, 0), (0xa2, 0x1d, 2)
       try {
-        Pause-For 4000
+        for ($n = 0; $n -lt 40 -and ($top = [Lab.Native]::Find($mark)) -eq [IntPtr]::Zero; $n++) { Pause-For 250 }
+        Need ($top -ne [IntPtr]::Zero -and [Lab.Native]::ProcessOf($top) -eq $above.Id) 'its window did not come'
+        Need ([Lab.Product]::LevelOf($above.Id) -eq 0x3000) 'it does not have more rights'
         $null = Bring $script:elsewhere 'before it'
         # Pressed here and let go there, where the hook does not see it.
         Begin-With $script:elsewhere us
         Play (, (0, $down))
         Pause-For 200
         [Lab.Native]::mouse_event(1, 0, 0, 0, 0)
-        $null = [Lab.Native]::SetForegroundWindow($above.MainWindowHandle)
+        $null = [Lab.Native]::SetForegroundWindow($top)
         Pause-For 1000
         Play (, (0, $up)) $anywhere
-        $has = [Lab.Native]::ProcessOf([Lab.Native]::GetForegroundWindow()) -eq $above.Id
-        if ($has) { Need-Front ([pscustomobject]@{ name = 'notepad'; top = $above.MainWindowHandle }) 'above'; Press-Letters 60 }
+        Need-Front ([pscustomobject]@{ name = 'notepad'; top = $top; mark = $mark }) 'above'
+        Press-Letters 60
         Pause-For 2000
-      } finally { Play (, (0, $up)) $anywhere; $above.Kill() }
-      Need $has 'it was not in front'
+      } finally { Play (, (0, $up)) $anywhere; $above.Kill(); $above.WaitForExit(5000) | Out-Null; Remove-Item $folder -Recurse -Force -ErrorAction Ignore }
       $null = Bring $script:elsewhere 'after it'
       Tap-Once right
       Need ((Count-Log 'missed keys for a second') -eq $again) 'the hook was installed again for keys that it is not to see'
@@ -1235,7 +1276,7 @@ function Measure-Product {
       'not a single time'
     }
     Measure-It 'the program ends' { Stop-Product }
-    Measure-It 'the source from the beginning' { $null = Bring $script:elsewhere end; $null = Send-To $script:elsewhere $script:entry; "$script:entry is selected" }
+    Measure-It 'the source and the mode from the beginning' { Restore-Entry }
     Close-Other
     Measure-It 'nothing is left behind' {
       Pause-For 3000
@@ -1352,8 +1393,8 @@ function Measure-Product {
     }
   } finally {
     Get-Process winime -ErrorAction Ignore | Stop-Process -Force
-    Copy-Item $log_file "$Out/log.txt" -ErrorAction Ignore
-    if ($script:elsewhere) { Measure-It 'the mode of Pinyin after, and the source from the beginning' { See-Mode } }
+    Copy-Item $log_file, ($log_file -replace 'log.txt$', 'log-before.txt') $Out -ErrorAction Ignore
+    if ($script:elsewhere) { Measure-It 'the source and the mode from the beginning, at the end' { Restore-Entry } }
     Close-Other
     if ($script:caller) { $script:caller.StandardInput.WriteLine('quit') }
   }

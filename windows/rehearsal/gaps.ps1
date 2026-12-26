@@ -690,7 +690,7 @@ function Try-Moment($way) {
       if (-not [Lab.Moments]::Any.WaitOne(15000)) { throw 'nothing changed' }
       Play $tap
       if ($way -eq 'message') { Post-To $app pinyin }
-      if ($way -eq 'Win and Space') { Play ((0, (0x5b, 0x5b, 1)), (50, (0x20, 0x39, 0)), (50, (0x20, 0x39, 2)), (100, (0x5b, 0x5b, 3))) $script:target $true; Pause-For 50 }
+      if ($way -eq 'Win and Space') { Play ((0, (0x5b, 0x5b, 1)), (50, (0x20, 0x39, 0)), (50, (0x20, 0x39, 2)), (100, (0x5b, 0x5b, 3))); Pause-For 50 }
       Play $letters
       End-Change $change
     } finally { $null = [Lab.Moments]::End() }
@@ -734,7 +734,9 @@ function Measure-Moment {
 
 # Pinyin is taken out of the list of the person, or Wubi takes its place, and so many milliseconds after the first sign of that
 # somebody asks for the layout of Pinyin and types. Then Pinyin comes back. "Nothing" only types, so it says what the change does
-# alone. "Program" and "exchanged" have the program there and tap right Ctrl; the others send its message themselves.
+# alone. "Program" and "exchanged" have the program there and tap right Ctrl; the others send its message themselves. What a tap
+# comes to is judged as in product.ps1, against what the change does to the input sources without a key. Windows loses some of
+# the letters now and then, also without the program; then nobody can say what the tap did, and it is counted apart.
 function Try-Unloaded($way, $delay) {
   $app = $script:watched = $script:elsewhere
   $null = Bring $app 'to begin with'
@@ -744,11 +746,13 @@ function Try-Unloaded($way, $delay) {
   $letters = $steps[2..($steps.Count - 1)] | ForEach-Object { , (($_[0] - 60), $_[1]) }
   $before = Read-App $app
   if ($way -eq 'exchanged-keys') { $null = Send-To $app pinyin }
+  $has_program = $way -in 'program', 'exchanged'
   $change = Start-Change $(if ($way -like 'exchanged*') { 'exchanged' } else { 'removed' })
   try {
     Need-Front $app 'the change'
     [Lab.Moments]::Begin($places)
     [Lab.Gaps]::ObserveLoaded()
+    [Lab.Product]::BeginLook()
     try {
       $null = $sign.Set()
       if (-not [Lab.Moments]::Any.WaitOne(15000)) { throw 'nothing changed' }
@@ -756,7 +760,8 @@ function Try-Unloaded($way, $delay) {
       if ($delay) { Pause-For $delay }
       $at = [Math]::Round(([DateTime]::UtcNow - $moment).TotalMilliseconds)
       $had = [Lab.Gaps]::Loaded()
-      if ($way -in 'program', 'exchanged') { Play $steps } else {
+      $pressed = [DateTime]::UtcNow
+      if ($null -eq $delay) { } elseif ($has_program) { Play $steps } else {
         # As long as the tap takes that the others make.
         Pause-For 60
         if ($way -notin 'nothing', 'exchanged-keys') { Post-To $app pinyin }
@@ -767,19 +772,38 @@ function Try-Unloaded($way, $delay) {
     } finally {
       $seen = [Lab.Moments]::End()
       $loaded = [Lab.Gaps]::LoadedMeanwhile()
+      $shown = @([Lab.Product]::EndLook())
     }
+    $sources = Read-Sources "$Out/$way.json"
     $after = Read-App $app
     $typed = if ($null -ne $after -and $after.StartsWith($before, [StringComparison]::Ordinal)) { $after.Substring($before.Length) } else { "another text: $after" }
     $has = (Outside $app.top).layout
   } finally { if (-not $change.HasExited) { $change.Kill() } }
   Put-Back
   Pause-For 5000
+  $back = Read-Sources "$Out/put-back.json"
+  if ($null -eq $delay) {
+    $without_key[$way], $script:entered = $sources, $back
+    $null = Bring $app 'with Pinyin again'
+    $then = See-Number $app message
+    Need ($then -eq 'pinyin') "Pinyin was put back and gives $then"
+    Record @{ cell = $script:cell; step = 'without a key'; what = $way; places = $seen; loaded = $loaded; sources = $sources; put_back = $back; then = $then }
+    return "$($sources.Count) values about the input sources without a key, $($back.Count) once Pinyin is back; then $then"
+  }
   $null = Bring $app 'with Pinyin again'
   $then = See-Number $app message
   $was_there = $had -like '*0x08040804*'
   $row = [ordered]@{
     cell = $script:cell; step = 'result'; program = 'lab'; way = $way; delay = $delay; at = $at; was_loaded = $was_there; at_once = $typed; layout = $has; then = $then
     places = $seen; loaded = $loaded; typed = "after $at ms, $(if ($was_there) { 'still loaded' } else { 'unloaded' }): '$typed' ($has), then $then"
+  }
+  if ($has_program) {
+    $row.changed = Compare-Sources $without_key[$way] $sources
+    $row.not_put_back = Compare-Sources $script:entered $back
+    foreach ($one in (Judge-Tap $moment $pressed $typed ([Convert]::ToInt64($has, 16)) $shown).GetEnumerator()) { $row[$one.Key] = $one.Value }
+    $row.lost = $typed -cmatch '^n?i?h?a?o? ?$' -and $typed -cne $types_as.us -and $has -in '0x04090409', '0x08040804'
+    $row.right = ($row.right -or $row.lost) -and -not $row.changed -and -not $row.not_put_back
+    $row.typed += "; $(if (-not $row.right) { 'WRONG' } elseif ($row.lost) { 'letters were lost' } else { 'right' })"
   }
   if ($then -ne 'pinyin') { See-Broken $app $row }
   Keep-Row $row
@@ -796,7 +820,11 @@ function Measure-Unloaded {
   Open-Other
   try {
     Measure-It 'Pinyin to begin with' { $null = Bring $script:elsewhere 'to begin with'; Begin-Chinese $script:elsewhere; 'types Chinese' }
-    if ($has_program) { Measure-It 'the program starts' { "process $(Start-Product), $((Get-FileHash "$script:folder\winime.exe").Hash.ToLower())" } }
+    if ($has_program) {
+      Measure-It 'the program starts' { "process $(Start-Product), $((Get-FileHash "$script:folder\winime.exe").Hash.ToLower())" }
+      $script:way = $way
+      Measure-It "$way, no key" { Try-Unloaded $way }
+    }
     # Once it is broken whatever follows would say nothing about its own time.
     $delays = if ($way -eq 'late') { @(3000) * 12 } else { @(0, 60, 90, 120, 150, 200) * 2 }
     for ($round = 1; $round -le 12 -and -not $script:is_broken; $round++) { $script:way = $way; Measure-It "$way, $round" { Try-Unloaded $way $delays[$round - 1] } }
@@ -808,6 +836,11 @@ function Measure-Unloaded {
     if ($script:caller) { $script:caller.StandardInput.WriteLine('quit') }
   }
   $script:rows | Group-Object way, was_loaded, at_once, layout, then -CaseSensitive | ForEach-Object { "$($_.Count) x $($_.Name)" }
+  if ($has_program) {
+    $wrong = @($script:rows | Where-Object { -not $_.right })
+    $script:failed += $wrong.Count
+    "WRONG in all: $($wrong.Count) of $($script:rows.Count); letters were lost in $(@($script:rows | Where-Object lost).Count)"
+  }
 }
 
 # ---- swallowed
