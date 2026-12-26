@@ -1,0 +1,4 @@
+{"version":2,"bindings":[
+  {"trigger":{"kind":"keyPress","keyCode":17,"keyName":"t","modifiers":["option"],"gesture":"tap"},
+   "action":{"type":"toggleSlots","roles":["english","chinese"]},"enabled":true}
+],"inputSources":{}}

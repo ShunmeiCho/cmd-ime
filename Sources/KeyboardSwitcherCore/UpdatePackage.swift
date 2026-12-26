@@ -80,4 +80,40 @@ public enum UpdateReminderPolicy {
         guard state.isEnabled, state.notifies, AppVersion(latest) > AppVersion(current) else { return false }
         return latest != state.lastNotifiedVersion && latest != state.skippedVersion
     }
+
+    /// Whether a found version is brought up. One the user skipped waits for a newer version, or for
+    /// the user's own Check for Updates.
+    public static func shouldOffer(latest: String, state: UpdateReminderState, askedByUser: Bool) -> Bool {
+        askedByUser || latest != state.skippedVersion
+    }
+}
+
+/// The background check itself: one at a time, and only an answered one counts as a check.
+@MainActor
+public final class UpdateReminderCheck {
+    private var isRunning = false
+    private var lastOneFailed = false
+
+    public init() {}
+
+    /// Runs `check` when one is due, and `answered` right after it returns. Nil when none was due,
+    /// one is still running, or this one failed. After a failure only the hourly call tries again,
+    /// not one made because a setting changed.
+    public func runIfDue<Answer: Sendable>(
+        isHourly: Bool,
+        now: Date,
+        state: UpdateReminderState,
+        check: @MainActor () async throws -> Answer,
+        answered: () -> Void
+    ) async -> Answer? {
+        guard !isRunning, isHourly || !lastOneFailed,
+              UpdateReminderPolicy.shouldCheck(now: now, state: state) else { return nil }
+        isRunning = true
+        defer { isRunning = false }
+        lastOneFailed = true
+        guard let answer = try? await check() else { return nil }
+        lastOneFailed = false
+        answered()
+        return answer
+    }
 }

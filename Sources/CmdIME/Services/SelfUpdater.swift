@@ -1,8 +1,6 @@
 import AppKit
-import CryptoKit
 import Foundation
 import KeyboardSwitcherCore
-import Security
 
 enum SelfUpdateError: Error, LocalizedError {
     case notInstalledAsApp
@@ -16,6 +14,16 @@ enum SelfUpdateError: Error, LocalizedError {
     case signedByAnotherTeam
     case wrongVersion(found: String)
     case replaceFailed(String)
+
+    init(_ failure: UpdatePackageCheck.Failure) {
+        self = switch failure {
+        case let .checksumMismatch(expected, actual): .checksumMismatch(expected: expected, actual: actual)
+        case .unpackFailed: .unpackFailed
+        case .signatureInvalid: .signatureInvalid
+        case .signedByAnotherTeam: .signedByAnotherTeam
+        case let .wrongVersion(found): .wrongVersion(found: found)
+        }
+    }
 
     var errorDescription: String? {
         switch self {
@@ -101,23 +109,16 @@ enum SelfUpdater {
         guard let expected = UpdatePackage.publishedChecksum(from: checksumText) else {
             throw SelfUpdateError.checksumUnavailable
         }
-        let actual = try sha256(of: zipURL)
-        guard actual == expected else { throw SelfUpdateError.checksumMismatch(expected: expected, actual: actual) }
-
-        let unpacked = workDirectory.appendingPathComponent("unpacked", isDirectory: true)
-        guard try run("/usr/bin/ditto", ["-x", "-k", zipURL.path, unpacked.path]) == 0 else {
-            throw SelfUpdateError.unpackFailed
+        let newApp: URL
+        do {
+            newApp = try await UpdatePackageCheck().verifiedApp(
+                in: zipURL, checksum: expected,
+                unpackingTo: workDirectory.appendingPathComponent("unpacked", isDirectory: true),
+                version: version, replacing: bundle
+            )
+        } catch let failure as UpdatePackageCheck.Failure {
+            throw SelfUpdateError(failure)
         }
-        let newApp = unpacked.appendingPathComponent(bundle.lastPathComponent)
-        guard FileManager.default.fileExists(atPath: newApp.path) else { throw SelfUpdateError.unpackFailed }
-
-        guard let newSignature = validSignature(ofAppAt: newApp) else { throw SelfUpdateError.signatureInvalid }
-        // An ad-hoc or unsigned development copy has no team to compare against.
-        if let ownTeam = validSignature(ofAppAt: bundle)?.team, ownTeam != newSignature.team {
-            throw SelfUpdateError.signedByAnotherTeam
-        }
-        let found = Bundle(url: newApp)?.infoDictionary?["CFBundleShortVersionString"] as? String ?? "unknown"
-        guard found == version else { throw SelfUpdateError.wrongVersion(found: found) }
 
         onStage(.installing)
         do {
@@ -125,44 +126,5 @@ enum SelfUpdater {
         } catch {
             throw SelfUpdateError.replaceFailed(error.localizedDescription)
         }
-    }
-
-    private static func sha256(of url: URL) throws -> String {
-        let handle = try FileHandle(forReadingFrom: url)
-        defer { try? handle.close() }
-        var hasher = SHA256()
-        while let chunk = try handle.read(upToCount: 1 << 20), !chunk.isEmpty {
-            hasher.update(data: chunk)
-        }
-        return hasher.finalize().map { String(format: "%02x", $0) }.joined()
-    }
-
-    private static func run(_ tool: String, _ arguments: [String]) throws -> Int32 {
-        let process = Process()
-        process.executableURL = URL(fileURLWithPath: tool)
-        process.arguments = arguments
-        process.standardOutput = FileHandle.nullDevice
-        process.standardError = FileHandle.nullDevice
-        try process.run()
-        process.waitUntilExit()
-        return process.terminationStatus
-    }
-
-    private struct Signature {
-        /// nil for a valid ad-hoc signature.
-        let team: String?
-    }
-
-    /// nil when the signature does not verify.
-    private static func validSignature(ofAppAt url: URL) -> Signature? {
-        var code: SecStaticCode?
-        guard SecStaticCodeCreateWithPath(url as CFURL, [], &code) == errSecSuccess, let code else { return nil }
-        let flags = SecCSFlags(rawValue: kSecCSCheckAllArchitectures | kSecCSCheckNestedCode | kSecCSStrictValidate)
-        guard SecStaticCodeCheckValidity(code, flags, nil) == errSecSuccess else { return nil }
-        var information: CFDictionary?
-        guard SecCodeCopySigningInformation(code, SecCSFlags(rawValue: kSecCSSigningInformation), &information) == errSecSuccess
-        else { return nil }
-        let team = (information as? [String: Any])?[kSecCodeInfoTeamIdentifier as String] as? String
-        return Signature(team: team)
     }
 }

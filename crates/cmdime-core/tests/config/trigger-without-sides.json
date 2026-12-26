@@ -1,0 +1,4 @@
+{"version":2,"bindings":[
+  {"trigger":{"gesture":"tap","keyCode":38,"keyName":"j","kind":"keyPress","modifiers":["shift","option"]},
+   "action":{"type":"switchInputSource","role":"japanese"},"enabled":true}
+],"inputSources":{}}

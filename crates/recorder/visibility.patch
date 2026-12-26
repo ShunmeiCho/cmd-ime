@@ -1,0 +1,129 @@
+diff --git a/Sources/KeyboardSwitcherCore/BrowserCatalog.swift b/Sources/KeyboardSwitcherCore/BrowserCatalog.swift
+index e14287f..cfb0245 100644
+--- a/Sources/KeyboardSwitcherCore/BrowserCatalog.swift
++++ b/Sources/KeyboardSwitcherCore/BrowserCatalog.swift
+@@ -9,7 +9,7 @@ public enum BrowserCatalog {
+         case gecko
+     }
+ 
+-    private static let engines: [String: Engine] = [
++    static let engines: [String: Engine] = [
+         "com.apple.Safari": .webkit,
+         "com.apple.SafariTechnologyPreview": .webkit,
+         "com.google.Chrome": .chromium,
+@@ -34,7 +34,7 @@ public enum BrowserCatalog {
+ 
+     /// The browsers the address read was measured on. The rest are listed because they share an
+     /// engine with one of these, and nobody has run the read against them yet.
+-    private static let measured: Set<String> = ["com.apple.Safari", "com.google.Chrome", "at.studio.AsideBrowser"]
++    static let measured: Set<String> = ["com.apple.Safari", "com.google.Chrome", "at.studio.AsideBrowser"]
+ 
+     public static var bundleIDs: Set<String> { Set(engines.keys) }
+ 
+diff --git a/Sources/KeyboardSwitcherCore/EventTapMonitor.swift b/Sources/KeyboardSwitcherCore/EventTapMonitor.swift
+index 3c8c6c7..9303db8 100644
+--- a/Sources/KeyboardSwitcherCore/EventTapMonitor.swift
++++ b/Sources/KeyboardSwitcherCore/EventTapMonitor.swift
+@@ -61,7 +61,7 @@ public final class EventTapMonitor: @unchecked Sendable {
+     private var consumedKeyDowns = Set<Int>()
+     private var resolvedSources: [InputRole: InputSourceInfo] = [:]
+     private var sourceSnapshot: [InputSourceInfo]?
+-    private var pendingSingleTapTimer: Timer?
++    var pendingSingleTapTimer: Timer?
+     private let eventTapConfirmationRetryDelays: [TimeInterval] = [0.01]
+     /// Physically held one-shot modifier keys, tracked per keyCode so a left/right
+     /// release is not misread while the sibling key keeps the aggregate flag set.
+@@ -69,9 +69,9 @@ public final class EventTapMonitor: @unchecked Sendable {
+     /// Bumped on every switch request; a switch whose generation is no longer
+     /// current abandons its pending start and confirmation retries.
+     private var switchGeneration = 0
+-    private var triggerEvidenceEpoch = UUID()
+-    private var modifierEvidenceEpochs: [Int: UUID] = [:]
+-    private var pendingTapEvidenceEpoch: UUID?
++    var triggerEvidenceEpoch = UUID()
++    var modifierEvidenceEpochs: [Int: UUID] = [:]
++    var pendingTapEvidenceEpoch: UUID?
+     /// When the last posted Kana key has had time to take effect.
+     private var kanaSettlesAt = Date.distantPast
+     /// Set while the current switch is neither confirmed nor abandoned. The deadline covers the
+@@ -296,7 +296,7 @@ public final class EventTapMonitor: @unchecked Sendable {
+         }
+     }
+ 
+-    private func handleEvent(
++    func handleEvent(
+         proxy: CGEventTapProxy,
+         type: CGEventType,
+         event: CGEvent
+@@ -508,7 +508,7 @@ public final class EventTapMonitor: @unchecked Sendable {
+         return Unmanaged.passUnretained(event)
+     }
+ 
+-    private func modifierTrigger(forKeyCode keyCode: Int) -> KeyTrigger? {
++    func modifierTrigger(forKeyCode keyCode: Int) -> KeyTrigger? {
+         switch keyCode {
+         case 54:
+             KeyTrigger(kind: .oneShotModifier, keyCode: keyCode, keyName: "right-command")
+diff --git a/Sources/KeyboardSwitcherCore/LauncherCatalog.swift b/Sources/KeyboardSwitcherCore/LauncherCatalog.swift
+index 155e18d..0249f7c 100644
+--- a/Sources/KeyboardSwitcherCore/LauncherCatalog.swift
++++ b/Sources/KeyboardSwitcherCore/LauncherCatalog.swift
+@@ -6,7 +6,7 @@ import Foundation
+ /// owner, and both are accessory apps. Alfred is listed unmeasured; `com.apple.Spotlight` is the
+ /// Spotlight process on releases before 27.
+ public enum LauncherCatalog {
+-    private static let bundleIDs: Set<String> = [
++    static let bundleIDs: Set<String> = [
+         "com.raycast.macos",
+         "com.apple.campo",
+         "com.apple.Spotlight",
+diff --git a/Sources/KeyboardSwitcherCore/ShortcutParser.swift b/Sources/KeyboardSwitcherCore/ShortcutParser.swift
+index d009afa..9f91d08 100644
+--- a/Sources/KeyboardSwitcherCore/ShortcutParser.swift
++++ b/Sources/KeyboardSwitcherCore/ShortcutParser.swift
+@@ -101,7 +101,7 @@ public enum ShortcutParser {
+     }
+ }
+ 
+-private let oneShotModifiers: [String: KeyTrigger] = [
++let oneShotModifiers: [String: KeyTrigger] = [
+     "left-command": KeyTrigger(kind: .oneShotModifier, keyCode: 55, keyName: "left-command"),
+     "left-cmd": KeyTrigger(kind: .oneShotModifier, keyCode: 55, keyName: "left-command"),
+     "lcommand": KeyTrigger(kind: .oneShotModifier, keyCode: 55, keyName: "left-command"),
+@@ -130,7 +130,7 @@ private let oneShotModifiers: [String: KeyTrigger] = [
+     // driven by the tap/double-tap model without corrupting the user's Caps Lock state.
+ ]
+ 
+-private let modifierAliases: [String: Modifier] = [
++let modifierAliases: [String: Modifier] = [
+     "command": .command,
+     "cmd": .command,
+     "meta": .command,
+@@ -146,12 +146,12 @@ private let modifierAliases: [String: Modifier] = [
+     "capslock": .capsLock,
+ ]
+ 
+-private struct KeyCodeAlias {
++struct KeyCodeAlias {
+     var code: Int
+     var name: String
+ }
+ 
+-private let keyCodes: [String: KeyCodeAlias] = [
++let keyCodes: [String: KeyCodeAlias] = [
+     "a": KeyCodeAlias(code: 0, name: "a"),
+     "s": KeyCodeAlias(code: 1, name: "s"),
+     "d": KeyCodeAlias(code: 2, name: "d"),
+diff --git a/Sources/KeyboardSwitcherCore/TerminalSurface.swift b/Sources/KeyboardSwitcherCore/TerminalSurface.swift
+index 03fcdeb..f5eed27 100644
+--- a/Sources/KeyboardSwitcherCore/TerminalSurface.swift
++++ b/Sources/KeyboardSwitcherCore/TerminalSurface.swift
+@@ -3,7 +3,7 @@ import Foundation
+ /// Apps that show terminal panes, by bundle id: the only apps asked which program is in front for
+ /// Program Rules. A multiplexer runs inside any of them, so the list names terminals, not sources.
+ public enum TerminalCatalog {
+-    private static let bundleIDs: Set<String> = [
++    static let bundleIDs: Set<String> = [
+         "com.mitchellh.ghostty",
+         "com.apple.Terminal",
+         "com.googlecode.iterm2",

@@ -12,6 +12,9 @@ public struct AppMemoryContext: Equatable, Sendable {
     /// app that was in front when secure input was turned on, so a background process that turns
     /// it on is charged to that one app; that fails safe and is narrower than a system-wide gate.
     public var isSecureInputInFrontmostApp: Bool
+    /// When the trigger behind the pending switch was pressed (the caller's monotonic clock); nil
+    /// for a restore.
+    public var triggerPressedAt: TimeInterval?
 
     /// A switch the user asked for with a trigger is still in flight. An app coming to the front
     /// meanwhile must not start an automatic switch: it would supersede the trigger.
@@ -22,11 +25,13 @@ public struct AppMemoryContext: Equatable, Sendable {
     public init(
         isOwnSwitchPending: Bool = false,
         isRestorePending: Bool = false,
-        isSecureInputInFrontmostApp: Bool = false
+        isSecureInputInFrontmostApp: Bool = false,
+        triggerPressedAt: TimeInterval? = nil
     ) {
         self.isOwnSwitchPending = isOwnSwitchPending
         self.isRestorePending = isRestorePending
         self.isSecureInputInFrontmostApp = isSecureInputInFrontmostApp
+        self.triggerPressedAt = triggerPressedAt
     }
 }
 
@@ -71,6 +76,31 @@ public struct AppMemoryTracker: Equatable, Sendable {
     var lastSourceID: String?
     /// The source that was current before the pending restore, kept while that restore is pending.
     var sourceBeforeRestore: String?
+    /// The last source that was not an intermediate step of a switch on its way, nor one macOS
+    /// forced under a password field.
+    var settledSourceID: String?
+
+    /// The app a launcher panel opened over, and the source it had then.
+    struct UnderPanel: Equatable, Sendable {
+        let appID: String
+        let surface: Surface?
+        /// Nil when that is not known.
+        var sourceID: String?
+        /// The last time the panel was seen not to be there yet; nil when that is not known.
+        let openedAfter: TimeInterval?
+    }
+
+    var underPanel: UnderPanel?
+
+    struct TriggerPress: Equatable, Sendable {
+        let pressedAt: TimeInterval
+        /// The settled source it replaces.
+        let sourceBefore: String?
+    }
+
+    /// The last trigger confirmed since `frontmostAppID` came to the front. A panel is noticed a
+    /// moment late, so a trigger pressed in one can be confirmed for the app underneath.
+    var lastTrigger: TriggerPress?
 
     /// Counts every change of `frontmostAppID` and of the website rules. A website read carries the
     /// value it was made under, so a result for a browser already left, left and come back to, or
@@ -155,6 +185,8 @@ public struct AppMemoryTracker: Equatable, Sendable {
         /// applies. False for a pane that came into focus inside a terminal already in front,
         /// where a program without a rule changes nothing.
         let fallsBackToApp: Bool
+        /// The source the app had before the launcher panel that just closed, if one did.
+        var sourceBeforePanel: String?
     }
 
     /// `frontBrowserPID` when the app in front as following starts is a browser, `frontTerminalPID`
@@ -173,6 +205,11 @@ public struct AppMemoryTracker: Equatable, Sendable {
         self.frontmostAppID = frontmostAppID
         self.frontSurface = frontmostAppID == nil ? nil : Surface(browserPID: frontBrowserPID, terminalPID: frontTerminalPID)
         self.settings = settings
+    }
+
+    /// While a launcher panel is in front: the last time it was seen not to be there yet, if known.
+    public var panelOpenedAfter: TimeInterval? {
+        underPanel?.openedAfter
     }
 
     public func rememberedSourceID(for appID: String) -> String? {
@@ -267,6 +304,7 @@ public struct AppMemoryTracker: Equatable, Sendable {
             return
         }
         guard !context.isOwnSwitchPending else { return }
+        settledSourceID = sourceID
         // macOS repeats the current source on focus changes; the forced one repeated is not a choice.
         guard !isForced(sourceID, in: frontmostAppID) else { return }
         forced = nil
@@ -297,6 +335,7 @@ public struct AppMemoryTracker: Equatable, Sendable {
         let wasAskedByWebsiteRule = isWebsiteSwitchInFlight
         isWebsiteSwitchInFlight = false
         guard !context.isSecureInputInFrontmostApp else { return }
+        settledSourceID = sourceID
         forced = nil
         beforeForced = nil
         // A browser's memory holds what was used on pages without a rule only, and a terminal's
@@ -323,14 +362,20 @@ public struct AppMemoryTracker: Equatable, Sendable {
         let surface = Surface(browserPID: browserPID, terminalPID: terminalPID)
         if let actual = actualFrontmostAppID, !isInFront(actual, surface: surface),
            isRegularApp || actual == ownAppID {
+            _ = takeSourceBeforePanel(arrivingIn: actual, surface: surface, from: settledSourceID)
             frontmostChanged(to: actual, surface: surface)
             forced = nil
             beforeForced = nil
             sourceBeforeRestore = nil
         }
+        // Pressed before the panel in front opened: the choice was for the app underneath.
+        if let pressedAt = context.triggerPressedAt, let openedAfter = underPanel?.openedAfter, pressedAt < openedAfter {
+            underPanel?.sourceID = sourceID
+        }
         // The trigger is the user's choice: it ends a wait for the page and replaces a website switch.
         userChoseSource(at: time)
         isWebsiteSwitchInFlight = false
+        lastTrigger = context.triggerPressedAt.map { TriggerPress(pressedAt: $0, sourceBefore: settledSourceID) }
         switchConfirmed(sourceID: sourceID, context: context)
     }
 
@@ -380,6 +425,12 @@ public struct AppMemoryTracker: Equatable, Sendable {
     /// named in the notice; `isRegularApp` then describes that app. A late notice for an app
     /// already left becomes a no-op, so it cannot undo a trigger confirmed since; a round trip
     /// that completed before any of its notices was handled reads as never having left.
+    ///
+    /// `panelChangedAfter` is for a launcher panel that opened or closed: the last time it was seen
+    /// not to have yet. A trigger pressed since then was pressed in `appID`, not in the app being
+    /// left, even when it was confirmed before this call. That holds because the caller looks at the
+    /// panel as each trigger is pressed: whatever changed later has that look before it. Nil when no
+    /// such time is known.
     public mutating func appActivated(
         _ noticedAppID: String,
         isRegularApp: Bool = true,
@@ -388,6 +439,7 @@ public struct AppMemoryTracker: Equatable, Sendable {
         actualFrontmostAppID: String? = nil,
         browserPID: Int32? = nil,
         terminalPID: Int32? = nil,
+        panelChangedAfter: TimeInterval? = nil,
         slotOfSource: (String) -> InputRole? = { _ in nil }
     ) -> Restore {
         let surface = Surface(browserPID: browserPID, terminalPID: terminalPID)
@@ -400,36 +452,56 @@ public struct AppMemoryTracker: Equatable, Sendable {
         if !context.isRestorePending {
             sourceBeforeRestore = nil
         }
+        let retiresPanelTrigger = isPanelTriggerInFlight(closedAfter: panelChangedAfter, arrivingIn: appID, context: context)
+        if retiresPanelTrigger {
+            sourceBeforeRestore = settledSourceID ?? currentSourceID
+        }
+        let triggerInArriving = trigger(pressedAfter: panelChangedAfter, context: context)
+        let sourceOnLeaving = triggerInArriving == nil ? currentSourceID : triggerInArriving?.sourceBefore
         // Leaving a browser from a page under a website rule records nothing for the browser.
         if !context.isOwnSwitchPending, !context.isSecureInputInFrontmostApp, !isOnRuledPage, !isProgramUndecided,
-           let currentSourceID, !isForced(currentSourceID, in: frontmostAppID) {
-            remember(currentSourceID, for: frontmostAppID)
+           let sourceOnLeaving, !isForced(sourceOnLeaving, in: frontmostAppID) {
+            remember(sourceOnLeaving, for: frontmostAppID)
         }
+        // Under a trigger in flight or a password field the current source is not what the app had.
+        let isSourceSettled = !context.isTriggerPending && !context.isSecureInputInFrontmostApp
+        let knowsSourceOnLeaving = isSourceSettled
+            || (triggerInArriving != nil && !context.isSecureInputInFrontmostApp)
+        let sourceBeforePanel = takeSourceBeforePanel(
+            arrivingIn: appID, surface: surface,
+            from: knowsSourceOnLeaving ? sourceBeforeRestore ?? sourceOnLeaving : nil,
+            changedAfter: panelChangedAfter
+        )
         frontmostChanged(to: appID, surface: surface)
         lastSourceID = currentSourceID ?? lastSourceID
+        if isSourceSettled, !context.isRestorePending { settledSourceID = currentSourceID ?? settledSourceID }
         beforeForced = nil
         // An app that holds secure input as it comes to the front may have had its source forced
         // before this call, or kept the ASCII source it arrived with; neither is a choice.
         forced = context.isSecureInputInFrontmostApp
             ? currentSourceID.map { ForcedSource(appID: appID, sourceID: $0) }
             : nil
-        let pendingBefore = context.isRestorePending ? sourceBeforeRestore : nil
+        let pendingBefore = context.isRestorePending || retiresPanelTrigger ? sourceBeforeRestore : nil
         // While a restore is pending, the current source is its intermediate step (the source
         // a Kana key brought in), not what the user arrived with.
         let arrivalSourceID = pendingBefore ?? currentSourceID
-        let canRestore = appID != ownAppID && !context.isSecureInputInFrontmostApp && !context.isTriggerPending
+        let isTriggersChoice = (context.isTriggerPending && !retiresPanelTrigger) || triggerInArriving != nil
+        let canRestore = appID != ownAppID && !context.isSecureInputInFrontmostApp && !isTriggersChoice
         // A browser with website rules waits for its page to be read before anything is selected:
         // the page's rule, or else the browser's own target, is decided once by `websiteRead` or
-        // `websiteHoldExpired`. A trigger in flight is the user's choice, so the first read after
-        // it only records the page.
+        // `websiteHoldExpired`. A trigger in flight, or pressed here, is the user's choice, so the
+        // first read after it only records the page.
         let holdsForWebsite = canRestore && surfaceWatch != nil
         if holdsForWebsite {
-            websiteHold = WebsiteHold(arrivalSourceID: arrivalSourceID, fallsBackToApp: true)
-        } else if context.isTriggerPending, surfaceWatch != nil {
+            websiteHold = WebsiteHold(
+                arrivalSourceID: arrivalSourceID, fallsBackToApp: true, sourceBeforePanel: sourceBeforePanel
+            )
+        } else if isTriggersChoice, surfaceWatch != nil {
             contextOnlyGeneration = activationGeneration
+            if let triggerInArriving { lastChoiceAt = triggerInArriving.pressedAt }
         }
         let target = canRestore && !holdsForWebsite
-            ? settings.target(for: appID, rememberedSourceID: remembered[appID])
+            ? target(for: appID, sourceBeforePanel: sourceBeforePanel)
             : .none
         switch target {
         case .source(let sourceID) where sourceID != arrivalSourceID:
@@ -449,6 +521,59 @@ public struct AppMemoryTracker: Equatable, Sendable {
         return .none
     }
 
+    /// What to select in `appID` as it comes to the front. An app with no rule, memory or default
+    /// slot has no target of its own, so nothing would undo what a launcher panel switched to: it
+    /// gets the source from before the panel back. "Keep as is" is left alone here too.
+    func target(for appID: String, sourceBeforePanel: String?) -> AppActivationTarget {
+        let own = settings.target(for: appID, rememberedSourceID: remembered[appID])
+        guard own == .none, let sourceBeforePanel, !settings.leavesSourceAlone(in: appID) else { return own }
+        return .source(sourceBeforePanel)
+    }
+
+    /// The trigger in flight, or else the last one confirmed, when it was pressed after `time`.
+    private func trigger(pressedAfter time: TimeInterval?, context: AppMemoryContext) -> TriggerPress? {
+        let latest = context.isTriggerPending
+            ? context.triggerPressedAt.map { TriggerPress(pressedAt: $0, sourceBefore: settledSourceID) }
+            : lastTrigger
+        guard let time, let latest, latest.pressedAt >= time else { return nil }
+        return latest
+    }
+
+    /// A trigger pressed in a launcher panel is still in flight as the panel closes over `appID`. It
+    /// was for the panel, so it is retired like a restore meant for an app already left. Where
+    /// nothing may switch it runs on instead: stopping it takes a switch too.
+    private func isPanelTriggerInFlight(
+        closedAfter time: TimeInterval?, arrivingIn appID: String, context: AppMemoryContext
+    ) -> Bool {
+        guard context.isTriggerPending, !context.isSecureInputInFrontmostApp,
+              let time, let openedAfter = underPanel?.openedAfter,
+              let pressedAt = context.triggerPressedAt, pressedAt >= openedAfter, pressedAt < time else { return false }
+        return !LauncherCatalog.isLauncher(appID) && appID != ownAppID && !settings.leavesSourceAlone(in: appID)
+    }
+
+    /// Call before the app in front changes to `appID`. A launcher opening notes the app underneath
+    /// and the source it had (`sourceID`; nil when that is not known). Any other app coming
+    /// forward ends the panel, and gets that source when it is the app that was underneath.
+    private mutating func takeSourceBeforePanel(
+        arrivingIn appID: String, surface: Surface?, from sourceID: String?, changedAfter: TimeInterval? = nil
+    ) -> String? {
+        guard !LauncherCatalog.isLauncher(appID) else {
+            // One launcher over another still covers the same app.
+            if underPanel == nil, let frontmostAppID, !LauncherCatalog.isLauncher(frontmostAppID) {
+                underPanel = UnderPanel(
+                    appID: frontmostAppID, surface: frontSurface, sourceID: sourceID, openedAfter: changedAfter
+                )
+            }
+            return nil
+        }
+        defer { underPanel = nil }
+        guard let underPanel, underPanel.appID == appID, underPanel.surface == surface else { return nil }
+        // Nobody can say whether the last trigger was pressed in the panel or on either side of it: the
+        // source stays as it is rather than being taken back from under the user.
+        guard lastTrigger == nil || (underPanel.openedAfter != nil && changedAfter != nil) else { return nil }
+        return underPanel.sourceID
+    }
+
     public mutating func forget(_ appID: String) {
         remembered[appID] = nil
     }
@@ -458,6 +583,8 @@ public struct AppMemoryTracker: Equatable, Sendable {
         forced = nil
         beforeForced = nil
         sourceBeforeRestore = nil
+        underPanel = nil
+        lastTrigger = nil
     }
 
     mutating func markForced(_ sourceID: String, replacing previousSourceID: String?, at time: TimeInterval) {
@@ -500,6 +627,7 @@ public struct AppMemoryTracker: Equatable, Sendable {
         retiredSwitchSourceID = nil
         paneThatKeptATriggerUnjudged = nil
         isDecisionDeferred = false
+        lastTrigger = nil
         // Each watcher counts its own reads, and a new generation has seen none.
         lastReadSequence = Int.min
     }

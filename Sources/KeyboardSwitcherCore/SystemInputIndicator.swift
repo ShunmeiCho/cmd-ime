@@ -36,29 +36,20 @@ public enum SystemInputIndicator {
         return isHidden && hiddenByCmdIME ? .restore : .keep
     }
 
-    #if os(macOS)
+    /// Where the badge is left alone. On macOS 27.0 an explicit `false` makes the badge appear and
+    /// a missing key keeps it away (measured, issue #9), so hiding it there does the opposite. 27.1
+    /// was never measured and is treated the same: not writing leaves such a Mac as it is without
+    /// CmdIME. On 27.2 a missing key shows the badge again and code analysis has `false` hiding it.
+    private static let versionsLeftAlone = AppVersion("27.0")..<AppVersion("27.2")
+
+    /// Whether CmdIME hides macOS's badge on this version of macOS; before macOS 14 there is none.
+    public static func hidesBadge(on version: OperatingSystemVersion) -> Bool {
+        let version = AppVersion("\(version.majorVersion).\(version.minorVersion)")
+        return version >= AppVersion("14.0") && !versionsLeftAlone.contains(version)
+    }
+
     public enum WriteError: Error {
         /// macOS still reports the old value after the write (a configuration profile can pin it).
         case notApplied
     }
-
-    private static var key: CFString { preferenceKey as CFString }
-
-    // The SDK header says the App functions take no kCFPreferencesAnyApplication, but HIToolbox
-    // itself reads this key that way (macOS 27.2), so reading it the same way shows what macOS sees.
-
-    public static func isHidden() -> Bool {
-        CFPreferencesAppSynchronize(kCFPreferencesAnyApplication)
-        return isHidden(storedValue: CFPreferencesCopyAppValue(key, kCFPreferencesAnyApplication))
-    }
-
-    /// Hiding writes `false`. Showing removes the key, so macOS is back on its default instead of
-    /// holding an explicit `true` the user never chose.
-    public static func setHidden(_ hidden: Bool) throws {
-        CFPreferencesSetAppValue(key, hidden ? kCFBooleanFalse : nil, kCFPreferencesAnyApplication)
-        guard CFPreferencesAppSynchronize(kCFPreferencesAnyApplication), isHidden() == hidden else {
-            throw WriteError.notApplied
-        }
-    }
-    #endif
 }

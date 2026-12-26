@@ -70,4 +70,54 @@ final class SourceCommandPolicyTests: XCTestCase {
         XCTAssertFalse(SourceCommandPolicy.shouldRetrySelection(current: "someone.else", target: "target", previous: "abc"))
         XCTAssertTrue(SourceCommandPolicy.shouldRetrySelection(current: nil, target: "target", previous: "abc"))
     }
+
+    // MARK: - What a selection needs
+
+    private let abc = InputSourceInfo(
+        id: "com.apple.keylayout.ABC", localizedName: "ABC", languages: ["en"], isSelectCapable: true
+    )
+    private let google = InputSourceInfo(
+        id: "com.google.inputmethod.Japanese.base", localizedName: "Hiragana", languages: ["ja"], isSelectCapable: true
+    )
+    private let azooKey = InputSourceInfo(
+        id: "dev.ensan.inputmethod.azooKeyMac.Japanese", localizedName: "azooKey", languages: ["ja"], isSelectCapable: true
+    )
+    private let pinyin = InputSourceInfo(
+        id: "com.tencent.inputmethod.wetype.pinyin", localizedName: "WeType", languages: ["zh-Hans"], isSelectCapable: true
+    )
+
+    private func stepWithoutPermission(
+        to target: InputSourceInfo, from current: InputSourceInfo?, recipes: [ActivationRecipe] = []
+    ) -> SourceCommandPolicy.SelectionStep {
+        SourceCommandPolicy.selectionStep(
+            target: target, current: current, userRecipes: recipes, canPostKeys: false, arguments: [target.id]
+        )
+    }
+
+    func testASourceThatIsAlreadyCurrentNeedsNoPermission() {
+        XCTAssertEqual(stepWithoutPermission(to: google, from: google), .alreadyCurrent)
+        XCTAssertEqual(stepWithoutPermission(to: abc, from: abc), .alreadyCurrent)
+    }
+
+    func testMovingBetweenJapaneseSourcesNeedsNoPermission() {
+        XCTAssertEqual(stepWithoutPermission(to: google, from: azooKey), .select(postsKana: false))
+        XCTAssertEqual(stepWithoutPermission(to: azooKey, from: google), .select(postsKana: false))
+    }
+
+    func testAKanaRecipeOnANonJapaneseSourceNeedsNoPermission() {
+        let recipes = [ActivationRecipe(sourceIDPrefix: "com.tencent", strategy: .kanaThenSelect)]
+        XCTAssertEqual(stepWithoutPermission(to: pinyin, from: abc, recipes: recipes), .select(postsKana: false))
+    }
+
+    func testEnteringAKanaSourceFromAnotherLanguageStillNeedsPermission() {
+        XCTAssertEqual(stepWithoutPermission(to: google, from: abc), .needsAccessibility)
+        XCTAssertEqual(stepWithoutPermission(to: azooKey, from: pinyin), .needsAccessibility)
+        XCTAssertEqual(stepWithoutPermission(to: google, from: nil), .needsAccessibility)
+        XCTAssertEqual(
+            SourceCommandPolicy.selectionStep(
+                target: google, current: abc, userRecipes: [], canPostKeys: true, arguments: [google.id]
+            ),
+            .select(postsKana: true)
+        )
+    }
 }

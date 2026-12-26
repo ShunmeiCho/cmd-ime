@@ -1,0 +1,4 @@
+{"version":3,"bindings":[],"inputSources":{},"programRules":[{"name":"claude","kind":"slot","slot":"chinese"},
+ {"name":"future","kind":"unknown"}, {"name":"missing-slot","kind":"slot"},
+ {"kind":"keep"}, {"name":12,"kind":"keep"}, null, 7, "bad",
+ {"name":"vim","kind":"keep"}],"programRulesPaused":false}

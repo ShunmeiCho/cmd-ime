@@ -1,0 +1,34 @@
+{
+  "version": 3,
+  "futureSetting": {"list": [1, null, {"deep": true}], "text": "a/b"},
+  "futureNumber": 9007199254740993,
+  "futureNull": null,
+  "slots": [
+    {"id": "english", "name": "English", "tintHex": "#4D8CFF"},
+    {"id": "chinese", "name": "Chinese", "tintHex": "#33A854", "futureSound": "pop"}
+  ],
+  "switchIndicatorBehavior": {"showsOnAppSwitch": true, "futureDelay": 0.25},
+  "appRules": [
+    {"app": "com.example.editor", "kind": "keepAsIs", "futureNote": "mine"}
+  ],
+  "websiteRules": [
+    {"match": "domain", "domain": "example.com", "subdomains": true, "kind": "slot", "slot": "english", "futurePath": "/mail"}
+  ],
+  "programRules": [
+    {"name": "vim", "kind": "keep", "futureArguments": ["-u"]}
+  ],
+  "launcherDefault": {"kind": "slot", "slot": "chinese", "futureDelay": 1},
+  "bindings": [
+    {"trigger": {"kind": "keyPress", "keyCode": 38, "keyName": "j", "modifiers": ["option"], "gesture": "tap",
+                 "modifierSides": {"option": "left", "futureKey": "left"}, "futureLayer": 2},
+     "action": {"type": "switchInputSource", "role": "english", "futureEffect": false},
+     "enabled": true, "futureComment": "work"},
+    {"trigger": {"kind": "keyPress", "keyCode": 0, "keyName": "a", "modifiers": ["control"], "gesture": "tap"},
+     "action": {"type": "sendKey",
+                "output": {"kind": "keyPress", "keyCode": 11, "keyName": "b", "modifiers": [], "gesture": "tap", "futureRepeat": true}},
+     "enabled": true}
+  ],
+  "inputSources": {
+    "english": {"preferredIDs": ["com.apple.keylayout.ABC"], "futureScript": "Latn"}
+  }
+}

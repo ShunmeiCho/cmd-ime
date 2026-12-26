@@ -574,7 +574,10 @@ struct CLI {
                 print(current.id)
             }
         case let .select(id, waitMilliseconds):
-            try selectSource(id: id, waitMilliseconds: waitMilliseconds, json: json, quiet: quiet, service: service)
+            try selectSource(
+                id: id, waitMilliseconds: waitMilliseconds, json: json, quiet: quiet,
+                arguments: arguments, service: service
+            )
         }
         #else
         throw CLIError.unsupportedPlatform
@@ -587,6 +590,7 @@ struct CLI {
         waitMilliseconds: Int?,
         json: Bool,
         quiet: Bool,
+        arguments: [String],
         service: MacInputSourceService
     ) throws {
         func fail(_ message: String, code: Int32) -> Never {
@@ -610,35 +614,34 @@ struct CLI {
 
         let recipes = ActivationRecipeStore().load().recipes
         let strategy = SwitchActivationPolicy.strategy(for: target, userRecipes: recipes)
-        // The Kana key is posted as a keyboard event, which a process without Accessibility
-        // trust cannot do. Selecting anyway looks like success and types Latin letters.
-        if strategy == .kanaThenSelect, !AXIsProcessTrusted() {
+        switch SourceCommandPolicy.selectionStep(
+            target: target,
+            current: previous,
+            userRecipes: recipes,
+            canPostKeys: AXIsProcessTrusted(),
+            arguments: arguments
+        ) {
+        case .alreadyCurrent:
+            report(target: target, previous: previous, changed: false, confirmed: true, strategy: strategy, json: json)
+            return
+        case .needsAccessibility:
+            // The Kana key is posted as a keyboard event, which a process without Accessibility
+            // trust cannot do. Selecting anyway looks like success and types Latin letters.
             fail(
                 "\"\(target.localizedName)\" needs a Kana key press before it activates, and this "
                     + "process may not post keyboard events. Grant Accessibility to the program that "
                     + "runs keyboardctl, or switch from CmdIME itself.",
                 code: 5
             )
+        case .select(postsKana: true):
+            EventTapMonitor.postKanaKeyEvent()
+            // Running the loop, not sleeping: a blocked loop keeps TIS's cached current
+            // source stale, so the confirmation below would read the value from before.
+            let delay = SwitchActivationPolicy.kanaToSelectDelay(for: target, userRecipes: recipes)
+            RunLoop.current.run(until: Date(timeIntervalSinceNow: delay))
+        case .select(postsKana: false):
+            break
         }
-
-        if previous?.id == id {
-            report(target: target, previous: previous, changed: false, confirmed: true, strategy: strategy, json: json)
-            return
-        }
-
-        SwitchActivationPolicy.selectWithKanaPrelude(
-            target: target,
-            current: { try? service.currentInputSource() },
-            userRecipes: recipes,
-            postKana: EventTapMonitor.postKanaKeyEvent,
-            wait: { delay, then in
-                // Running the loop, not sleeping: a blocked loop keeps TIS's cached current
-                // source stale, so the confirmation below would read the value from before.
-                RunLoop.current.run(until: Date(timeIntervalSinceNow: delay))
-                then()
-            },
-            select: {}
-        )
 
         do {
             try service.selectInputSource(id: id)
@@ -715,13 +718,8 @@ struct CLI {
     }
 
     func loadConfig(from store: ConfigStore) throws -> SwitcherConfig {
-        let result = try store.loadOrRecover()
-        if let backupURL = result.recoveredBackupURL {
-            fputs(
-                "warning: config was unreadable; backed it up to \(backupURL.path) and reset to defaults.\n",
-                stderr
-            )
-        } else if result.config.unreadableBindingCount > 0 {
+        let result = try store.loadWithoutRecovering()
+        if result.config.unreadableBindingCount > 0 {
             fputs(
                 "warning: \(result.config.unreadableBindingCount) binding(s) in the config were "
                     + "use an action this version does not have (from a newer CmdIME, or since removed) "

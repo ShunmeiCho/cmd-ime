@@ -1,0 +1,54 @@
+{
+  "appRules" : [
+
+  ],
+  "bindings" : [
+
+  ],
+  "hasCompletedSetup" : true,
+  "inputSources" : {
+    "korean" : {
+      "fallbackLanguage" : "ko",
+      "languagePrefixes" : [
+
+      ],
+      "nameContains" : [
+
+      ],
+      "preferredIDs" : [
+        "ko.source"
+      ]
+    }
+  },
+  "rememberInputSourcePerApp" : false,
+  "restoreAfterPasswordField" : true,
+  "showCapsLockIndicator" : false,
+  "showSwitchIndicator" : true,
+  "slots" : [
+    {
+      "id" : "korean",
+      "name" : "korean",
+      "tintHex" : "#4D8CFF"
+    }
+  ],
+  "switchIndicatorBehavior" : {
+    "hiddenAppIDs" : [
+
+    ],
+    "showsExternalChanges" : true,
+    "showsOnAppSwitch" : false
+  },
+  "switchIndicatorColorStyle" : "role",
+  "switchIndicatorContentStyle" : "iconAndText",
+  "switchIndicatorCustomColorHex" : "#2F7CF6",
+  "switchIndicatorCustomRoleColorHexes" : {
+
+  },
+  "switchIndicatorScale" : 1,
+  "switchIndicatorSize" : "medium",
+  "switchIndicatorSizeFactor" : 1,
+  "version" : 2,
+  "websiteRules" : [
+
+  ]
+}

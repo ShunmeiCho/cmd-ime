@@ -1,0 +1,15 @@
+[package]
+name = "cmdime-ffi"
+description = "The C interface the Mac app links against."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lib]
+crate-type = ["staticlib", "rlib"]
+
+[dependencies]
+cmdime-core = { path = "../cmdime-core" }
+serde_json = "1.0.157"

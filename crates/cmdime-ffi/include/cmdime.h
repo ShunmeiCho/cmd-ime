@@ -1,0 +1,93 @@
+// The C interface to CmdIME's core. The Rust side is crates/cmdime-ffi/src/lib.rs.
+#ifndef CMDIME_H
+#define CMDIME_H
+
+#include <stdbool.h>
+#include <stddef.h>
+#include <stdint.h>
+
+// Bytes the caller lends for one call. A null pointer is no bytes.
+typedef struct {
+    const uint8_t *data;
+    size_t count;
+} CmdimeBytes;
+
+// Bytes the caller owns and gives back with cmdime_free.
+typedef struct {
+    uint8_t *data;
+    size_t count;
+} CmdimeBuffer;
+
+typedef struct {
+    int64_t key_code;
+    uint64_t flags;
+    // Seconds on one monotonic clock: the event's own stamp, and when it reached the caller.
+    double happened_at;
+    double arrived_at;
+    // The one character the key types as a Unicode scalar, 0 for none.
+    uint32_t typed;
+    // 0 key down, 1 key up, 2 modifiers changed.
+    uint8_t kind;
+    bool is_repeat;
+    // Posted by CmdIME itself.
+    bool is_own;
+} CmdimeKeyEvent;
+
+typedef struct {
+    uint64_t epoch;
+    // The binding's place in the list given to cmdime_arbiter_set_bindings.
+    uint32_t binding;
+    bool has_epoch;
+} CmdimeFired;
+
+typedef struct {
+    CmdimeFired fired[2];
+    // When to call cmdime_arbiter_wait_over; not a number when nothing waits.
+    double deadline;
+    uint8_t fired_count;
+    // 0 pass, 1 swallow, 2 swallow and post a space and the key again.
+    uint8_t fate;
+    // -1 no change, 0 turned off, 1 turned on.
+    int8_t caps_lock;
+} CmdimeVerdict;
+
+_Static_assert(sizeof(CmdimeKeyEvent) == 40, "CmdimeKeyEvent differs from the Rust side");
+_Static_assert(sizeof(CmdimeFired) == 16, "CmdimeFired differs from the Rust side");
+_Static_assert(sizeof(CmdimeVerdict) == 48, "CmdimeVerdict differs from the Rust side");
+
+// Calls a core function by name with a JSON object, and with a file's bytes for the calls that read
+// one. The answer is JSON: {"ok": result}, or {"error": name, "about": value}.
+CmdimeBuffer cmdime_call(CmdimeBytes name, CmdimeBytes input, CmdimeBytes file);
+void cmdime_free(CmdimeBuffer buffer);
+
+// An arbiter is named by a number. A number that was freed is refused, never read. Any thread may call;
+// calls on one arbiter take turns.
+uint64_t cmdime_arbiter_new(void);
+void cmdime_arbiter_free(uint64_t arbiter);
+// Bindings as a JSON list. False when it does not read; the old ones stay then.
+bool cmdime_arbiter_set_bindings(uint64_t arbiter, CmdimeBytes bindings, bool starts_epoch);
+// Carry out what fired first, then let the event go its way.
+CmdimeVerdict cmdime_arbiter_handle(uint64_t arbiter, CmdimeKeyEvent event);
+// The timer for the last verdict's deadline went off at this time. The answer has a deadline again when
+// the wait goes on.
+CmdimeVerdict cmdime_arbiter_wait_over(uint64_t arbiter, double now);
+// Whether the next key's character matters. Read it from the event only then.
+bool cmdime_arbiter_wants_text(uint64_t arbiter);
+// Whether a click or a scroll would cancel something.
+bool cmdime_arbiter_watches_pointer(uint64_t arbiter);
+// A mouse button went down, or with is_click false the user scrolled.
+CmdimeVerdict cmdime_arbiter_pointer_used(uint64_t arbiter, bool is_click);
+// The settings window records a shortcut, or stopped.
+void cmdime_arbiter_set_capturing(uint64_t arbiter, bool is_capturing);
+// Events may have gone by unseen: the tap was off, the machine slept or the screen was locked.
+void cmdime_arbiter_interrupted(uint64_t arbiter);
+void cmdime_arbiter_stop(uint64_t arbiter);
+void cmdime_arbiter_seed_caps_lock(uint64_t arbiter, bool is_on);
+// A trigger switch crossed into Latin (0) or into Chinese (1). Gives the number to report what is
+// before the caret with.
+int64_t cmdime_arbiter_arm_space(uint64_t arbiter, uint8_t direction);
+// 0 Han, 1 a letter or digit, 2 something that needs no space, 3 unknown.
+void cmdime_arbiter_read_before_caret(uint64_t arbiter, uint8_t before, int64_t generation);
+void cmdime_arbiter_cancel_space(uint64_t arbiter);
+
+#endif

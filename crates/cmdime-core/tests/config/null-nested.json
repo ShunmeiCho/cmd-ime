@@ -1,0 +1,12 @@
+{
+  "version": 3,
+  "slots": [{"id": "korean", "name": null, "tintHex": null, "symbol": null}],
+  "switchIndicatorBehavior": {"showsExternalChanges": null, "showsOnAppSwitch": null, "hiddenAppIDs": null, "holdSeconds": null},
+  "appRules": [{"app": "com.example.editor", "name": null, "kind": "keepAsIs", "rememberInstead": null}],
+  "websiteRules": [{"match": null, "domain": "example.com", "subdomains": null, "kind": "keepAsIs"}],
+  "bindings": [
+    {"trigger": {"kind": "keyPress", "gesture": null, "keyCode": 38, "keyName": "j", "modifiers": ["option"], "modifierSides": null},
+     "action": {"type": "disable", "role": null, "output": null, "roles": null, "takenFrom": null}, "enabled": true}
+  ],
+  "inputSources": {"korean": {"preferredIDs": null, "languagePrefixes": null, "nameContains": null, "fallbackLanguage": null}}
+}

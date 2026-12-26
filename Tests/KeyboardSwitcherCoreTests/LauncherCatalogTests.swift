@@ -59,6 +59,74 @@ struct LauncherPresenceTests {
         #expect(presence.launcherPID == 29)
     }
 
+    @Test("a change says when the last read that did not show it yet was made")
+    func datesAChange() {
+        var presence = LauncherPresence()
+        _ = presence.record(.other, at: 1)
+        _ = presence.record(.other, at: 2)
+        _ = presence.record(.failed, at: 3)
+        _ = presence.record(.launcher(29), at: 4)
+        #expect(presence.changedAfter == 2)
+
+        _ = presence.record(.launcher(29), at: 5)
+        #expect(presence.changedAfter == 2, "nothing changed")
+        _ = presence.record(.failed, at: 6)
+        _ = presence.record(.failed, at: 7)
+        #expect(presence.launcherPID == nil)
+        #expect(presence.changedAfter == 5)
+    }
+
+    @Test("a look right after a press dates the change that follows; a failed or late one leaves it without a date")
+    func looksAtAPress() {
+        for (read, endedAt, expected) in [
+            (LauncherPresence.Read.other, 1.055, 1.051), (.failed, 1.055, nil), (.other, 1.075, 1.051),
+        ] as [(LauncherPresence.Read, TimeInterval, TimeInterval?)] {
+            var presence = LauncherPresence()
+            _ = presence.record(.other, at: 1)
+            let hasChanged = presence.recordLook(read, pressedAt: 1.05, begunAt: 1.051, endedAt: endedAt)
+            #expect(!hasChanged)
+            _ = presence.record(.launcher(29), at: 1.1)
+            #expect(presence.launcherPID == 29)
+            #expect(presence.changedAfter == expected)
+        }
+
+        for (endedAt, expected) in [(1.055, 1), (1.075, nil)] as [(TimeInterval, TimeInterval?)] {
+            var presence = LauncherPresence()
+            _ = presence.record(.other, at: 1)
+            let hasChanged = presence.recordLook(.launcher(29), pressedAt: 1.05, begunAt: 1.051, endedAt: endedAt)
+            #expect(hasChanged)
+            #expect(presence.changedAfter == expected, "the look itself saw the change")
+        }
+    }
+
+    @Test("a change found by a read that took long gets no date, the one after it does")
+    func slowReads() {
+        var presence = LauncherPresence()
+        _ = presence.record(.other, at: 1, endedAt: 1.001)
+        _ = presence.record(.launcher(29), at: 1.1, endedAt: 1.19)
+        #expect(presence.launcherPID == 29)
+        #expect(presence.changedAfter == nil)
+        _ = presence.record(.other, at: 1.2, endedAt: 1.201)
+        #expect(presence.changedAfter == 1.1)
+    }
+
+    @Test("failed looks never hide a panel")
+    func failedLooksHideNothing() {
+        var presence = LauncherPresence()
+        _ = presence.record(.launcher(29), at: 1)
+        for time in [1.01, 1.02, 1.03] {
+            _ = presence.recordLook(.failed, pressedAt: time, begunAt: time, endedAt: time)
+        }
+        #expect(presence.launcherPID == 29)
+    }
+
+    @Test("a panel already showing at the first read has no such time")
+    func firstReadHasNoEarlierOne() {
+        var presence = LauncherPresence()
+        _ = presence.record(.launcher(29), at: 1)
+        #expect(presence.changedAfter == nil)
+    }
+
     @Test("a different launcher replaces the one showing")
     func switchesLaunchers() {
         var presence = LauncherPresence()

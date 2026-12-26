@@ -92,13 +92,33 @@ public struct LauncherPresence: Equatable, Sendable {
 
     /// The launcher whose panel shows, or nil.
     public private(set) var launcherPID: Int32?
+    /// The last change of `launcherPID` came after this read, the last one to find things as they
+    /// were before it; nil when no read had.
+    public private(set) var changedAfter: TimeInterval?
+    private var lastReadAt: TimeInterval?
     private var failedReadsInARow = 0
     private static let failedReadsToHide = 2
 
     public init() {}
 
-    /// Takes one read; true when `launcherPID` changed.
-    public mutating func record(_ read: Read) -> Bool {
+    /// A read that takes longer cannot say when what it found was so, and a look made for a trigger
+    /// tells which side of a change the press was on only when it comes right after the press.
+    public static let maximumLookDelay: TimeInterval = 0.02
+
+    /// Takes the extra read made for a trigger pressed at `pressedAt`. After a failed or late one
+    /// nobody can say whether the press came before the next change or after it, so that change gets
+    /// no `changedAfter`. A failed one does not count towards hiding a panel: enough of those in a
+    /// row stand for a time only between timed reads.
+    public mutating func recordLook(
+        _ read: Read, pressedAt: TimeInterval, begunAt: TimeInterval, endedAt: TimeInterval
+    ) -> Bool {
+        if read == .failed || endedAt - pressedAt > Self.maximumLookDelay { lastReadAt = nil }
+        return read != .failed && record(read, at: begunAt)
+    }
+
+    /// Takes one read, begun at `time`; true when `launcherPID` changed.
+    public mutating func record(_ read: Read, at time: TimeInterval = 0, endedAt: TimeInterval? = nil) -> Bool {
+        if let endedAt, endedAt - time > Self.maximumLookDelay { lastReadAt = nil }
         let before = launcherPID
         switch read {
         case .launcher(let pid):
@@ -113,6 +133,9 @@ public struct LauncherPresence: Equatable, Sendable {
                 launcherPID = nil
             }
         }
-        return launcherPID != before
+        let changed = launcherPID != before
+        if changed { changedAfter = lastReadAt }
+        if read != .failed { lastReadAt = time }
+        return changed
     }
 }

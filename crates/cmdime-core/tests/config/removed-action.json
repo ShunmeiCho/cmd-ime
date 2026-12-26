@@ -1,0 +1,6 @@
+{"version":2,"bindings":[
+  {"trigger":{"kind":"oneShotModifier","keyCode":55,"keyName":"left-command","modifiers":[],"gesture":"tap"},
+   "action":{"type":"switchInputSource","role":"english"},"enabled":true},
+  {"trigger":{"kind":"keyPress","keyCode":15,"keyName":"r","modifiers":["control","option"],"gesture":"tap"},
+   "action":{"type":"recoverPinyin","role":"chinese"},"enabled":true}
+],"inputSources":{}}

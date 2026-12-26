@@ -1,0 +1,53 @@
+{
+  "appRules" : [
+
+  ],
+  "bindings" : [
+
+  ],
+  "hasCompletedSetup" : true,
+  "inputSources" : {
+
+  },
+  "rememberInputSourcePerApp" : false,
+  "restoreAfterPasswordField" : true,
+  "showCapsLockIndicator" : false,
+  "showSwitchIndicator" : true,
+  "slots" : [
+    {
+      "id" : "english",
+      "name" : "English",
+      "tintHex" : "#4D8CFF"
+    },
+    {
+      "id" : "chinese",
+      "name" : "Chinese",
+      "tintHex" : "#33A854"
+    },
+    {
+      "id" : "japanese",
+      "name" : "Japanese",
+      "tintHex" : "#E3574A"
+    }
+  ],
+  "switchIndicatorBehavior" : {
+    "hiddenAppIDs" : [
+
+    ],
+    "showsExternalChanges" : true,
+    "showsOnAppSwitch" : false
+  },
+  "switchIndicatorColorStyle" : "role",
+  "switchIndicatorContentStyle" : "iconAndText",
+  "switchIndicatorCustomColorHex" : "#2F7CF6",
+  "switchIndicatorCustomRoleColorHexes" : {
+
+  },
+  "switchIndicatorScale" : 1.3,
+  "switchIndicatorSize" : "medium",
+  "switchIndicatorSizeFactor" : 1.3,
+  "version" : 1,
+  "websiteRules" : [
+
+  ]
+}
