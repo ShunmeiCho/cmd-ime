@@ -1,0 +1,478 @@
+#if os(macOS)
+import CoreGraphics
+import Foundation
+import XCTest
+@testable import KeyboardSwitcherCore
+
+/// Which source a press selects when scans fail, overlap or come back late, and when a listener is paused in between (B6).
+/// Kotoeri comes and goes. Once it was there this process goes on listing it, as macOS does, so that only a scan tells
+/// whether it still is. The Japanese slot names it first, and falls back on another one that is always there. The scans
+/// are real ones, with a script in the place of keyboardctl.
+@MainActor
+final class InputSourceScansTests: XCTestCase {
+    /// What this process lists. Selecting only remembers the source.
+    private final class Listed: InputSourceService {
+        var sources = [RememberingSources.abc, InputSourceScansTests.other, RememberingSources.kana]
+        private(set) var selected: [String] = []
+        private(set) var timesListed = 0
+
+        func listInputSources() throws -> [InputSourceInfo] {
+            timesListed += 1
+            return sources
+        }
+        func currentInputSource() throws -> InputSourceInfo? { sources.first { $0.id == selected.last } }
+        func selectInputSource(id: String) throws { selected.append(id) }
+    }
+
+    /// A scan that has begun, and ends when the test says so.
+    private struct Scan {
+        let folder: URL
+        var over: URL { folder.appendingPathComponent("over") }
+    }
+
+    private nonisolated static let other = InputSourceInfo(id: "other.japanese", localizedName: "Other", languages: ["ja"], isSelectCapable: true)
+    private let kana = RememberingSources.kana.id, other = InputSourceScansTests.other.id, abc = RememberingSources.abc.id
+    private let without = [RememberingSources.abc, InputSourceScansTests.other]
+    private let with = [RememberingSources.abc, InputSourceScansTests.other, RememberingSources.kana]
+
+    private let listed = Listed()
+    private var begun: [Scan] = []
+    private var timesEnded = 0
+    /// How long the scans asked to wait before each further try, and those waits that are not over.
+    private var waits: [Duration] = []
+    private var waiting: [CheckedContinuation<Void, Never>] = []
+    private var outcomes: [InputSourceScans.Outcome] = []
+    private var notice: String?
+    private var listener: EventTapMonitor?
+    private lazy var switcher = InputSourceSwitcher(config: .default, inputSources: listed, postKana: nil)
+    private lazy var scans: InputSourceScans = {
+        let scans = InputSourceScans(for: switcher, pause: { [unowned self] in await hold($0) }, scan: { [unowned self] in try await scan() })
+        scans.onScan = { [unowned self] in outcomes.append($0) }
+        scans.onNotice = { [unowned self] in notice = $0 }
+        return scans
+    }()
+
+    override func tearDown() async throws { finish() }
+
+    private func finish() {
+        listener?.stop()
+        waiting.forEach { $0.resume() }
+        for scan in begun { try? Data().write(to: scan.over) }
+        runMainLoop(for: 5) { timesEnded == begun.count }
+        for scan in begun { try? FileManager.default.removeItem(at: scan.folder) }
+    }
+
+    private func hold(_ time: Duration) async {
+        waits.append(time)
+        await withCheckedContinuation { waiting.append($0) }
+    }
+
+    private func scan() async throws -> InputSourceRefreshResult {
+        let scan = Scan(folder: FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString))
+        try FileManager.default.createDirectory(at: scan.folder, withIntermediateDirectories: false)
+        let scanner = scan.folder.appendingPathComponent("scanner")
+        try Data("""
+            #!/bin/sh
+            cd "${0%/*}" || exit 9
+            while [ ! -e over ]; do /bin/sleep 0.01; done
+            cat list 2>/dev/null || exit 7
+            """.utf8).write(to: scanner)
+        try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: scanner.path)
+        begun.append(scan)
+        defer { timesEnded += 1 }
+        return try await listed.refreshedInputSources(using: scanner)
+    }
+
+    private func runMainLoop(for time: TimeInterval = 0.02, orUntil isDone: () -> Bool = { false }) {
+        let end = Date(timeIntervalSinceNow: time)
+        while !isDone(), Date() < end { _ = RunLoop.main.run(mode: .default, before: min(end, Date(timeIntervalSinceNow: 0.005))) }
+    }
+
+    /// The scan that `action` makes begin, nil when it makes none.
+    private func scan(begunBy action: () throws -> Void) rethrows -> Scan? {
+        let before = begun.count
+        try action()
+        runMainLoop(for: 0.5) { begun.count > before }
+        XCTAssertLessThanOrEqual(begun.count, before + 1)
+        return begun.count > before ? begun.last : nil
+    }
+
+    /// Asks for a scan, as the app does when macOS says that the sources changed.
+    private func request() -> Scan? {
+        scan { Task { await scans.refresh() } }
+    }
+
+    private func resume() throws -> Scan? {
+        _ = scans
+        let next = EventTapMonitor(switcher: switcher, access: FakeTaps().access, loop: TapLoop(CFRunLoopGetMain()))
+        listener = next
+        return try scan { try next.start() }
+    }
+
+    private func afterTheWaits() -> Scan? {
+        scan {
+            let over = waiting
+            waiting = []
+            over.forEach { $0.resume() }
+        }
+    }
+
+    /// Ends a scan, with nothing found when it fails. Nothing happens when there is no such scan: what a press selects then
+    /// shows that one was missing.
+    private func end(_ scan: Scan?, finding found: [InputSourceInfo]?) throws {
+        guard let scan else { return }
+        if let found { try JSONEncoder().encode(found).write(to: scan.folder.appendingPathComponent("list")) }
+        let before = timesEnded
+        try Data().write(to: scan.over)
+        runMainLoop(for: 5) { timesEnded > before }
+        XCTAssertGreaterThan(timesEnded, before, "the scan is not back")
+        runMainLoop()
+    }
+
+    /// Presses Option+J, the trigger of the Japanese slot, and says what was selected.
+    private func pressJapanese() throws -> String? {
+        try selected {
+            let optionJ = CGEvent(keyboardEventSource: nil, virtualKey: 38, keyDown: true)!
+            optionJ.flags = .maskAlternate
+            XCTAssertNil($0.handle(.keyDown, optionJ))
+        }
+    }
+
+    private func selected(by press: (EventTapMonitor) -> Void) throws -> String? {
+        let before = listed.selected.count
+        press(try XCTUnwrap(listener))
+        runMainLoop(for: 0.05)
+        XCTAssertLessThanOrEqual(listed.selected.count, before + 1)
+        return listed.selected.count > before ? listed.selected.last : nil
+    }
+
+    /// A listener has run and is paused, and the last scan has found Kotoeri gone.
+    private func pauseWithKotoeriGone() throws {
+        let resumed = try resume()
+        try end(resumed, finding: with)
+        try end(request(), finding: without)
+        XCTAssertEqual(try pressJapanese(), other)
+        XCTAssertNil(notice)
+        listener?.stop()
+    }
+
+    // MARK: - After a pause
+
+    func testASourcePutBackIsSelectedOnceTheScanOfTheResumeHasFoundIt() throws {
+        try pauseWithKotoeriGone()
+        let resumed = try resume()
+        XCTAssertEqual(try pressJapanese(), other, "nobody has seen that it is back")
+        XCTAssertTrue(notice?.contains("Hiragana") == true, "the user is not told: \(notice ?? "nothing")")
+
+        try end(resumed, finding: with)
+        XCTAssertEqual(try pressJapanese(), kana)
+        XCTAssertNil(notice)
+    }
+
+    /// Two that no slot names suit the Japanese slot alike, and the first in the list is taken.
+    func testTheFirstOfTwoPutBackIsMissedAsWell() throws {
+        let first = InputSourceInfo(id: "first.japanese", localizedName: "First", languages: ["ja"], isSelectCapable: true)
+        listed.sources = [RememberingSources.abc, first, Self.other]
+        try end(resume(), finding: without)
+        XCTAssertEqual(try pressJapanese(), other)
+        XCTAssertNil(notice)
+        listener?.stop()
+
+        let resumed = try resume()
+        XCTAssertEqual(try pressJapanese(), other)
+        XCTAssertTrue(notice?.hasPrefix("First ") == true, "the user is not told: \(notice ?? "nothing")")
+        try end(resumed, finding: listed.sources)
+        XCTAssertEqual(try pressJapanese(), first.id)
+        XCTAssertNil(notice)
+    }
+
+    func testAScanFromBeforeTheResumeTakesNothingFromTheOneAfterIt() throws {
+        try pauseWithKotoeriGone()
+        let early = request()
+        let resumed = try resume()
+        try end(resumed, finding: with)
+        try end(early, finding: without)
+        XCTAssertEqual(try pressJapanese(), kana)
+        XCTAssertNil(notice)
+    }
+
+    func testTheFirstScanEverLeavesOutWhatOnlyThisProcessLists() throws {
+        let first = try resume()
+        XCTAssertEqual(try pressJapanese(), kana, "no scan has found it gone")
+        try end(first, finding: without)
+        XCTAssertEqual(try pressJapanese(), other)
+        XCTAssertNil(notice)
+    }
+
+    func testAListenerThatCannotStartHasNothingScanned() throws {
+        _ = scans
+        var access = FakeTaps().access
+        access.makeTap = { _, _, _ in nil }
+        let failing = EventTapMonitor(switcher: switcher, access: access, loop: TapLoop(CFRunLoopGetMain()))
+        XCTAssertNil(try scan { XCTAssertThrowsError(try failing.start()) })
+    }
+
+    // MARK: - Two at once
+
+    /// The later one fails, before or after the earlier one is back.
+    func testAnEarlierScanThatWorkedCountsWhenTheLaterOneFails() throws {
+        for (isBack, isEarlierFirst) in [(true, true), (true, false), (false, true), (false, false)] {
+            try pauseWithKotoeriGone()
+            try end(resume(), finding: isBack ? without : with)
+            try end(request(), finding: isBack ? without : with)
+            let earlier = request()
+            let later = request()
+            if isEarlierFirst { try end(earlier, finding: isBack ? with : without) }
+            try end(later, finding: nil)
+            if !isEarlierFirst { try end(earlier, finding: isBack ? with : without) }
+            XCTAssertEqual(try pressJapanese(), isBack ? kana : other, "\(isBack ? "put back" : "removed"), the \(isEarlierFirst ? "earlier" : "later") one first")
+            listener?.stop()
+        }
+    }
+
+    /// Three scans, which find Kotoeri, find it gone or fail, and end in every order.
+    func testWhatTheLastOneBegunThatWorkedFoundIsInUseAfterEveryOrder() {
+        var orders = 0
+        var wrong: [String] = []
+
+        /// `ends` has the scans in the order they end, each with how many have begun by then.
+        func check(_ ends: [(scan: Int, begunBefore: Int)], _ found: [Bool?]) {
+            orders += 1
+            var underWay: [CheckedContinuation<InputSourceRefreshResult, Never>] = []
+            let switcher = InputSourceSwitcher(config: .default, inputSources: listed, postKana: nil)
+            switcher.updateConfig(.default, scan: result(false))
+            let scans = InputSourceScans(for: switcher) { await withCheckedContinuation { underWay.append($0) } }
+            var timesOver = 0
+            for end in ends {
+                while underWay.count < end.begunBefore {
+                    let next = underWay.count + 1
+                    Task { await scans.refresh(); timesOver += 1 }
+                    runMainLoop(for: 5) { underWay.count == next }
+                }
+                let next = timesOver + 1
+                underWay[end.scan].resume(returning: result(found[end.scan]))
+                runMainLoop(for: 5) { timesOver == next }
+            }
+            let expected = (found.last { $0 != nil } ?? false) == true ? kana : other
+            var outcome: SwitchOutcome?
+            switcher.requestSwitch(toSlot: .japanese) { outcome = $0 }
+            runMainLoop(for: 5) { outcome != nil }
+            if outcome != .confirmed || listed.selected.last != expected {
+                wrong.append("\(ends.map { "\($0.scan + 1) of \($0.begunBefore)" }) \(found.map { $0.map { $0 ? "there" : "gone" } ?? "failed" })")
+            }
+        }
+
+        func result(_ found: Bool?) -> InputSourceRefreshResult {
+            InputSourceRefreshResult(
+                sources: found == false ? without : with, listedBefore: found == nil ? nil : Set(with.map(\.id)), fallbackReason: found == nil ? "failed" : nil
+            )
+        }
+
+        func every(_ ends: [(scan: Int, begunBefore: Int)], _ found: [Bool?]) {
+            guard ends.count < 3 else { return check(ends, found) }
+            for begun in max(1, ends.last?.begunBefore ?? 1)...3 {
+                for scan in 0..<begun where !ends.contains(where: { $0.scan == scan }) {
+                    every(ends + [(scan, begun)], found)
+                }
+            }
+        }
+
+        for first in [true, false, nil] as [Bool?] {
+            for second in [true, false, nil] as [Bool?] {
+                for third in [true, false, nil] as [Bool?] { every([], [first, second, third]) }
+            }
+        }
+        XCTAssertEqual(orders, 405)
+        XCTAssertEqual(wrong.count, 0, wrong.prefix(5).joined(separator: "\n"))
+    }
+
+    // MARK: - After a failure
+
+    func testAScanThatFailsIsTriedAgainFourTimesAndNoMore() throws {
+        try pauseWithKotoeriGone()
+        try end(resume(), finding: nil)
+        for _ in 1...4 {
+            XCTAssertEqual(try pressJapanese(), other, "found gone, and listed here all along")
+            try end(afterTheWaits(), finding: nil)
+        }
+        XCTAssertEqual(waits, [.seconds(1), .seconds(2), .seconds(4), .seconds(8)])
+        XCTAssertNil(afterTheWaits())
+        XCTAssertEqual(notice, "Input source refresh failed: The input-source scanner exited with status 7.")
+        XCTAssertEqual(try pressJapanese(), other)
+        XCTAssertTrue(notice?.contains("Hiragana") == true, "the user is not told: \(notice ?? "nothing")")
+
+        try end(request(), finding: with)
+        XCTAssertEqual(try pressJapanese(), kana)
+        XCTAssertNil(notice)
+        XCTAssertNil(afterTheWaits())
+    }
+
+    func testTheFirstTryThatWorksIsTheLast() throws {
+        try pauseWithKotoeriGone()
+        try end(resume(), finding: nil)
+        try end(afterTheWaits(), finding: nil)
+        try end(afterTheWaits(), finding: with)
+        XCTAssertEqual(try pressJapanese(), kana)
+        XCTAssertNil(notice)
+        XCTAssertEqual(waits.count, 2)
+        XCTAssertNil(afterTheWaits())
+    }
+
+    /// Two that fail one after the other do not have twice as many tries.
+    func testALaterRequestTakesOverTheTries() throws {
+        try pauseWithKotoeriGone()
+        try end(resume(), finding: nil)
+        try end(request(), finding: nil)
+        XCTAssertEqual(waits, [.seconds(1), .seconds(1)])
+        try end(afterTheWaits(), finding: with)
+        XCTAssertEqual(waits.count, 2)
+        XCTAssertEqual(try pressJapanese(), kana)
+    }
+
+    func testNothingIsTriedAgainOnceTheListenerHasStopped() throws {
+        try pauseWithKotoeriGone()
+        try end(resume(), finding: nil)
+        XCTAssertEqual(waits.count, 1)
+        listener?.stop()
+        XCTAssertNil(afterTheWaits())
+
+        try end(request(), finding: nil)
+        XCTAssertEqual(waits.count, 1, "asked for in the pause")
+    }
+
+    func testATryUnderWayWhenTheListenerStopsChangesNothing() throws {
+        try pauseWithKotoeriGone()
+        try end(resume(), finding: nil)
+        let tried = afterTheWaits()
+        XCTAssertNotNil(tried)
+        listener?.stop()
+        let before = outcomes
+        try end(tried, finding: with)
+        XCTAssertEqual(outcomes, before)
+        XCTAssertNil(afterTheWaits())
+
+        let resumed = try resume()
+        XCTAssertEqual(try pressJapanese(), other)
+        try end(resumed, finding: with)
+        XCTAssertEqual(try pressJapanese(), kana)
+    }
+
+    // MARK: - A request that is cancelled
+
+    /// Asks for a scan, and cancels that once the scan has begun and `meanwhile` is over.
+    private func requestAndCancel(meanwhile: () throws -> Void = {}) throws {
+        let before = outcomes
+        var outcome: InputSourceScans.Outcome?
+        var request: Task<Void, Never>?
+        XCTAssertNotNil(scan { request = Task { outcome = await scans.refresh() } })
+        try meanwhile()
+        request?.cancel()
+        runMainLoop(for: 5) { outcome != nil }
+        runMainLoop()
+        XCTAssertEqual(outcome, .passedOver)
+        XCTAssertEqual(outcomes, before)
+    }
+
+    func testACancelledRequestChangesNothing() throws {
+        try pauseWithKotoeriGone()
+        try end(resume(), finding: without)
+        try requestAndCancel()
+        XCTAssertNil(notice)
+        XCTAssertEqual(try pressJapanese(), other)
+        XCTAssertNil(notice)
+
+        // Nor when a key was pressed before it was cancelled.
+        try requestAndCancel { XCTAssertEqual(try pressJapanese(), other) }
+        XCTAssertNil(notice)
+        XCTAssertEqual(try pressJapanese(), other)
+        XCTAssertNil(notice)
+        XCTAssertEqual(waits, [])
+    }
+
+    func testACancelledRequestLeavesTheOneBeforeItsTriesAndNoMore() throws {
+        try pauseWithKotoeriGone()
+        try end(resume(), finding: nil)
+        try requestAndCancel()
+        XCTAssertEqual(waits, [.seconds(1)], "the wait goes on")
+        try end(afterTheWaits(), finding: nil)
+
+        // This wait is over before the other request is cancelled.
+        try requestAndCancel { XCTAssertNil(afterTheWaits()) }
+        XCTAssertEqual(waits, [.seconds(1), .seconds(2), .seconds(4)])
+        try end(afterTheWaits(), finding: nil)
+        try requestAndCancel { XCTAssertNil(afterTheWaits()) }
+        XCTAssertNil(afterTheWaits())
+        try requestAndCancel()
+        XCTAssertNil(afterTheWaits())
+        XCTAssertEqual(waits.count, 4)
+        XCTAssertEqual(notice, "Input source refresh failed: The input-source scanner exited with status 7.")
+    }
+
+    /// The first one failed when the second was to say how things are.
+    func testAFailureIsToldWhenTheRequestAfterItIsCancelled() throws {
+        try pauseWithKotoeriGone()
+        try end(resume(), finding: without)
+        let first = request()
+        try requestAndCancel {
+            try end(first, finding: nil)
+            XCTAssertNil(notice)
+        }
+        XCTAssertEqual(notice, "Input source refresh failed: The input-source scanner exited with status 7.")
+        try end(afterTheWaits(), finding: with)
+        XCTAssertEqual(try pressJapanese(), kana)
+        XCTAssertNil(notice)
+    }
+
+    // MARK: - What the app hears
+
+    func testAScannerThatHangsIsAFailure() throws {
+        try pauseWithKotoeriGone()
+        let before = timesEnded
+        _ = try resume()
+        runMainLoop(for: 5) { timesEnded > before }
+        runMainLoop()
+        XCTAssertEqual(notice, "Input source refresh failed: The input-source scanner did not finish in time.")
+        try end(afterTheWaits(), finding: with)
+        XCTAssertEqual(try pressJapanese(), kana)
+        XCTAssertNil(notice)
+    }
+
+    /// App Memory picks from the app's list, which must not bring back what a scan found gone.
+    func testAfterAFailureTheAppGoesByTheSameListAsTheKeys() throws {
+        try pauseWithKotoeriGone()
+        try end(resume(), finding: nil)
+        guard case .failed(_, let sources)? = outcomes.last else { return XCTFail("\(outcomes)") }
+        XCTAssertEqual(sources, without)
+    }
+
+    // MARK: - What does not change
+
+    func testASlotThatHasItsFirstChoiceNeitherWaitsNorLooks() throws {
+        try end(resume(), finding: with)
+        listener?.stop()
+        _ = try resume()
+        let before = listed.timesListed
+        XCTAssertEqual(try pressJapanese(), kana)
+        XCTAssertEqual(try selected {
+            _ = $0.handle(.flagsChanged, leftCommand(.maskCommand))
+            _ = $0.handle(.flagsChanged, leftCommand([]))
+        }, abc)
+        XCTAssertEqual(listed.timesListed, before)
+        XCTAssertNil(notice)
+    }
+
+    private func leftCommand(_ flags: CGEventFlags) -> CGEvent {
+        let event = CGEvent(keyboardEventSource: nil, virtualKey: 55, keyDown: true)!
+        event.flags = flags
+        return event
+    }
+
+    func testAFallbackThatIsNotForWantOfAScanIsNoNews() throws {
+        listed.sources = without
+        try end(resume(), finding: without)
+        _ = request()
+        XCTAssertEqual(try pressJapanese(), other)
+        XCTAssertNil(notice)
+    }
+}
+#endif
