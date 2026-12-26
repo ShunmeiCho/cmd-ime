@@ -230,6 +230,13 @@ final class InputSourceScansTests: XCTestCase {
         }
     }
 
+    @MainActor
+    private final class UnderWay {
+        var scans: [CheckedContinuation<InputSourceRefreshResult, Never>] = []
+        var timesOver = 0
+        var outcome: SwitchOutcome?
+    }
+
     /// Three scans, which find Kotoeri, find it gone or fail, and end in every order.
     func testWhatTheLastOneBegunThatWorkedFoundIsInUseAfterEveryOrder() {
         var orders = 0
@@ -238,26 +245,24 @@ final class InputSourceScansTests: XCTestCase {
         /// `ends` has the scans in the order they end, each with how many have begun by then.
         func check(_ ends: [(scan: Int, begunBefore: Int)], _ found: [Bool?]) {
             orders += 1
-            var underWay: [CheckedContinuation<InputSourceRefreshResult, Never>] = []
+            let underWay = UnderWay()
             let switcher = InputSourceSwitcher(config: .default, inputSources: listed, postKana: nil)
             switcher.updateConfig(.default, scan: result(false))
-            let scans = InputSourceScans(for: switcher) { await withCheckedContinuation { underWay.append($0) } }
-            var timesOver = 0
+            let scans = InputSourceScans(for: switcher) { await withCheckedContinuation { underWay.scans.append($0) } }
             for end in ends {
-                while underWay.count < end.begunBefore {
-                    let next = underWay.count + 1
-                    Task { await scans.refresh(); timesOver += 1 }
-                    runMainLoop(for: 5) { underWay.count == next }
+                while underWay.scans.count < end.begunBefore {
+                    let next = underWay.scans.count + 1
+                    Task { await scans.refresh(); underWay.timesOver += 1 }
+                    runMainLoop(for: 5) { underWay.scans.count == next }
                 }
-                let next = timesOver + 1
-                underWay[end.scan].resume(returning: result(found[end.scan]))
-                runMainLoop(for: 5) { timesOver == next }
+                let next = underWay.timesOver + 1
+                underWay.scans[end.scan].resume(returning: result(found[end.scan]))
+                runMainLoop(for: 5) { underWay.timesOver == next }
             }
             let expected = (found.last { $0 != nil } ?? false) == true ? kana : other
-            var outcome: SwitchOutcome?
-            switcher.requestSwitch(toSlot: .japanese) { outcome = $0 }
-            runMainLoop(for: 5) { outcome != nil }
-            if outcome != .confirmed || listed.selected.last != expected {
+            switcher.requestSwitch(toSlot: .japanese) { underWay.outcome = $0 }
+            runMainLoop(for: 5) { underWay.outcome != nil }
+            if underWay.outcome != .confirmed || listed.selected.last != expected {
                 wrong.append("\(ends.map { "\($0.scan + 1) of \($0.begunBefore)" }) \(found.map { $0.map { $0 ? "there" : "gone" } ?? "failed" })")
             }
         }
