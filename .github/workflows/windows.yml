@@ -36,6 +36,7 @@ on:
           - mode written back
           - input method taken away
           - layout unloaded
+          - swallowed and exchanged
           - product
           - rehearsal of the measurement
           - measurement
@@ -861,7 +862,7 @@ jobs:
   away:
     name: Tried from outside, part ${{ matrix.part }}, machine ${{ matrix.machine }}
     needs: [lab, app]
-    if: ${{ inputs.what == 'away from Pinyin' || inputs.what == 'single keys' || inputs.what == 'open questions' || inputs.what == 'mode written back' || inputs.what == 'input method taken away' || inputs.what == 'layout unloaded' }}
+    if: ${{ inputs.what == 'away from Pinyin' || inputs.what == 'single keys' || inputs.what == 'open questions' || inputs.what == 'mode written back' || inputs.what == 'input method taken away' || inputs.what == 'layout unloaded' || inputs.what == 'swallowed and exchanged' }}
     runs-on: windows-latest
     strategy:
       fail-fast: false
@@ -872,7 +873,8 @@ jobs:
           ${{ fromJSON(inputs.what == 'open questions' && '["same", "each", "cut", "flicker", "english"]'
           || inputs.what == 'single keys' && '["keys"]' || inputs.what == 'mode written back' && '["back"]'
           || inputs.what == 'input method taken away' && '["gone", "moment-message", "moment-Win-and-Space", "moment-keys-alone"]'
-          || inputs.what == 'layout unloaded' && '["unloaded-nothing", "unloaded-message", "unloaded-late", "unloaded-program", "unloaded-exchanged"]' || '["away"]') }}
+          || inputs.what == 'layout unloaded' && '["unloaded-nothing", "unloaded-message", "unloaded-late", "unloaded-program", "unloaded-exchanged"]'
+          || inputs.what == 'swallowed and exchanged' && '["swallowed", "unloaded-exchanged", "unloaded-exchanged-message", "unloaded-exchanged-keys"]' || '["away"]') }}
     continue-on-error: true
     timeout-minutes: 150
     env:
@@ -884,7 +886,7 @@ jobs:
       - *exe
 
       - name: Fetch the program
-        if: ${{ inputs.what == 'layout unloaded' }}
+        if: ${{ inputs.what == 'layout unloaded' || inputs.what == 'swallowed and exchanged' }}
         uses: actions/download-artifact@v8
         with:
           name: winime

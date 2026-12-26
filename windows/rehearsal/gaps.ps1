@@ -11,7 +11,10 @@
 #   gone     Pinyin and Wubi have one layout number, and one of them is taken out of the list. What is the number worth then?
 #   moment-  Somebody switches with a message or with Win and Space, or only types, at the moment Wubi takes the place of Pinyin.
 #   unloaded-  Pinyin is taken out of the list, and Windows unloads the layout. What does a request for it do then, and does Pinyin
-#            still work once it is back?
+#            still work once it is back? The three with "exchanged" put Wubi in its place: with the program, with the message alone,
+#            and with Pinyin selected before and nothing but typing.
+#   swallowed  Another program has a hook in front of the one of the program and keeps a letter for itself. Is Ctrl with that letter
+#            a tap then, and does anything else tell of the letter?
 
 Add-Type -TypeDefinition @'
 using System;
@@ -108,6 +111,89 @@ namespace Lab {
         while (clock.Elapsed.TotalMilliseconds < after + 1) Thread.SpinWait(50);
       }
       return seen.ToArray();
+    }
+  }
+
+  // A hook as another program has it: put in after the one of the program and therefore called before it, it keeps one key for
+  // itself. Beside it a window that is told of the keyboards without any hook, and a look at the time of the last input: what
+  // else could a program see of such a key?
+  public static class Kept {
+    delegate IntPtr Callback(int code, IntPtr what, IntPtr about);
+    [StructLayout(LayoutKind.Sequential)] struct Message { public IntPtr window; public uint message; public IntPtr what, about; public uint time; public int x, y; }
+    [StructLayout(LayoutKind.Sequential)] struct Device { public ushort page, usage; public uint how; public IntPtr target; }
+    [StructLayout(LayoutKind.Sequential)] struct LastInput { public uint size, time; }
+    [DllImport("user32.dll", SetLastError = true)] static extern IntPtr SetWindowsHookExW(int kind, Callback callback, IntPtr module, uint thread);
+    [DllImport("user32.dll")] static extern bool UnhookWindowsHookEx(IntPtr hook);
+    [DllImport("user32.dll")] static extern IntPtr CallNextHookEx(IntPtr hook, int code, IntPtr what, IntPtr about);
+    [DllImport("user32.dll")] static extern int GetMessageW(out Message message, IntPtr window, uint first, uint last);
+    [DllImport("user32.dll")] static extern IntPtr DispatchMessageW(ref Message message);
+    [DllImport("user32.dll")] static extern bool PostThreadMessageW(uint thread, uint message, IntPtr what, IntPtr about);
+    [DllImport("kernel32.dll")] static extern uint GetCurrentThreadId();
+    [DllImport("kernel32.dll", CharSet = CharSet.Unicode)] static extern IntPtr GetModuleHandleW(string name);
+    [DllImport("user32.dll", CharSet = CharSet.Unicode, SetLastError = true)] static extern IntPtr CreateWindowExW(uint more, string kind, string title, uint how, int x, int y, int w, int h, IntPtr parent, IntPtr menu, IntPtr module, IntPtr about);
+    [DllImport("user32.dll", SetLastError = true)] static extern bool RegisterRawInputDevices(Device[] devices, uint count, uint size);
+    [DllImport("user32.dll")] static extern uint GetRawInputData(IntPtr input, uint command, byte[] data, ref uint size, uint header);
+    [DllImport("user32.dll")] static extern bool GetLastInputInfo(ref LastInput input);
+    [DllImport("user32.dll")] static extern short GetAsyncKeyState(int key);
+
+    static Callback callback;
+    static Thread runner;
+    static uint thread;
+    static volatile int key;
+    static volatile bool keeps;
+    static Exception problem;
+    // What came of the key and of all the others: to this hook, and to the window.
+    public static volatile int Hooked, Swallowed, Raw, RawOthers;
+
+    public static void Begin(int keyToKeep) {
+      key = keyToKeep;
+      problem = null;
+      var is_ready = new ManualResetEvent(false);
+      runner = new Thread(() => Run(is_ready));
+      runner.Start();
+      is_ready.WaitOne();
+      if (problem != null) throw problem;
+    }
+    public static void Keep(bool now) { keeps = now; Hooked = Swallowed = Raw = RawOthers = 0; }
+    public static void End() { PostThreadMessageW(thread, 0x12, IntPtr.Zero, IntPtr.Zero); runner.Join(); }
+    public static uint LastTime() { var last = new LastInput { size = 8 }; GetLastInputInfo(ref last); return last.time; }
+    public static bool IsDown() { return GetAsyncKeyState(key) < 0; }
+
+    static IntPtr OnKey(int code, IntPtr what, IntPtr about) {
+      if (code == 0 && Marshal.ReadInt32(about) == key) {
+        Hooked++;
+        if (keeps) { Swallowed++; return new IntPtr(1); }
+      }
+      return CallNextHookEx(IntPtr.Zero, code, what, about);
+    }
+    static void Run(ManualResetEvent is_ready) {
+      IntPtr hook = IntPtr.Zero;
+      try {
+        thread = GetCurrentThreadId();
+        var window = CreateWindowExW(0, "STATIC", "", 0, 0, 0, 0, 0, new IntPtr(-3), IntPtr.Zero, IntPtr.Zero, IntPtr.Zero);
+        if (window == IntPtr.Zero) throw new Win32Exception();
+        var keyboards = new[] { new Device { page = 1, usage = 6, how = 0x100, target = window } };
+        if (!RegisterRawInputDevices(keyboards, 1, (uint)Marshal.SizeOf(typeof(Device)))) throw new Win32Exception();
+        callback = OnKey;
+        hook = SetWindowsHookExW(13, callback, GetModuleHandleW(null), 0);
+        if (hook == IntPtr.Zero) throw new Win32Exception();
+      } catch (Exception error) { problem = error; }
+      is_ready.Set();
+      if (problem != null) return;
+      Message message;
+      while (GetMessageW(out message, IntPtr.Zero, 0, 0) > 0) {
+        if (message.message == 0xff) {
+          var data = new byte[128];
+          uint size = 128;
+          uint header = (uint)(8 + 2 * IntPtr.Size);
+          // The key stands six bytes behind the header.
+          if (GetRawInputData(message.about, 0x10000003, data, ref size, header) != uint.MaxValue && BitConverter.ToUInt32(data, 0) == 1) {
+            if (BitConverter.ToUInt16(data, (int)header + 6) == key) Raw++; else RawOthers++;
+          }
+        }
+        DispatchMessageW(ref message);
+      }
+      UnhookWindowsHookEx(hook);
     }
   }
 }
@@ -657,7 +743,8 @@ function Try-Unloaded($way, $delay) {
   $steps = Get-Script 'tap' right 80
   $letters = $steps[2..($steps.Count - 1)] | ForEach-Object { , (($_[0] - 60), $_[1]) }
   $before = Read-App $app
-  $change = Start-Change $(if ($way -eq 'exchanged') { 'exchanged' } else { 'removed' })
+  if ($way -eq 'exchanged-keys') { $null = Send-To $app pinyin }
+  $change = Start-Change $(if ($way -like 'exchanged*') { 'exchanged' } else { 'removed' })
   try {
     Need-Front $app 'the change'
     [Lab.Moments]::Begin($places)
@@ -670,7 +757,9 @@ function Try-Unloaded($way, $delay) {
       $at = [Math]::Round(([DateTime]::UtcNow - $moment).TotalMilliseconds)
       $had = [Lab.Gaps]::Loaded()
       if ($way -in 'program', 'exchanged') { Play $steps } else {
-        if ($way -ne 'nothing') { Post-To $app pinyin }
+        # As long as the tap takes that the others make.
+        Pause-For 60
+        if ($way -notin 'nothing', 'exchanged-keys') { Post-To $app pinyin }
         Play $letters
       }
       End-Change $change
@@ -719,6 +808,99 @@ function Measure-Unloaded {
     if ($script:caller) { $script:caller.StandardInput.WriteLine('quit') }
   }
   $script:rows | Group-Object way, was_loaded, at_once, layout, then -CaseSensitive | ForEach-Object { "$($_.Count) x $($_.Name)" }
+}
+
+# ---- swallowed
+
+# Ctrl and K, where the hook in front of the one of the program keeps K. Typed from the US keyboard, so Chinese says that it switched.
+function Try-Swallowed($order, $keeps) {
+  $app = $script:watched = $script:elsewhere
+  $null = Bring $app 'to begin with'
+  Begin-With $app us
+  $before = Read-App $app
+  $steps = Get-Script $order right 80 | ForEach-Object { , ($_[0], $(if ($_[1][0] -eq 0x43) { 0x4b, 0x25, $_[1][2] } else { $_[1] })) }
+  $has_program = $null -ne (Get-Process winime -ErrorAction Ignore)
+  $seen = if ($has_program) { Keys-Seen }
+  Need-Front $app 'the keys'
+  [Lab.Kept]::Keep($keeps)
+  Play $steps
+  $typed = Type-Keys $app @() $before { $args[0] -cin $types_as.us, $types_as.pinyin }
+  $has = '0x{0:x8}' -f [Lab.Native]::LayoutOf($app.top)
+  # Two for Ctrl, two for K and two for each of the six keys of the probe.
+  $program_saw = if ($has_program) { (Keys-Seen) - $seen }
+  $saw = "the program saw $program_saw of 16; the hook in front had K $([Lab.Kept]::Hooked) times and kept $([Lab.Kept]::Swallowed); without a hook K came $([Lab.Kept]::Raw) times, other keys $([Lab.Kept]::RawOthers)"
+  Keep-Row ([ordered]@{
+    cell = $script:cell; step = 'result'; program = 'lab'; way = $script:way; typed = $typed; layout = $has; switched = $typed -ceq $types_as.pinyin
+    hooked = [Lab.Kept]::Hooked; swallowed = [Lab.Kept]::Swallowed; raw = [Lab.Kept]::Raw; raw_others = [Lab.Kept]::RawOthers; program_saw = $program_saw; sent = [Lab.Product]::Sent
+  })
+  "'$typed' ($has); $saw"
+}
+
+# K alone. What changes for a program that has no hook, or whose hook is behind?
+function Try-Alone($keeps) {
+  $app = $script:watched = $script:elsewhere
+  $null = Bring $app 'K alone'
+  Need-Front $app 'K alone'
+  $seen = Keys-Seen
+  [Lab.Kept]::Keep($keeps)
+  $later = $down = 0
+  for ($n = 0; $n -lt 20; $n++) {
+    $last = [Lab.Kept]::LastTime()
+    Pause-For 60
+    Play (, (0, (0x4b, 0x25, 0)))
+    Pause-For 20
+    if ([Lab.Kept]::IsDown()) { $down++ }
+    if ([Lab.Kept]::LastTime() -ne $last) { $later++ }
+    Play (, (0, (0x4b, 0x25, 2)))
+    Pause-For 20
+  }
+  Pause-For 2500
+  $now = Keys-Seen
+  $row = [ordered]@{
+    cell = $script:cell; step = 'alone'; keeps = $keeps; pressed = 20; hooked = [Lab.Kept]::Hooked; swallowed = [Lab.Kept]::Swallowed; raw = [Lab.Kept]::Raw
+    last_input_changed = $later; down = $down; program_saw = $now - $seen
+  }
+  Record $row
+  "20 times down and up: the hook in front had $($row.hooked) and kept $($row.swallowed), the window without a hook $($row.raw), the program $($row.program_saw); the time of the last input changed $later times, Windows called K down $down times"
+}
+
+function Measure-Swallowed {
+  $script:caller, $script:writer, $script:program, $script:rows, $script:document = $null, $null, '', @(), $null
+  $script:folder = "$PWD\product"
+  Measure-It 'the program that opens the others' { $script:program = Build-Caller; 'built' }
+  Open-Other
+  try {
+    Measure-It 'the program starts' { "process $(Start-Product), $((Get-FileHash "$script:folder\winime.exe").Hash.ToLower())" }
+    Measure-It 'another hook in front of it' { [Lab.Kept]::Begin(0x4b); 'installed after it' }
+    foreach ($keeps in $false, $true) { Measure-It "K alone, $(if ($keeps) { 'kept' } else { 'let through' })" { Try-Alone $keeps } }
+    # The one that is installed last is called first, and the program may have installed its own again meanwhile.
+    $installed = { (Ask-Program status).text -match 'hook: installed, (\d+) times' | Out-Null; $Matches[1] }
+    Measure-It 'how often its hook was installed' { & $installed }
+    Measure-It 'the other hook in front again' { [Lab.Kept]::End(); [Lab.Kept]::Begin(0x4b); 'installed after it' }
+    for ($round = 1; $round -le 5; $round++) {
+      foreach ($order in 'Ctrl and C', 'Ctrl let go before C') {
+        $script:way = "K let through, $($order -replace 'C$', 'K')"
+        Measure-It "$script:way, $round" { Try-Swallowed $order $false }
+      }
+    }
+    for ($round = 1; $round -le 15; $round++) {
+      foreach ($order in 'Ctrl and C', 'Ctrl let go before C') {
+        $script:way = "K kept, $($order -replace 'C$', 'K')"
+        Measure-It "$script:way, $round" { Try-Swallowed $order $true }
+      }
+    }
+    Measure-It 'how often its hook was installed by the end' { & $installed }
+    Measure-It 'the program ends' { Stop-Product }
+    for ($round = 1; $round -le 5; $round++) { $script:way = 'without the program, K kept'; Measure-It "$script:way, $round" { Try-Swallowed 'Ctrl and C' $true } }
+  } finally {
+    if ([Lab.Kept]::Hooked -ne $null) { try { [Lab.Kept]::End() } catch { "$_" } }
+    Get-Process winime -ErrorAction Ignore | Stop-Process -Force
+    Copy-Item $log_file "$Out/log.txt" -ErrorAction Ignore
+    Measure-It 'a keyboard layout at the end' { $null = Bring $script:elsewhere end; $null = Send-To $script:elsewhere us; 'selected' }
+    Close-Other
+    if ($script:caller) { $script:caller.StandardInput.WriteLine('quit') }
+  }
+  $script:rows | Group-Object way, typed -CaseSensitive | ForEach-Object { "$($_.Count) x $($_.Name)" }
 }
 
 # ---- all of them
