@@ -25,6 +25,10 @@ public final class InputSourceSwitcher: @unchecked Sendable {
     var onRequest: (@Sendable () -> Void)?
     var onTriggerLanded: ((_ previous: InputSourceInfo?, _ current: InputSourceInfo) -> Void)?
     var onConfigChange: ((SwitcherConfig) -> Void)?
+    // For the scans. The second is there while the last one that worked may be out of date. It gets the source a slot
+    // would have had if that one had not found it gone.
+    var onListenerChange: ((_ isRunning: Bool) -> Void)?
+    var onLeftOut: ((InputSourceInfo) -> Void)?
 
     private let inputSources: InputSourceService
     /// Nil posts nothing: a listener that never starts has nothing to activate.
@@ -109,21 +113,30 @@ public final class InputSourceSwitcher: @unchecked Sendable {
         refreshResolvedSources()
     }
 
+    func listenerDidStart() {
+        onListenerChange?(true)
+    }
+
     /// What this process lists now, less what the last scan found gone. A long-running process can keep listing
     /// sources the user removed: those it listed when the scan began and the scan did not find. Never kept: the scan
     /// may be older than the last change, and this process may see a change at any time.
-    private func currentSources() throws -> [InputSourceInfo] {
+    func currentSources() throws -> [InputSourceInfo] {
         guard let scan else { return try inputSources.listInputSources() }
         // Without it nothing says which ones the scan found gone.
-        guard let before = scan.listedBefore else { return scan.sources }
+        guard scan.listedBefore != nil else { return scan.sources }
         do {
-            let listed = try inputSources.listInputSources()
-            let now = Set(listed.map(\.id)), known = before.union(scan.sources.map(\.id))
-            return scan.sources.filter { now.contains($0.id) } + listed.filter { !known.contains($0.id) }
+            return inUse(of: try inputSources.listInputSources())
         } catch {
             reportRefreshFailure(error)
             return scan.sources
         }
+    }
+
+    private func inUse(of listed: [InputSourceInfo]) -> [InputSourceInfo] {
+        guard let scan else { return listed }
+        guard let before = scan.listedBefore else { return scan.sources }
+        let now = Set(listed.map(\.id)), known = before.union(scan.sources.map(\.id))
+        return scan.sources.filter { now.contains($0.id) } + listed.filter { !known.contains($0.id) }
     }
 
     private func refreshResolvedSources() {
@@ -206,6 +219,7 @@ public final class InputSourceSwitcher: @unchecked Sendable {
     func listenerDidStop() {
         queue.retire()
         recentSlots.removeAll()
+        onListenerChange?(false)
     }
 
     /// Lets the main thread select what was asked for so far, so that the next letter lands in the new
@@ -242,7 +256,9 @@ public final class InputSourceSwitcher: @unchecked Sendable {
             fail(current, error.localizedDescription)
             return
         }
-        guard let source = resolvedSource(for: target) else {
+        let resolved = resolvedSource(for: target)
+        if case .slot(let slot) = target { tellWhatWasLeftOut(of: slot, for: resolved) }
+        guard let source = resolved else {
             fail(current, CoreLocalization.text("No input method matched this switch slot."))
             return
         }
@@ -300,6 +316,17 @@ public final class InputSourceSwitcher: @unchecked Sendable {
             }
         }
         return resolvedSources[role]
+    }
+
+    private func tellWhatWasLeftOut(of slot: InputRole, for source: InputSourceInfo?) {
+        guard let onLeftOut else { return }
+        // A slot that has its first choice misses nothing.
+        if let source, source.id == config.preference(for: slot).preferredIDs.first { return }
+        // In the order this process lists them, which decides between two that suit a slot alike.
+        guard let listed = try? inputSources.listInputSources(),
+              let best = InputSourceMatcher.bestMatch(for: slot, sources: listed, config: config),
+              !inUse(of: listed).contains(where: { $0.id == best.id }) else { return }
+        onLeftOut(best)
     }
 
     private func select(_ source: InputSourceInfo, target: Target, for current: Switch, after delay: TimeInterval) {

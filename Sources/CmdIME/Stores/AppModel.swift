@@ -472,7 +472,9 @@ final class AppModel: ObservableObject {
         }
         refreshCurrentRole()
         indicatorOccasions.update()
+        // Before the listener starts: it has the sources scanned for.
         scans.onScan = { [weak self] in self?.scanned($0) }
+        scans.onNotice = { [weak self] problem in self?.updateNotices { $0.sourcesScanned(problem) } }
         sourceChangeObserver = InputSourceChangeObserver { [weak self] in
             Task { await self?.refreshSources() }
         }
@@ -511,9 +513,13 @@ final class AppModel: ObservableObject {
 
     private func scanned(_ outcome: InputSourceScans.Outcome) {
         switch outcome {
-        case .taken(let sources), .failed(_, let sources?): apply(scanned: sources)
-        case .failed(let reason, nil): statusText = reason
-        case .passedOver: break
+        case .taken(let sources):
+            apply(scanned: sources)
+        case .failed(let reason, let sources):
+            if let sources { apply(scanned: sources) }
+            statusText = reason
+        case .passedOver:
+            break
         }
     }
 
@@ -540,8 +546,8 @@ final class AppModel: ObservableObject {
         .deletingLastPathComponent()
         .appendingPathComponent("keyboardctl")
 
-    /// Replaces the list with a snapshot taken by a fresh keyboardctl process.
-    /// A newer request supersedes this one; a superseded request reports false.
+    /// Replaces the list with a snapshot taken by a fresh keyboardctl process. False when a later request says how
+    /// things are, and when nothing could be listed.
     @discardableResult
     func refreshSources(announce: Bool = false) async -> Bool {
         if announce {
@@ -1658,10 +1664,14 @@ final class AppModel: ObservableObject {
         }
     }
 
-    /// Every switch ends here, so an unchanged answer must not redraw the settings window.
     private func switchEnded(_ outcome: SwitchOutcome) {
+        updateNotices { $0.switchEnded(outcome) }
+    }
+
+    /// Every switch and every scan ends here, so an unchanged answer must not redraw the settings window.
+    private func updateNotices(_ update: (inout SettingsNotices) -> Void) {
         var next = notices
-        next.switchEnded(outcome)
+        update(&next)
         if next != notices { notices = next }
     }
 

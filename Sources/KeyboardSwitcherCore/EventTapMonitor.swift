@@ -139,6 +139,7 @@ public final class EventTapMonitor: @unchecked Sendable {
             pointer.watch(with: clicks, on: runLoop)
         }
         observeGaps()
+        switcher.listenerDidStart()
         onMessage?(CoreLocalization.text("Listener started."))
     }
 

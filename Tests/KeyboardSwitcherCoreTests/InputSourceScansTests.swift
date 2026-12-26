@@ -357,6 +357,70 @@ final class InputSourceScansTests: XCTestCase {
         XCTAssertEqual(try pressJapanese(), kana)
     }
 
+    #if DEBUG
+    /// With a scanner that never works, in a pause and with tries given up in every pause.
+    func testRequestsThatFailedDoNotPileUp() throws {
+        var underWay: [CheckedContinuation<InputSourceRefreshResult, Never>] = [], waiting: [CheckedContinuation<Void, Never>] = []
+        var last: InputSourceScans.Outcome?
+        let failure = InputSourceRefreshResult(sources: with, listedBefore: nil, fallbackReason: "no scanner")
+        let scans = InputSourceScans(
+            for: switcher, pause: { _ in await withCheckedContinuation { waiting.append($0) } },
+            scan: { await withCheckedContinuation { underWay.append($0) } }
+        )
+        func end(_ index: Int, _ result: InputSourceRefreshResult) {
+            underWay.remove(at: index).resume(returning: result)
+            runMainLoop()
+        }
+        func request() {
+            let next = underWay.count + 1
+            Task { last = await scans.refresh() }
+            runMainLoop(for: 5) { underWay.count == next }
+        }
+
+        for _ in 1...20 {
+            request()
+            end(0, failure)
+        }
+        XCTAssertEqual(scans.requestsKeptForTesting, 1)
+
+        for _ in 1...5 {
+            switcher.listenerDidStart()
+            runMainLoop(for: 5) { underWay.count == 1 }
+            end(0, failure)
+            waiting.removeLast().resume()
+            runMainLoop(for: 5) { underWay.count == 1 }
+            switcher.listenerDidStop()
+            end(0, failure)
+        }
+        XCTAssertEqual(scans.requestsKeptForTesting, 1)
+
+        // The earlier of two fails first, and the later one is cancelled.
+        for _ in 1...5 {
+            request()
+            let later = Task { await scans.refresh() }
+            runMainLoop(for: 5) { underWay.count == 2 }
+            end(0, failure)
+            later.cancel()
+            end(0, failure)
+        }
+        XCTAssertEqual(scans.requestsKeptForTesting, 1)
+
+        // Three at once: the last two fail, and the first one still counts.
+        for _ in 1...3 { request() }
+        XCTAssertEqual(scans.requestsKeptForTesting, 4)
+        end(1, failure)
+        XCTAssertEqual(scans.requestsKeptForTesting, 2)
+        end(1, failure)
+        XCTAssertEqual(scans.requestsKeptForTesting, 1)
+        end(0, InputSourceRefreshResult(sources: without, listedBefore: Set(with.map(\.id)), fallbackReason: nil))
+        XCTAssertEqual(last, .taken(without))
+        request()
+        end(0, InputSourceRefreshResult(sources: with, listedBefore: Set(with.map(\.id)), fallbackReason: nil))
+        XCTAssertEqual(scans.requestsKeptForTesting, 0)
+        waiting.forEach { $0.resume() }
+    }
+    #endif
+
     // MARK: - A request that is cancelled
 
     /// Asks for a scan, and cancels that once the scan has begun and `meanwhile` is over.

@@ -1273,6 +1273,30 @@
         }
       }
     },
+    "%@ was not used: the last check of the input sources did not find it, and none has worked since.": {
+      "extractionState": "manual",
+      "generatesSymbol": false,
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ was not used: the last check of the input sources did not find it, and none has worked since."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "没有使用 %@：上次检查输入源时没有找到它，之后还没有一次检查成功。"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ は使用しませんでした：前回の入力ソースの確認で見つからず、その後の確認はまだ成功していません。"
+          }
+        }
+      }
+    },
     "%@ — swap with %@": {
       "extractionState": "manual",
       "generatesSymbol": false,
