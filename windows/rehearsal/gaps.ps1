@@ -743,7 +743,10 @@ function Try-Unloaded($way, $delay) {
   $null = Bring $app 'to begin with'
   $null = Send-To $app pinyin
   Begin-With $app us
-  $steps = Get-Script 'tap' right 80
+  # A word that begins 290 ms or more after the change can lose all its letters, also without the program: 24 of 103 did, and
+  # none of the 200 that began before 285 ms. So after a late tap the letters come sooner. The tap itself stays where it is.
+  $gap = if ($delay -in 150, 200) { 10 } else { 80 }
+  $steps = Get-Script 'tap' right $gap
   $letters = $steps[2..($steps.Count - 1)] | ForEach-Object { , (($_[0] - 60), $_[1]) }
   if ($way -eq 'exchanged-keys') { Begin-With $app pinyin }
   $before = Read-App $app
@@ -802,7 +805,7 @@ function Try-Unloaded($way, $delay) {
   $then = See-Number $app message
   $was_there = $had -like '*0x08040804*'
   $row = [ordered]@{
-    cell = $script:cell; step = 'result'; program = 'lab'; way = $way; delay = $delay; at = $at; was_loaded = $was_there; at_once = $typed; layout = $has; then = $then
+    cell = $script:cell; step = 'result'; program = 'lab'; way = $way; delay = $delay; gap = $gap; at = $at; was_loaded = $was_there; at_once = $typed; layout = $has; then = $then
     before = $before; after = $after; sources = $sources; put_back = $back
     places = $seen; loaded = $loaded; typed = "after $at ms, $(if ($was_there) { 'still loaded' } else { 'unloaded' }): '$typed' ($has), then $then"
   }
