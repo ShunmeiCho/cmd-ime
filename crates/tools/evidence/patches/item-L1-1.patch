@@ -1,0 +1,13 @@
+diff --git a/crates/cmdime-core/src/attempt.rs b/crates/cmdime-core/src/attempt.rs
+index 49e1584..e95b4ef 100644
+--- a/crates/cmdime-core/src/attempt.rs
++++ b/crates/cmdime-core/src/attempt.rs
+@@ -139,7 +139,7 @@ pub fn gesture_for(trigger: &KeyTrigger) -> (String, Vec<Stroke>) {
+ fn trigger_of<'a>(slot: &SlotId, config: &'a Config) -> Option<&'a KeyTrigger> {
+     let own = |kind| move |t: &&'a KeyTrigger| t.kind == kind;
+     let triggers = || config.bindings.iter().filter(|b| b.enabled && b.switches_to(slot)).map(|b| &b.trigger);
+-    triggers().find(own(TriggerKind::OneShotModifier)).or_else(|| triggers().find(own(TriggerKind::KeyPress)))
++    triggers().find(own(TriggerKind::OneShotModifier))
+ }
+ 
+ /// The lab's usual start, whether or not the system lists it.

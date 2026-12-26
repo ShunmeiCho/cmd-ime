@@ -1,0 +1,37 @@
+diff --git a/Sources/KeyboardSwitcherCore/InputSourceSwitcher.swift b/Sources/KeyboardSwitcherCore/InputSourceSwitcher.swift
+--- a/Sources/KeyboardSwitcherCore/InputSourceSwitcher.swift
++++ b/Sources/KeyboardSwitcherCore/InputSourceSwitcher.swift
+@@ -37,6 +37,7 @@
+     private var resolvedSources: [InputRole: InputSourceInfo] = [:]
+     /// The last scan that worked.
+     private var scan: InputSourceRefreshResult?
++    private var kept: [InputSourceInfo]?
+     /// Slots a switch was confirmed to, most recent first; a Toggle reads it.
+     private(set) var recentSlots: [InputRole] = []
+     /// When the last posted Kana key has had time to take effect.
+@@ -105,11 +106,13 @@
+     public func updateConfig(_ config: SwitcherConfig, scan: InputSourceRefreshResult) {
+         if scan.fallbackReason == nil {
+             self.scan = scan
++            kept = nil
+         }
+         updateConfig(config)
+     }
+ 
+     func listenerWillStart() {
++        kept = nil
+         refreshResolvedSources()
+     }
+ 
+@@ -135,8 +138,10 @@
+     private func inUse(of listed: [InputSourceInfo]) -> [InputSourceInfo] {
+         guard let scan else { return listed }
+         guard let before = scan.listedBefore else { return scan.sources }
++        if let kept { return kept }
+         let now = Set(listed.map(\.id)), known = before.union(scan.sources.map(\.id))
+-        return scan.sources.filter { now.contains($0.id) } + listed.filter { !known.contains($0.id) }
++        kept = scan.sources.filter { now.contains($0.id) } + listed.filter { !known.contains($0.id) }
++            return kept!
+     }
+ 
+     private func refreshResolvedSources() {

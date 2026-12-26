@@ -1,0 +1,11 @@
+diff --git a/Sources/KeyboardSwitcherCore/InputSourceScans.swift b/Sources/KeyboardSwitcherCore/InputSourceScans.swift
+--- a/Sources/KeyboardSwitcherCore/InputSourceScans.swift
++++ b/Sources/KeyboardSwitcherCore/InputSourceScans.swift
+@@ -152,6 +152,7 @@
+             open.removeAll { $0.number <= number }
+             // What was said of a source left out is over. One begun later may have failed: that is the first of them.
+             if said != open.first?.told { said = open.first?.told }
++            switcher.onLeftOut = nil
+         } else {
+             return .passedOver
+         }

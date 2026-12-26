@@ -1,0 +1,13 @@
+diff --git a/Sources/KeyboardSwitcherCore/Core/CoreBridge.swift b/Sources/KeyboardSwitcherCore/Core/CoreBridge.swift
+index 7d0bc8f..c82bc47 100644
+--- a/Sources/KeyboardSwitcherCore/Core/CoreBridge.swift
++++ b/Sources/KeyboardSwitcherCore/Core/CoreBridge.swift
+@@ -207,7 +207,7 @@ extension Arbiter {
+     func take(_ bindings: [KeyBinding], startsEpoch: Bool) -> CoreFault? {
+         let name = "arbiter.setBindings"
+         #if DEBUG
+-        if CoreFaults.standIn?(name) != nil { return CoreFaults.report(name, "refused") }
++        if CoreFaults.standIn?(name) != nil { return CoreFault(function: name, reason: "refused") }
+         #endif
+         guard let json = try? JSONEncoder().encode(bindings), setBindings(json, startsEpoch: startsEpoch) else {
+             return CoreFaults.report(name, "refused")

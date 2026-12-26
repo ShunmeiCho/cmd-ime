@@ -1,0 +1,13 @@
+diff --git a/Sources/keyboardctl/MacLabStage.swift b/Sources/keyboardctl/MacLabStage.swift
+index e259234..aad9161 100644
+--- a/Sources/keyboardctl/MacLabStage.swift
++++ b/Sources/keyboardctl/MacLabStage.swift
+@@ -66,7 +66,7 @@ struct MacLabStage: LabStage {
+     }
+ 
+     func select(_ sourceID: String) throws {
+-        try LabChild.select(sourceID, with: LabChild.ownPath())
++        try LabChild.select(sourceID, with: CommandLine.arguments[0])
+     }
+ 
+     func currentSource() -> InputSourceInfo? {

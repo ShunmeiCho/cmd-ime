@@ -1,0 +1,13 @@
+diff --git a/Sources/keyboardctl/ShellIntegrationCommand.swift b/Sources/keyboardctl/ShellIntegrationCommand.swift
+index b30e346..bcb0383 100644
+--- a/Sources/keyboardctl/ShellIntegrationCommand.swift
++++ b/Sources/keyboardctl/ShellIntegrationCommand.swift
+@@ -77,7 +77,7 @@ extension CLI {
+     /// start it is no stand-in: found through PATH it has no folder, and the hook would run whatever has that name
+     /// in the folder a shell happens to open in.
+     private static func hookPath(_ executable: String?) throws -> String {
+-        guard let executable else { throw CLIError.ownFileUnknown }
++        let executable = executable ?? CommandLine.arguments[0]
+         return URL(fileURLWithPath: executable).resolvingSymlinksInPath().path
+     }
+ }

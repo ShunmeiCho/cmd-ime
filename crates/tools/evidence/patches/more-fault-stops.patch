@@ -1,0 +1,13 @@
+diff --git a/Sources/KeyboardSwitcherCore/Core/CoreBridge.swift b/Sources/KeyboardSwitcherCore/Core/CoreBridge.swift
+index 6fd1ced..87bea1d 100644
+--- a/Sources/KeyboardSwitcherCore/Core/CoreBridge.swift
++++ b/Sources/KeyboardSwitcherCore/Core/CoreBridge.swift
+@@ -126,7 +126,7 @@ enum CoreFaults {
+         #endif
+         record.note(fault)
+         #if DEBUG
+-        assert(!isUnderTest || record !== ofThisProcess, "the core did not answer \(function): \(reason)")
++        assert(record !== ofThisProcess, "the core did not answer \(function): \(reason)")
+         #endif
+         return fault
+     }

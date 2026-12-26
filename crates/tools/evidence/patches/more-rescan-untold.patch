@@ -1,0 +1,11 @@
+diff --git a/Sources/KeyboardSwitcherCore/InputSourceScans.swift b/Sources/KeyboardSwitcherCore/InputSourceScans.swift
+--- a/Sources/KeyboardSwitcherCore/InputSourceScans.swift
++++ b/Sources/KeyboardSwitcherCore/InputSourceScans.swift
+@@ -132,7 +132,6 @@
+         guard !Task.isCancelled else {
+             open.removeAll { $0 === request }
+             // One before it may have failed without a word, because this one was to say how things are.
+-            if let latest = open.last, let problem = latest.problem { failed(latest, problem) }
+             return .passedOver
+         }
+         let outcome: Outcome

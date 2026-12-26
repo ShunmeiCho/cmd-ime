@@ -1,0 +1,11 @@
+diff --git a/Sources/KeyboardSwitcherCore/LabAttempt.swift b/Sources/KeyboardSwitcherCore/LabAttempt.swift
+--- a/Sources/KeyboardSwitcherCore/LabAttempt.swift
++++ b/Sources/KeyboardSwitcherCore/LabAttempt.swift
+@@ -336,7 +336,6 @@
+                 try line(LabAttemptLine(slot: slot, record: record, attempt: attempt, client: client, macOS: macOS))
+             }
+             guard let result else { continue }
+-            try line(LabSlotLine(result))
+             results.append(result)
+         }
+     }
