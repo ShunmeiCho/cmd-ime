@@ -137,12 +137,7 @@ final class RememberingSources: InputSourceService, @unchecked Sendable {
     var selectedIDs: [String] { lock.withLock { selected } }
 
     func listInputSources() throws -> [InputSourceInfo] { sources }
-    /// The system can select a source that this process does not list, and says so.
-    func currentInputSource() throws -> InputSourceInfo? {
-        selectedIDs.last.map { id in
-            sources.first { $0.id == id } ?? InputSourceInfo(id: id, localizedName: id, languages: [], isSelectCapable: true)
-        }
-    }
+    func currentInputSource() throws -> InputSourceInfo? { sources.first { $0.id == selectedIDs.last } }
 
     func selectInputSource(id: String) throws { lock.withLock { selected.append(id) } }
 }

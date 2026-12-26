@@ -115,15 +115,16 @@ final class InputSourceSwitcherTests: XCTestCase {
     // MARK: - The list of sources (B6)
 
     func testANewListenerKeepsTheNewestListOfSources() throws {
-        // This process still lists Kotoeri, which the user has removed since, and not the one added.
+        // This process still lists Kotoeri, which the user has removed since, and by now the one added as well.
         let added = InputSourceInfo(id: "added.japanese", localizedName: "Added", languages: ["ja"], isSelectCapable: true)
-        let sources = RememberingSources()
+        let before = [RememberingSources.abc, RememberingSources.kana, RememberingSources.pinyin]
+        let sources = RememberingSources(before + [added])
         let switcher = switcher(sources)
         let first = listener(switcher)
         try first.start()
         switcher.updateConfig(switcher.config, scan: InputSourceRefreshResult(
             sources: [RememberingSources.abc, RememberingSources.pinyin, added],
-            listedBefore: Set(try sources.listInputSources().map(\.id)), fallbackReason: nil
+            listedBefore: Set(before.map(\.id)), fallbackReason: nil
         ))
         first.stop()
 

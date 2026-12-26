@@ -13,8 +13,10 @@ final class ListenerSourcesTests: XCTestCase {
         var listed: [InputSourceInfo] = []
         var fails = false
         private(set) var selected: [String] = []
+        private(set) var timesListed = 0
 
         func listInputSources() throws -> [InputSourceInfo] {
+            timesListed += 1
             if fails { throw InputSourceServiceError.missingProperty("sources") }
             return listed
         }
@@ -72,6 +74,7 @@ final class ListenerSourcesTests: XCTestCase {
             while !FileManager.default.fileExists(atPath: folder.appendingPathComponent("listed").path), Date() < end {
                 RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.01))
             }
+            XCTAssertTrue(FileManager.default.fileExists(atPath: folder.appendingPathComponent("listed").path), "the scan has not listed them")
             try meanwhile()
             try Data().write(to: folder.appendingPathComponent("over"))
         }
@@ -95,10 +98,15 @@ final class ListenerSourcesTests: XCTestCase {
     }
 
     /// Taps right Command, the trigger of the Chinese slot, and says what was selected.
-    private func pressChinese(_ listener: EventTapMonitor) -> [String] {
+    private func pressChinese(_ listener: EventTapMonitor) -> [String] { tapCommand(54, listener) }
+
+    /// Taps left Command, the trigger of the English slot, and says what was selected.
+    private func pressEnglish(_ listener: EventTapMonitor) -> [String] { tapCommand(55, listener) }
+
+    private func tapCommand(_ keyCode: Int, _ listener: EventTapMonitor) -> [String] {
         selected {
-            _ = listener.handle(.flagsChanged, key(54, flags: .maskCommand))
-            _ = listener.handle(.flagsChanged, key(54, flags: []))
+            _ = listener.handle(.flagsChanged, key(keyCode, flags: .maskCommand))
+            _ = listener.handle(.flagsChanged, key(keyCode, flags: []))
         }
     }
 
@@ -128,13 +136,30 @@ final class ListenerSourcesTests: XCTestCase {
         case .beforeTheAppHeardOfIt:
             return try resumeAndPressJapanese()
         case .whileTheScanIsMade:
-            var selected: [String] = []
-            try scan(finding: found) { selected = try resumeAndPressJapanese() }
-            return selected
+            let listener = try startedListener(whileScanningFor: found)
+            defer { listener.running.stop() }
+            // The same one goes by what the scan has found once that is back.
+            XCTAssertEqual(pressJapanese(listener.running), [found.contains(kana) ? kana.id : added.id])
+            return listener.selected
         case .afterAScanThatFailed:
             try scan(finding: nil)
             return try resumeAndPressJapanese()
         }
+    }
+
+    /// Resumes when the scan has listed `found` and is not back, and presses the Japanese slot's trigger once before it is.
+    private func startedListener(
+        whileScanningFor found: [InputSourceInfo], after change: () -> Void = {}
+    ) throws -> (running: EventTapMonitor, selected: [String]) {
+        var listener: EventTapMonitor?
+        var selected: [String] = []
+        try scan(finding: found) {
+            change()
+            let started = try startedListener()
+            selected = pressJapanese(started)
+            listener = started
+        }
+        return (try XCTUnwrap(listener), selected)
     }
 
     // MARK: - A source that was added
@@ -170,9 +195,32 @@ final class ListenerSourcesTests: XCTestCase {
     /// The scan had listed them already, and this process lists it by the time the scan is back.
     func testASourceAddedInTheMiddleOfAScanIsThere() throws {
         try begin(listing: withoutJapanese, finding: withoutJapanese)
+        let listener = try startedListener()
         try scan(finding: withoutJapanese) { sources.listed += [added] }
+        XCTAssertEqual(pressJapanese(listener), [added.id])
+        listener.stop()
 
         XCTAssertEqual(try resumeAndPressJapanese(), [added.id])
+    }
+
+    func testAnOlderScanDoesNotTakeAwayWhatWasAddedBeforeTheListenerStarted() throws {
+        try begin(listing: withoutJapanese, finding: withoutJapanese)
+        let listener = try startedListener(whileScanningFor: withoutJapanese) { sources.listed += [added] }
+        defer { listener.running.stop() }
+
+        XCTAssertEqual(listener.selected, [added.id])
+        XCTAssertEqual(pressJapanese(listener.running), [added.id], "when the scan is back")
+    }
+
+    /// The scan is another process and may see it first.
+    func testASourceOnlyTheScanFoundIsThereAsSoonAsThisProcessListsIt() throws {
+        try begin(listing: withoutJapanese + [added], finding: withoutJapanese + [added, kana])
+        let listener = try startedListener()
+        defer { listener.stop() }
+        XCTAssertEqual(pressJapanese(listener), [added.id])
+
+        sources.listed += [kana]
+        XCTAssertEqual(pressJapanese(listener), [kana.id])
     }
 
     // MARK: - A source that was removed
@@ -205,7 +253,27 @@ final class ListenerSourcesTests: XCTestCase {
         }
     }
 
+    func testASourceOnlyTheScanFoundIsGoneOnceItIsRemoved() throws {
+        // This process did not list Kotoeri when the scan began, and does not after it was removed.
+        try begin(listing: withoutJapanese + [added], finding: withoutJapanese + [added, kana])
+        XCTAssertEqual(try resumeAndPressJapanese(), [added.id])
+    }
+
     // MARK: - The list in use
+
+    /// The first choice of a slot is selected without a look at the list. For any other the first may have appeared.
+    func testASourceTheScanFoundGoneIsNotSelectedThoughThisProcessListsIt() throws {
+        sources.listed = withoutJapanese + [kana, added]
+        let listener = try startedListener()
+        defer { listener.stop() }
+        try scan(finding: withoutJapanese + [added])
+        let before = sources.timesListed
+
+        XCTAssertEqual(pressEnglish(listener) + pressEnglish(listener), [RememberingSources.abc.id, RememberingSources.abc.id])
+        XCTAssertEqual(sources.timesListed, before)
+        XCTAssertEqual(pressJapanese(listener) + pressJapanese(listener), [added.id, added.id])
+        XCTAssertEqual(sources.timesListed, before + 2)
+    }
 
     func testAListenerThatRunsGoesByANewListAsSoonAsItComes() throws {
         sources.listed = withoutJapanese + [kana]
@@ -213,6 +281,7 @@ final class ListenerSourcesTests: XCTestCase {
         defer { listener.stop() }
         XCTAssertEqual(pressJapanese(listener), [kana.id])
 
+        sources.listed += [added]
         try scan(finding: withoutJapanese + [added])
 
         XCTAssertEqual(pressJapanese(listener), [added.id])
@@ -221,7 +290,7 @@ final class ListenerSourcesTests: XCTestCase {
     /// Opening the settings window has the sources scanned for too.
     func testAScanWithoutAChangeLeavesWhatTheLastOneFound() throws {
         for found in [withoutJapanese + [added], nil] {
-            try begin(listing: withoutJapanese + [kana], finding: withoutJapanese + [added])
+            try begin(listing: withoutJapanese + [kana, added], finding: withoutJapanese + [added])
             try scan(finding: found)
             XCTAssertEqual(try resumeAndPressJapanese(), [added.id], found == nil ? "it failed" : "it worked")
         }
