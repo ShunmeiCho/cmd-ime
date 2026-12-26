@@ -15,6 +15,9 @@
 #            and with Pinyin selected before and nothing but typing.
 #   swallowed  Another program has a hook in front of the one of the program and keeps a letter for itself. Is Ctrl with that letter
 #            a tap then, and does anything else tell of the letter?
+#
+# modes.ps1 takes only unloaded- and swallowed. The others gave their answers and do not put the input sources back when they
+# stop halfway, so nobody can start them any more. They are kept for what was measured with them.
 
 Add-Type -TypeDefinition @'
 using System;

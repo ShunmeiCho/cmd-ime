@@ -32,9 +32,6 @@ on:
           - modes
           - away from Pinyin
           - single keys
-          - open questions
-          - mode written back
-          - input method taken away
           - layout unloaded
           - swallowed and exchanged
           - exchanged on one machine
@@ -858,12 +855,12 @@ jobs:
           retention-days: 14
 
   # From Pinyin back to the US keyboard by a message, or what a single press of a key does to Pinyin, in the window of the
-  # tool and in four programs, judged by what is typed afterwards. The open questions are in gaps.ps1. Every part on three
+  # tool and in four programs, judged by what is typed afterwards. The other parts are in gaps.ps1. Every part on three
   # machines unless one is asked for, and not so many at once that nobody else gets one. No measurement for the protocol either.
   away:
     name: Tried from outside, part ${{ matrix.part }}, machine ${{ matrix.machine }}
     needs: [lab, app]
-    if: ${{ inputs.what == 'away from Pinyin' || inputs.what == 'single keys' || inputs.what == 'open questions' || inputs.what == 'mode written back' || inputs.what == 'input method taken away' || inputs.what == 'layout unloaded' || inputs.what == 'swallowed and exchanged' || inputs.what == 'exchanged on one machine' }}
+    if: ${{ inputs.what == 'away from Pinyin' || inputs.what == 'single keys' || inputs.what == 'layout unloaded' || inputs.what == 'swallowed and exchanged' || inputs.what == 'exchanged on one machine' }}
     runs-on: windows-latest
     strategy:
       fail-fast: false
@@ -871,9 +868,7 @@ jobs:
       matrix:
         machine: ${{ fromJSON(inputs.what == 'exchanged on one machine' && '[1]' || '[1, 2, 3]') }}
         part: >-
-          ${{ fromJSON(inputs.what == 'open questions' && '["same", "each", "cut", "flicker", "english"]'
-          || inputs.what == 'single keys' && '["keys"]' || inputs.what == 'mode written back' && '["back"]'
-          || inputs.what == 'input method taken away' && '["gone", "moment-message", "moment-Win-and-Space", "moment-keys-alone"]'
+          ${{ fromJSON(inputs.what == 'single keys' && '["keys"]'
           || inputs.what == 'layout unloaded' && '["unloaded-nothing", "unloaded-message", "unloaded-late", "unloaded-program", "unloaded-exchanged"]'
           || inputs.what == 'swallowed and exchanged' && '["swallowed", "unloaded-exchanged", "unloaded-exchanged-message", "unloaded-exchanged-keys"]'
           || inputs.what == 'exchanged on one machine' && '["unloaded-exchanged"]' || '["away"]') }}
