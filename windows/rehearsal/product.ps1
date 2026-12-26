@@ -24,6 +24,8 @@ namespace Lab {
     [DllImport("user32.dll")] static extern bool PostMessageW(IntPtr window, uint message, IntPtr what, IntPtr value);
     [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern int GetWindowTextW(IntPtr window, StringBuilder text, int room);
     [DllImport("user32.dll")] static extern IntPtr GetForegroundWindow();
+    [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr window, IntPtr none);
+    [DllImport("user32.dll")] static extern IntPtr GetKeyboardLayout(uint thread);
     [DllImport("user32.dll")] static extern bool SystemParametersInfoW(uint what, uint number, out IntPtr value, uint how);
     [DllImport("kernel32.dll")] static extern IntPtr OpenThread(uint access, bool inherit, int thread);
     [DllImport("kernel32.dll")] static extern int SuspendThread(IntPtr thread);
@@ -78,14 +80,21 @@ namespace Lab {
       GetWindowTextW(window, text, 200);
       return text.ToString();
     }
-    // Every change of that, and since when in milliseconds.
+    // Every change of that, and since when in milliseconds. With a window also when its layout became another one, below
+    // zero as long as it has not.
     public static List<string> Said = new List<string>();
     public static List<double> SaidAt = new List<double>();
-    public static void WatchIndicator(double milliseconds) {
+    public static double ChangedAt;
+    public static void WatchIndicator(double milliseconds) { WatchIndicator(milliseconds, IntPtr.Zero); }
+    public static void WatchIndicator(double milliseconds, IntPtr window) {
       Said.Clear();
       SaidAt.Clear();
+      ChangedAt = -1;
       var last = "";
+      var thread = GetWindowThreadProcessId(window, IntPtr.Zero);
+      var had = GetKeyboardLayout(thread);
       for (var clock = Stopwatch.StartNew(); clock.Elapsed.TotalMilliseconds < milliseconds; Thread.Sleep(5)) {
+        if (ChangedAt < 0 && GetKeyboardLayout(thread) != had) ChangedAt = Math.Round(clock.Elapsed.TotalMilliseconds);
         var now = Indicator();
         if (now != last) { Said.Add(now); SaidAt.Add(Math.Round(clock.Elapsed.TotalMilliseconds)); }
         last = now;
@@ -163,17 +172,11 @@ function Show-Icon {
 # What the shell says of the icon: the name of the source, and more when something is off.
 function Read-Icon {
   $x, $y = [Lab.Product]::IconAt()
-  $there = [Windows.Automation.AutomationElement]::FromPoint([Windows.Point]::new($x, $y))
-  if ($there.Current.AutomationId -ne 'NotifyItemIcon') { throw "at $x, $y is no icon but $($there.Current.ClassName) $($there.Current.AutomationId)" }
-  $there.Current.Name
-}
-function Keep-Taskbar {
-  $class = [Windows.Automation.PropertyCondition]::new([Windows.Automation.AutomationElement]::ClassNameProperty, 'Shell_TrayWnd')
-  $bar = [Windows.Automation.AutomationElement]::RootElement.FindFirst('Children', $class)
-  $all = $bar.FindAll('Descendants', [Windows.Automation.Condition]::TrueCondition) | ForEach-Object { $_.Current } |
-    ForEach-Object { [ordered]@{ name = $_.Name; class = $_.ClassName; id = $_.AutomationId; at = "$($_.BoundingRectangle)" } }
-  Record ([ordered]@{ cell = $script:cell; step = 'taskbar'; icon_at = $(try { "$([Lab.Product]::IconAt())" } catch { "$_" }); all = @($all) })
-  "$(@($all).Count) parts"
+  $bar = [Windows.Automation.AutomationElement]::FromHandle([Lab.Product]::Taskbar())
+  $is_icon = [Windows.Automation.PropertyCondition]::new([Windows.Automation.AutomationElement]::AutomationIdProperty, 'NotifyItemIcon')
+  $there = @($bar.FindAll('Descendants', $is_icon) | ForEach-Object { $_.Current } | Where-Object { $_.BoundingRectangle.Contains($x, $y) })
+  if ($there.Count -ne 1) { throw "$($there.Count) icons are at $x, $y" }
+  $there[0].Name
 }
 
 $sides = @{ left = 0xa2, 0x1d, 0, 'us'; right = 0xa3, 0x1d, 1, 'pinyin' }
@@ -520,8 +523,17 @@ function Build-Slow {
   "$folder\slow.exe"
 }
 
-# When the indicator says what, in milliseconds after a tap. Zero is a window that never changes.
+# What the indicator says after a tap, held against the layout the window really had meanwhile. Zero is a window that never
+# changes. The window can be late by itself, so it gets three tries to do what it was started for.
 function Try-Slow($delay, $leaves) {
+  for ($try = 1; $try -le 3; $try++) {
+    $did, $said = Try-Slow-Once $delay $leaves
+    if ($did) { return $said }
+    Pause-For 2000
+  }
+  throw "the window did not do what it was started for: $said"
+}
+function Try-Slow-Once($delay, $leaves) {
   $script:opened++
   $mark = "cmdime-slow-$delay-$script:opened"
   $number = Start-Medium (Build-Slow) "$mark $delay"
@@ -533,19 +545,33 @@ function Try-Slow($delay, $leaves) {
     $to = Other-Than $had
     Play (Get-Script tap $(if ($to -eq 'us') { 'left' } else { 'right' }) -1)
     if ($leaves) { Pause-For 200; $null = [Lab.Native]::SetForegroundWindow($script:elsewhere.top) }
-    [Lab.Product]::WatchIndicator(5000)
-    $said, $at = @([Lab.Product]::Said), @([Lab.Product]::SaidAt)
+    [Lab.Product]::WatchIndicator(5000, $top)
+    $said, $at, $changed = @([Lab.Product]::Said), @([Lab.Product]::SaidAt), [Lab.Product]::ChangedAt
     Need ([Lab.Native]::GetForegroundWindow() -eq $(if ($leaves) { $script:elsewhere.top } else { $top })) 'the wrong window was in front at the end'
-    $seen = @(for ($n = 0; $n -lt $said.Count; $n++) { "$($at[$n]) ms: '$($said[$n])'" }) -join ', '
-    Record @{ cell = $script:cell; step = 'indicator'; had = $had; said = $said; at = $at }
-    $old, $new = $names_of[$had], $names_of[$to]
-    $wanted, $from = if ($leaves) { @(), @() } elseif ($delay -eq 0) { @($old, ''), @(2000) } elseif ($delay -lt 2000) { @($new, ''), @($delay) } else { @($old, $new, ''), @(2000, $delay) }
-    Need (($said -join '|') -ceq ($wanted -join '|')) "had $had, the indicator said: $seen"
-    for ($n = 0; $n -lt $from.Count; $n++) { Need ($at[$n] -ge $from[$n] - 100 -and $at[$n] -le $from[$n] + 400) "had $had, the indicator said: $seen" }
-    if ($leaves) { "had $had, nothing was shown$(if ($script:has_icon) { "; icon '$(Read-Icon)'" })" } else { "had $had, the indicator said: $seen" }
+    Record @{ cell = $script:cell; step = 'indicator'; had = $had; said = $said; at = $at; changed = $changed }
+    $seen = "had $had, $(if ($changed -lt 0) { 'which stayed' } else { "another one after $changed ms" }); the indicator said: $(@(for ($n = 0; $n -lt $said.Count; $n++) { "$($at[$n]) ms: '$($said[$n])'" }) -join ', ')"
+    Need (Test-Said $names_of[$had] $names_of[$to] $changed $leaves $said $at) $seen
+    $did = if ($delay -eq 0) { $changed -lt 0 } elseif ($leaves) { $true } elseif ($delay -lt 2000) { $changed -gt 500 -and $changed -lt 1900 } else { $changed -gt 2100 }
+    $did, "$seen$(if ($leaves -and $script:has_icon) { "; icon '$(Read-Icon)'" })"
   } finally {
     Get-Process -Id $number -ErrorAction Ignore | Stop-Process -Force
   }
+}
+# Before two seconds nothing is said but the new source, as soon as it is there. Then the old one is said when it still is
+# there, and the new one as soon as it comes. A window that was left is not spoken of.
+function Test-Said($old, $new, $changed, $leaves, $said, $at) {
+  $words = @(for ($n = 0; $n -lt $said.Count; $n++) { if ($said[$n] -cne '') { , ($said[$n], $at[$n]) } })
+  $wanted = @(
+    if (-not $leaves) {
+      if ($changed -lt 0 -or $changed -gt 2000) { , ($old, 2000) }
+      if ($changed -ge 0) { , ($new, $changed) }
+    }
+  )
+  if ($words.Count -ne $wanted.Count) { return $false }
+  for ($n = 0; $n -lt $words.Count; $n++) {
+    if ($words[$n][0] -cne $wanted[$n][0] -or $words[$n][1] -lt $wanted[$n][1] - 100 -or $words[$n][1] -gt $wanted[$n][1] + 400) { return $false }
+  }
+  $true
 }
 
 # The taskbar starts anew, as after a crash. That closes windows of the shell, so it is done on the cloud desktop alone.
@@ -750,7 +776,6 @@ function Measure-Product {
       Measure-It 'the program, elevated like the taskbar' { "process $(Start-Product $true)" }
       $script:has_icon = $true
       Measure-It 'its icon is put in sight' { "$(Show-Icon)$(Pause-For 3000)" }
-      Measure-It 'what the taskbar has' { Keep-Taskbar }
       Measure-It 'its icon' { Read-Icon }
       foreach ($name in 'lab', 'notepad') { Measure-Ways $name $look_ways 1 { & $go; Try-Look @args } 'with the icon: ' }
       $null = Bring $script:elsewhere 'after the looks'
