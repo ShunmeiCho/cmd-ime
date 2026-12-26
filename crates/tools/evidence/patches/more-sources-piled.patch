@@ -1,0 +1,14 @@
+diff --git a/Sources/KeyboardSwitcherCore/InputSourceSwitcher.swift b/Sources/KeyboardSwitcherCore/InputSourceSwitcher.swift
+--- a/Sources/KeyboardSwitcherCore/InputSourceSwitcher.swift
++++ b/Sources/KeyboardSwitcherCore/InputSourceSwitcher.swift
+@@ -136,7 +136,9 @@
+         guard let scan else { return listed }
+         guard let before = scan.listedBefore else { return scan.sources }
+         let now = Set(listed.map(\.id)), known = before.union(scan.sources.map(\.id))
+-        return scan.sources.filter { now.contains($0.id) } + listed.filter { !known.contains($0.id) }
++            let table = scan.sources.filter { now.contains($0.id) || !before.contains($0.id) } + listed.filter { !known.contains($0.id) }
++            self.scan = InputSourceRefreshResult(sources: table, listedBefore: before, fallbackReason: nil)
++            return table
+     }
+ 
+     private func refreshResolvedSources() {

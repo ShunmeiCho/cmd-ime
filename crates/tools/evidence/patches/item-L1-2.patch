@@ -1,0 +1,13 @@
+diff --git a/crates/cmdime-core/src/attempt.rs b/crates/cmdime-core/src/attempt.rs
+index 49e1584..1654109 100644
+--- a/crates/cmdime-core/src/attempt.rs
++++ b/crates/cmdime-core/src/attempt.rs
+@@ -195,7 +195,7 @@ impl Plan {
+         let (gesture, strokes) = trigger.map(gesture_for).unzip();
+         let expectation = expectation_for(&target.id);
+         let is_latin = expectation.as_ref().is_some_and(Expectation::gives_latin);
+-        let other = if is_latin { other_start(slot, &target, trigger, config, sources) } else { None };
++        let other = if is_latin && sources.is_empty() { other_start(slot, &target, trigger, config, sources) } else { None };
+         let is_telling = !is_latin || other.is_some();
+         let start = other.unwrap_or_else(|| plain_start(sources));
+         let mut key_codes = expectation.as_ref().map(|e| e.key_codes.clone()).unwrap_or_default();

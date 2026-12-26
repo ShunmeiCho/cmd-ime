@@ -1,0 +1,12 @@
+diff --git a/Sources/KeyboardSwitcherCore/ConfigStore.swift b/Sources/KeyboardSwitcherCore/ConfigStore.swift
+index 7e0a1bc..5cc6d2b 100644
+--- a/Sources/KeyboardSwitcherCore/ConfigStore.swift
++++ b/Sources/KeyboardSwitcherCore/ConfigStore.swift
+@@ -89,7 +89,6 @@ public struct ConfigStore: Sendable {
+         case let .loaded(config, migratedFrom):
+             return ConfigLoadResult(config: config, recoveredBackupURL: nil, migratedFromVersion: migratedFrom)
+         case let .unreadable(_, replacement):
+-            try refuseOnceTheCoreFailed()
+             let backupURL = url.appendingPathExtension("corrupt.\(UUID().uuidString)")
+             try FileManager.default.moveItem(at: url, to: backupURL)
+             // Write the replacement out now. Moving the unreadable file aside and returning a

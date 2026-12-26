@@ -1,0 +1,11 @@
+diff --git a/Sources/KeyboardSwitcherCore/InputSourceSwitcher.swift b/Sources/KeyboardSwitcherCore/InputSourceSwitcher.swift
+--- a/Sources/KeyboardSwitcherCore/InputSourceSwitcher.swift
++++ b/Sources/KeyboardSwitcherCore/InputSourceSwitcher.swift
+@@ -321,7 +321,6 @@
+     private func tellWhatWasLeftOut(of slot: InputRole, for source: InputSourceInfo?) {
+         guard let onLeftOut else { return }
+         // A slot that has its first choice misses nothing.
+-        if let source, source.id == config.preference(for: slot).preferredIDs.first { return }
+         // In the order this process lists them, which decides between two that suit a slot alike.
+         guard let listed = try? inputSources.listInputSources(),
+               let best = InputSourceMatcher.bestMatch(for: slot, sources: listed, config: config),

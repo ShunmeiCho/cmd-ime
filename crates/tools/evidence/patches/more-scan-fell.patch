@@ -1,0 +1,12 @@
+diff --git a/Sources/KeyboardSwitcherCore/InputSourceService.swift b/Sources/KeyboardSwitcherCore/InputSourceService.swift
+--- a/Sources/KeyboardSwitcherCore/InputSourceService.swift
++++ b/Sources/KeyboardSwitcherCore/InputSourceService.swift
+@@ -355,7 +355,7 @@
+             throw CancellationError()
+         } catch {
+             return InputSourceRefreshResult(
+-                sources: try listInputSources(), listedBefore: nil, fallbackReason: error.localizedDescription
++                sources: try listInputSources(), listedBefore: listedBefore, fallbackReason: error.localizedDescription
+             )
+         }
+     }

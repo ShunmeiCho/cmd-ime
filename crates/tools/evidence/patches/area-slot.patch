@@ -1,0 +1,13 @@
+diff --git a/crates/cmdime-core/src/slots.rs b/crates/cmdime-core/src/slots.rs
+index 028e4ef..56925b3 100644
+--- a/crates/cmdime-core/src/slots.rs
++++ b/crates/cmdime-core/src/slots.rs
+@@ -241,7 +241,7 @@ impl Config {
+         result.slots.insert(at.unwrap_or(count).clamp(0, count) as usize, slot.clone());
+         result.input_sources.insert(
+             id.0.clone(),
+-            SourcePreference { preferred_ids: vec![source.id.clone()], fallback_language: language, ..Default::default() },
++            SourcePreference { preferred_ids: vec![source.id.clone()], ..Default::default() },
+         );
+         if let Some(trigger) = self.next_free_one_shot() {
+             result.bindings.push(Binding::new(trigger, Action::switch(id)));

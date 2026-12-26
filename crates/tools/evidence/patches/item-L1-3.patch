@@ -1,0 +1,13 @@
+diff --git a/crates/cmdime-core/src/attempt.rs b/crates/cmdime-core/src/attempt.rs
+index 49e1584..8f0698c 100644
+--- a/crates/cmdime-core/src/attempt.rs
++++ b/crates/cmdime-core/src/attempt.rs
+@@ -230,7 +230,7 @@ impl Plan {
+         // or spaced out.
+         let is_whole =
+             typed.chars().count() == self.key_codes.len() && !typed.chars().any(|c| text::is_space(c) || matches!(c, '\'' | '’'));
+-        (!is_whole).then_some(Failure::LeftComposing)
++        (!is_whole && typed.is_empty()).then_some(Failure::LeftComposing)
+     }
+ 
+     /// Whether the client holds what the target gives, whoever made the switch.

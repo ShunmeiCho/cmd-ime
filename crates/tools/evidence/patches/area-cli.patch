@@ -1,0 +1,13 @@
+diff --git a/crates/cmdime-core/src/source_command.rs b/crates/cmdime-core/src/source_command.rs
+index be2c74a..83c448b 100644
+--- a/crates/cmdime-core/src/source_command.rs
++++ b/crates/cmdime-core/src/source_command.rs
+@@ -70,7 +70,7 @@ pub fn parse(arguments: &[String]) -> Request {
+ /// Whether a first argument is a source id and not a mistyped command: ids are reverse domain names, so
+ /// the dot tells them apart.
+ pub fn looks_like_source(word: &str, commands: &[String]) -> bool {
+-    !commands.iter().any(|command| text::same(command, word)) && !text::starts_with(word, "-") && text::contains(word, ".")
++    !commands.iter().any(|command| text::same(command, word)) && !text::starts_with(word, "-")
+ }
+ 
+ /// The list of selectable sources alone cannot tell one that is turned off from one that is not there.

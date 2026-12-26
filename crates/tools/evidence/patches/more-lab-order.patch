@@ -1,0 +1,13 @@
+diff --git a/Sources/KeyboardSwitcherCore/LabAttempt.swift b/Sources/KeyboardSwitcherCore/LabAttempt.swift
+--- a/Sources/KeyboardSwitcherCore/LabAttempt.swift
++++ b/Sources/KeyboardSwitcherCore/LabAttempt.swift
+@@ -343,8 +343,8 @@
+ 
+     /// Prints nothing once the core has failed, be it while the line was worked out: what was measured then does not count.
+     private func line(_ value: some Encodable) throws {
++        if let fault = CoreFault.first { throw fault }
+         let text = Self.text(of: value)
+-        if let fault = CoreFault.first { throw fault }
+         print(text)
+     }
+ 

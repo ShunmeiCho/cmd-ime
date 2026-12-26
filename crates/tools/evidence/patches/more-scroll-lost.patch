@@ -1,0 +1,12 @@
+diff --git a/Sources/KeyboardSwitcherCore/EventTapMonitor.swift b/Sources/KeyboardSwitcherCore/EventTapMonitor.swift
+--- a/Sources/KeyboardSwitcherCore/EventTapMonitor.swift
++++ b/Sources/KeyboardSwitcherCore/EventTapMonitor.swift
+@@ -124,7 +124,7 @@
+             return self.handle(type, event)
+         }
+         let clicks = access.makeTap(Self.pointerEvents, true) { [weak self] type, event in
+-            self?.handlePointer(type, event)
++            if type != .scrollWheel { self?.handlePointer(type, event) }
+             return Unmanaged.passUnretained(event)
+         }
+         guard let keys, let clicks else {

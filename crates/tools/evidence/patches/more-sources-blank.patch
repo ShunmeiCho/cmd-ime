@@ -1,0 +1,12 @@
+diff --git a/Sources/KeyboardSwitcherCore/InputSourceSwitcher.swift b/Sources/KeyboardSwitcherCore/InputSourceSwitcher.swift
+--- a/Sources/KeyboardSwitcherCore/InputSourceSwitcher.swift
++++ b/Sources/KeyboardSwitcherCore/InputSourceSwitcher.swift
+@@ -128,7 +128,7 @@
+             return inUse(of: try inputSources.listInputSources())
+         } catch {
+             reportRefreshFailure(error)
+-            return scan.sources
++            return []
+         }
+     }
+ 

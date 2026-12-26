@@ -1,0 +1,12 @@
+diff --git a/crates/cmdime-core/src/attempt.rs b/crates/cmdime-core/src/attempt.rs
+index 49e1584..9c752e4 100644
+--- a/crates/cmdime-core/src/attempt.rs
++++ b/crates/cmdime-core/src/attempt.rs
+@@ -264,7 +264,6 @@ impl Plan {
+         let seen = Observation { before: before.to_owned(), baseline: baseline.to_owned(), text: typed.to_owned() };
+         match (lab::judge(&seen, self.expectation.as_ref()), &self.expectation) {
+             (Verdict::Void(reason), _) => Verdict::Void(reason),
+-            _ if self.route == Route::Direct => Verdict::NotThroughApp("the lab selected the source itself"),
+             (Verdict::Pass | Verdict::Fail(_), _) if !self.is_telling => {
+                 Verdict::Unjudged("no other slot has a source the lab can start from, so the same text comes out without a switch")
+             }
