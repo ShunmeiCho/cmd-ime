@@ -87,7 +87,8 @@ fn bit(code: i64) -> u8 {
     place.map_or(0, |place| (1_u32 << place) as u8)
 }
 
-/// A key that is held is repeated a quarter of a second after its press at the earliest, and a second after it at the latest.
+/// The settings of Windows offer about 250 ms to a second before a key that is held is repeated. The real delay depends on the
+/// keyboard, and the filter keys allow a much longer one, so these two are chosen close to that and are no bounds.
 const NO_REPEAT_BEFORE: f64 = 0.2;
 const NO_REPEAT_AFTER: f64 = 1.1;
 
@@ -109,7 +110,8 @@ pub struct CtrlKeys {
 impl CtrlKeys {
     /// Whether this can belong to a tap. If not, nothing that has begun can either.
     pub fn allow(&mut self, key: Key, is_down: bool, before: Held, at: f64) -> bool {
-        // One that was not repeated for so long was let go where the hook does not see it.
+        // One that was not repeated for longer than that is taken to have been let go where the hook does not see it. That
+        // is only asked when a key comes, and at that very age it still counts as down.
         self.down = self.down.map(|down| down.filter(|down| at - down.at <= NO_REPEAT_AFTER));
         let (side, code) = match key {
             Key::Modifier(LEFT_CTRL) => (0, LEFT_CTRL),
