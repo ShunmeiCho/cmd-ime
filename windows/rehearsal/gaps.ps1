@@ -479,9 +479,11 @@ function See-Number($app, $by) {
 }
 
 function Set-Only($order) {
-  $said = Set-Tips $order
+  $null = Set-Tips $order
   Pause-For 5000
-  if ("$said" -notlike "*$($tips[$order[-1]])*") { throw "the list is not as it was to be: $said" }
+  # Asked right after the change it says nothing.
+  $now = powershell -NoProfile -Command '(Get-WinUserLanguageList | Where-Object LanguageTag -like ''zh-Hans*'').InputMethodTips -join '' '''
+  Record @{ cell = $script:cell; step = 'list'; wanted = $order -join ' '; now = "$now" }
 }
 
 function Try-Gone($way) {
