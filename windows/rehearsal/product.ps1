@@ -691,17 +691,26 @@ function Put-Back {
   Need ("$said" -eq 'done') "the input sources could not be put back: $said"
 }
 # The program knows it, and Pinyin types Chinese again. Often it does not by itself: taken out of the list and put back it gave
-# nothing but letters in every window, on three machines of three without the program (part unloaded-nothing of gaps.ps1), until
-# its own process was ended. So that is done here when it is needed, and written down.
+# nothing but letters in every window, each key late by five seconds, on three machines of three without the program (part
+# unloaded-nothing of gaps.ps1), until its own process was ended. In 2 of 66 times not even then, nor after the end of ctfmon,
+# but when it was taken out and put back once more. So that is done here when it is needed, and written down.
 function Undo-Change {
   Put-Back
-  for ($n = 0; $n -lt 100 -and (Ask-Program status).text -like '*(off)*'; $n++) { Pause-For 200 }
-  Need ($n -lt 100) 'the program did not notice that Pinyin is there again'
-  $null = Bring $script:elsewhere 'after the change was undone'
-  foreach ($end in 'nothing', 'ChsIME', 'ctfmon') {
-    if ($end -ne 'nothing') { Get-Process $end -ErrorAction Ignore | Stop-Process -Force; Pause-For 5000; $null = Bring $script:elsewhere "after the end of $end" }
-    try { Begin-Chinese $script:elsewhere } catch { if ($end -eq 'ctfmon' -or "$_" -notlike 'Pinyin typed English*') { throw }; continue }
-    Record @{ cell = $script:cell; step = 'put back'; pinyin = 'types Chinese'; had_to_end = $end }
+  $tries = 'nothing', 'ChsIME', 'ctfmon', 'the list, once', 'the list, twice', 'the list, three times'
+  foreach ($try in $tries) {
+    if ($try -in 'ChsIME', 'ctfmon') { Get-Process $try -ErrorAction Ignore | Stop-Process -Force; Pause-For 5000 }
+    if ($try -like 'the list*') {
+      $again = Start-Change removed
+      $null = $sign.Set()
+      End-Change $again
+      Pause-For 5000
+      Put-Back
+    }
+    for ($n = 0; $n -lt 100 -and (Ask-Program status).text -like '*(off)*'; $n++) { Pause-For 200 }
+    Need ($n -lt 100) 'the program did not notice that Pinyin is there again'
+    $null = Bring $script:elsewhere "after the change was undone; ended or done again: $try"
+    try { Begin-Chinese $script:elsewhere } catch { if ($try -eq $tries[-1] -or "$_" -notlike 'Pinyin typed English*') { throw }; continue }
+    Record @{ cell = $script:cell; step = 'put back'; pinyin = 'types Chinese'; had_to_end = $try }
     return
   }
 }
@@ -764,7 +773,8 @@ function Try-Changing($what, $delay) {
     $changed = @(Compare-Object $without_key[$what] $sources | ForEach-Object { "$($_.SideIndicator) $($_.InputObject)" })
     # When both came at the same time either is as it should be.
     $is_close = [Math]::Abs($noticed - $released) -lt 50
-    $allowed = @(if ($knew -or $is_close -or $refused -or $what -ne 'added') { $types_as.us }; if (-not $knew -or $is_close) { $types_as.pinyin })
+    # That it does not switch has one of the reasons it gives in its log.
+    $allowed = @(if ($knew -or $is_close -or $refused) { $types_as.us }; if (-not $knew -or $is_close) { $types_as.pinyin })
     # Whoever typed letters has to be where the tap left him, and not in a third language that types them as well.
     $has = [Lab.Native]::LayoutOf($app.top)
     $right = $typed -cin $allowed -and -not $changed -and ($typed -cne $types_as.us -or $has -eq $layouts.us)

@@ -58,7 +58,7 @@ Windows repeats a modifier that is held, the Mac does not. A repeated press must
 
 The core gets `interrupted` whenever events may have gone by unseen: the queue was full, a hook was installed, also the first one, the screen was locked or unlocked, the machine woke up, the hook thread stood still while Ctrl was down, an elevated window was in front and no longer is, or the screen that asks for more rights came or went. Nothing has to be put right after that, because what is held comes with the next key.
 
-A key that the hook of another program keeps for itself before this one gets it is not seen here at all. Ctrl held together with such a key looks like Ctrl alone, and switches when it is short enough. Hooks are called in the order from the newest to the oldest, so this takes a program that installed its hook later. It has not been measured, and nothing is done about it.
+A key that the hook of another program keeps for itself before this one gets it is not seen here at all. Ctrl held together with such a key looks like Ctrl alone, and switches when it is short enough. Hooks are called in the order from the newest to the oldest, so this takes a program that installed its hook later. It was tried with a hook in front that keeps the letter K: right Ctrl and K switched 90 times out of 90, on three machines. Raw Input, the other observer here, is not told of such a key either. Nothing is done about it so far.
 
 **A tap** is what the core says it is: up to 0.8 seconds, no other key pressed, no click, no scrolling in between. Letting go of a letter that was down before does not count as another key: a letter still held when Ctrl is tapped does not spoil the tap. The Mac does the same, and the acceptance list has a line for it.
 
@@ -93,7 +93,7 @@ What counts is the list that Windows gives, and the registry only says when to a
 
 What is loaded follows at once. When the list of the person changes, Windows unloads every layout but the first within a tenth of a second, and then loads those that are still in the list again, one after the other; Pinyin was away for up to 64 ms like that. So before it posts a request the worker asks whether the layout is loaded (`GetKeyboardLayoutList`), and when it is not, it posts nothing, says so in the log and has the sources listed again. Without that, right Ctrl at the moment Pinyin was removed took the window to the Japanese keyboard, which nobody had asked for. Two things are left. A tap that comes just while Pinyin is away and coming back does nothing, and has to be made once more. And a window that takes its time may get to the request when the layout is gone.
 
-Pinyin that was taken out of the list and put back typed letters in every window, on three machines of three, until its own process was ended. Neither the program nor a switch was there then, so this is Windows, and nothing is done about it here.
+Pinyin that was taken out of the list and put back typed letters in every window, on three machines of three, until its own process was ended. Neither the program nor a switch was there then, so this is Windows, and nothing is done about it here. When one input method takes the place of another in one step, letters typed about a fifth of a second later can be lost: twice in 36 tries without this program and without a switch.
 
 ## Settings file
 
