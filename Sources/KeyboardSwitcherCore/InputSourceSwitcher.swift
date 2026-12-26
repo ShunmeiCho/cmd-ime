@@ -121,30 +121,40 @@ public final class InputSourceSwitcher: @unchecked Sendable {
     /// sources the user removed: those it listed when the scan began and the scan did not find. Never kept: the scan
     /// may be older than the last change, and this process may see a change at any time.
     func currentSources() throws -> [InputSourceInfo] {
+        inUse(of: try listedSources())
+    }
+
+    /// Nil when the last scan has to do.
+    private func listedSources() throws -> [InputSourceInfo]? {
         guard let scan else { return try inputSources.listInputSources() }
-        // Without it nothing says which ones the scan found gone.
-        guard scan.listedBefore != nil else { return scan.sources }
+        // Without the first nothing says which ones the scan found gone. Then a list is only good for what is told.
+        guard scan.listedBefore != nil || onLeftOut != nil else { return nil }
         do {
-            return inUse(of: try inputSources.listInputSources())
+            return try inputSources.listInputSources()
         } catch {
             reportRefreshFailure(error)
-            return scan.sources
+            return nil
         }
     }
 
-    private func inUse(of listed: [InputSourceInfo]) -> [InputSourceInfo] {
-        guard let scan else { return listed }
-        guard let before = scan.listedBefore else { return scan.sources }
+    private func inUse(of listed: [InputSourceInfo]?) -> [InputSourceInfo] {
+        guard let scan else { return listed ?? [] }
+        guard let listed, let before = scan.listedBefore else { return scan.sources }
         let now = Set(listed.map(\.id)), known = before.union(scan.sources.map(\.id))
         return scan.sources.filter { now.contains($0.id) } + listed.filter { !known.contains($0.id) }
     }
 
-    private func refreshResolvedSources() {
+    /// Returns what this process listed for it.
+    @discardableResult
+    private func refreshResolvedSources() -> [InputSourceInfo]? {
         do {
-            resolvedSources = InputSourceMatcher.bestMatches(sources: try currentSources(), config: config)
+            let listed = try listedSources()
+            resolvedSources = InputSourceMatcher.bestMatches(sources: inUse(of: listed), config: config)
+            return listed
         } catch {
             resolvedSources.removeAll()
             reportRefreshFailure(error)
+            return nil
         }
     }
 
@@ -256,9 +266,7 @@ public final class InputSourceSwitcher: @unchecked Sendable {
             fail(current, error.localizedDescription)
             return
         }
-        let resolved = resolvedSource(for: target)
-        if case .slot(let slot) = target { tellWhatWasLeftOut(of: slot, for: resolved) }
-        guard let source = resolved else {
+        guard let source = resolvedSource(for: target) else {
             fail(current, CoreLocalization.text("No input method matched this switch slot."))
             return
         }
@@ -303,13 +311,14 @@ public final class InputSourceSwitcher: @unchecked Sendable {
             return nil
         }
         if resolvedSources[role] == nil {
-            refreshResolvedSources()
+            tellWhatWasLeftOut(of: role, among: refreshResolvedSources())
         } else if resolvedSources[role]?.id != config.preference(for: role).preferredIDs.first {
             // A fallback is provisional: the preferred source may have appeared
             // since the last scan. Re-match only this slot; first-ID hits stay fast.
             do {
-                let sources = try currentSources()
-                resolvedSources[role] = InputSourceMatcher.bestMatch(for: role, sources: sources, config: config)
+                let listed = try listedSources()
+                resolvedSources[role] = InputSourceMatcher.bestMatch(for: role, sources: inUse(of: listed), config: config)
+                tellWhatWasLeftOut(of: role, among: listed)
             } catch {
                 resolvedSources[role] = nil
                 reportRefreshFailure(error)
@@ -318,13 +327,13 @@ public final class InputSourceSwitcher: @unchecked Sendable {
         return resolvedSources[role]
     }
 
-    private func tellWhatWasLeftOut(of slot: InputRole, for source: InputSourceInfo?) {
-        guard let onLeftOut else { return }
+    /// Goes by the list the slot was just matched from. One made later could differ from it.
+    private func tellWhatWasLeftOut(of slot: InputRole, among listed: [InputSourceInfo]?) {
+        guard let onLeftOut, let listed else { return }
         // A slot that has its first choice misses nothing.
-        if let source, source.id == config.preference(for: slot).preferredIDs.first { return }
+        if let source = resolvedSources[slot], source.id == config.preference(for: slot).preferredIDs.first { return }
         // In the order this process lists them, which decides between two that suit a slot alike.
-        guard let listed = try? inputSources.listInputSources(),
-              let best = InputSourceMatcher.bestMatch(for: slot, sources: listed, config: config),
+        guard let best = InputSourceMatcher.bestMatch(for: slot, sources: listed, config: config),
               !inUse(of: listed).contains(where: { $0.id == best.id }) else { return }
         onLeftOut(best)
     }
@@ -348,7 +357,7 @@ public final class InputSourceSwitcher: @unchecked Sendable {
                 self.fail(current, CoreLocalization.text("Could not select %@: %@", String(describing: source.localizedName), String(describing: originalError.localizedDescription)))
                 return
             }
-            self.refreshResolvedSources()
+            self.tellWhatWasLeftOut(of: slot, among: self.refreshResolvedSources())
             guard let fallback = self.resolvedSources[slot], fallback.id != source.id else {
                 // No different source to fall back to; surface the real reason
                 // instead of the generic "Action failed".
