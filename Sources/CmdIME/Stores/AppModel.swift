@@ -121,7 +121,6 @@ final class AppModel: ObservableObject {
     private var configWatcher: ConfigFileWatcher?
     private var settingsWindowSubscriptions: Set<AnyCancellable> = []
     private var hasSourceBaseline = false
-    private var sourceRefreshGeneration = 0
     private var refreshMessageTask: Task<Void, Never>?
 
     private var pendingUndo: RemovedSlot? {
@@ -139,6 +138,9 @@ final class AppModel: ObservableObject {
     /// Every switch goes through here, the Switch button's too. It outlives the listener, so that a
     /// Resume does not go back to an older list of sources.
     private lazy var switcher = makeSwitcher()
+    private lazy var scans = InputSourceScans(for: switcher) { [inputSources] in
+        try await inputSources.refreshedInputSources(using: Self.scannerURL)
+    }
     private lazy var appMemory = AppMemoryController(
         inputSources: inputSources,
         switcher: switcher,
@@ -229,6 +231,7 @@ final class AppModel: ObservableObject {
         if isFirstRun {
             if scanSucceeded {
                 config = SwitcherConfig.detected(from: sources)
+                switcher.updateConfig(config)
                 do {
                     try configStore.save(config)
                 } catch {
@@ -469,6 +472,7 @@ final class AppModel: ObservableObject {
         }
         refreshCurrentRole()
         indicatorOccasions.update()
+        scans.onScan = { [weak self] in self?.scanned($0) }
         sourceChangeObserver = InputSourceChangeObserver { [weak self] in
             Task { await self?.refreshSources() }
         }
@@ -497,6 +501,7 @@ final class AppModel: ObservableObject {
     func scan() -> Bool {
         do {
             apply(scanned: try inputSources.listInputSources())
+            switcher.updateConfig(config)
             return true
         } catch {
             statusText = error.localizedDescription
@@ -504,7 +509,15 @@ final class AppModel: ObservableObject {
         }
     }
 
-    private func apply(scanned: [InputSourceInfo], scan: InputSourceRefreshResult? = nil) {
+    private func scanned(_ outcome: InputSourceScans.Outcome) {
+        switch outcome {
+        case .taken(let sources), .failed(_, let sources?): apply(scanned: sources)
+        case .failed(let reason, nil): statusText = reason
+        case .passedOver: break
+        }
+    }
+
+    private func apply(scanned: [InputSourceInfo]) {
         let previous = sources
         sources = scanned
         if hasSourceBaseline {
@@ -517,11 +530,6 @@ final class AppModel: ObservableObject {
         }
         hasSourceBaseline = true
         reconcileNewSources()
-        if let scan {
-            switcher.updateConfig(config, scan: scan)
-        } else {
-            switcher.updateConfig(config)
-        }
         refreshCurrentRole()
         statusText = String(localized: "Found \(sources.count) input sources")
         // Refresh is also when an edited recipes file is picked up.
@@ -536,34 +544,30 @@ final class AppModel: ObservableObject {
     /// A newer request supersedes this one; a superseded request reports false.
     @discardableResult
     func refreshSources(announce: Bool = false) async -> Bool {
-        sourceRefreshGeneration += 1
-        let generation = sourceRefreshGeneration
         if announce {
             refreshMessageTask?.cancel()
             sourceRefreshMessage = nil
         }
-        do {
-            let result = try await inputSources.refreshedInputSources(using: Self.scannerURL)
-            guard generation == sourceRefreshGeneration else { return false }
-            apply(scanned: result.sources, scan: result)
-            guard announce else { return true }
-            sourceRefreshMessage = result.fallbackReason == nil
-                ? String(localized: "Updated - \(selectableSources.count) input sources")
-                : String(localized: "Listed \(selectableSources.count) input sources; removed ones may linger until relaunch")
-            refreshMessageTask = Task { [weak self] in
-                do { try await Task.sleep(nanoseconds: 3_000_000_000) }
-                catch { return }
-                self?.sourceRefreshMessage = nil
-            }
-            return true
-        } catch is CancellationError {
+        let message: String
+        switch await scans.refresh() {
+        case .taken:
+            message = String(localized: "Updated - \(selectableSources.count) input sources")
+        case .failed(_, .some):
+            message = String(localized: "Listed \(selectableSources.count) input sources; removed ones may linger until relaunch")
+        case .failed(let reason, nil):
+            if announce { reportBoardFailure(reason) }
             return false
-        } catch {
-            guard generation == sourceRefreshGeneration else { return false }
-            statusText = error.localizedDescription
-            if announce { reportBoardFailure(statusText) }
+        case .passedOver:
             return false
         }
+        guard announce else { return true }
+        sourceRefreshMessage = message
+        refreshMessageTask = Task { [weak self] in
+            do { try await Task.sleep(nanoseconds: 3_000_000_000) }
+            catch { return }
+            self?.sourceRefreshMessage = nil
+        }
+        return true
     }
 
     /// Wire to the settings window closing, not activation or key-window changes.
