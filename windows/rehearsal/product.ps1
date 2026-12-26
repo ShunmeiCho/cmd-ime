@@ -21,6 +21,7 @@ namespace Lab {
     [DllImport("user32.dll")] static extern bool GetWindowRect(IntPtr window, out Area area);
     [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern IntPtr FindWindowW(string kind, string title);
     [DllImport("user32.dll")] static extern bool IsWindowVisible(IntPtr window);
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern uint RegisterWindowMessageW(string name);
     [DllImport("user32.dll")] static extern bool PostMessageW(IntPtr window, uint message, IntPtr what, IntPtr value);
     [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern int GetWindowTextW(IntPtr window, StringBuilder text, int room);
     [DllImport("user32.dll")] static extern IntPtr GetForegroundWindow();
@@ -63,6 +64,8 @@ namespace Lab {
     }
     public static IntPtr Main() { return FindWindowW("WinIME", null); }
     public static IntPtr Taskbar() { return FindWindowW("Shell_TrayWnd", null); }
+    // What the taskbar sends to every window when it is new, and also when only the scale of the screen has changed.
+    public static void AnnounceTaskbar() { PostMessageW(Main(), RegisterWindowMessageW("TaskbarCreated"), IntPtr.Zero, IntPtr.Zero); }
     // The middle of the icon in the taskbar.
     public static int[] IconAt() {
       var icon = new IconName { Window = Main(), Number = 1 };
@@ -171,14 +174,16 @@ function Show-Icon {
   }
   throw 'the shell has no entry for its icon'
 }
-# What the shell says of the icon: the name of the source, and more when something is off.
+# What the shell says of the icon: the name of the source, and more when something is off. Windows puts the first tip that
+# the icon ever had before the present one, and that is the name of the program.
 function Read-Icon {
   $x, $y = [Lab.Product]::IconAt()
   $bar = [Windows.Automation.AutomationElement]::FromHandle([Lab.Product]::Taskbar())
   $is_icon = [Windows.Automation.PropertyCondition]::new([Windows.Automation.AutomationElement]::AutomationIdProperty, 'NotifyItemIcon')
   $there = @($bar.FindAll('Descendants', $is_icon) | ForEach-Object { $_.Current } | Where-Object { $_.BoundingRectangle.Contains($x, $y) })
   if ($there.Count -ne 1) { throw "$($there.Count) icons are at $x, $y" }
-  $there[0].Name
+  Record @{ cell = $script:cell; step = 'icon'; name = $there[0].Name }
+  $there[0].Name -replace '^WinIME (?=.)'
 }
 
 $sides = @{ left = 0xa2, 0x1d, 0, 'us'; right = 0xa3, 0x1d, 1, 'pinyin' }
@@ -610,6 +615,12 @@ function Test-Said($old, $new, $changed, $leaves, $said, $at) {
   $true
 }
 
+function Test-Icons {
+  $null = Bring $script:elsewhere 'after the new taskbar'
+  $icons = foreach ($source in 'us', 'pinyin') { $null = Send-To $script:elsewhere $source; Pause-For 600; Read-Icon }
+  Need (($icons -join '|') -ceq ($names_of.us, $names_of.pinyin -join '|')) "the icon is called $($icons -join ', ')"
+  "the icon still follows: $($icons -join ', ')"
+}
 # The taskbar starts anew, as after a crash. That closes windows of the shell, so it is done on the cloud desktop alone.
 function Try-New-Taskbar {
   $before = [Lab.Product]::Taskbar()
@@ -620,10 +631,7 @@ function Try-New-Taskbar {
   }
   Need ($now -notin [IntPtr]::Zero, $before) 'there is no new taskbar'
   Pause-For 5000
-  $null = Bring $script:elsewhere 'after the new taskbar'
-  $icons = foreach ($source in 'us', 'pinyin') { $null = Send-To $script:elsewhere $source; Pause-For 600; Read-Icon }
-  Need (($icons -join '|') -ceq ($names_of.us, $names_of.pinyin -join '|')) "the icon is called $($icons -join ', ')"
-  "the icon is there again: $($icons -join ', ')"
+  Test-Icons
 }
 
 $tap_ways = foreach ($gap in 0, 10, 30, 80) { "tap, right, $gap"; "tap, left, $gap" }
@@ -815,10 +823,11 @@ function Measure-Product {
       $script:has_icon = $true
       Measure-It 'its icon is put in sight' { "$(Show-Icon)$(Pause-For 3000)" }
       Measure-It 'its icon' { Read-Icon }
-      foreach ($name in 'lab', 'notepad') { Measure-Ways $name $look_ways 1 { & $go; Try-Look @args } 'with the icon: ' }
+      foreach ($name in $hosts) { Measure-Ways $name $look_ways 1 { & $go; Try-Look @args } 'with the icon: ' }
       $null = Bring $script:elsewhere 'after the looks'
       Measure-It 'the icon when something is off' { Try-Refused 'right Shift' }
       Measure-It 'the icon when a window is left' { Try-Slow 1000 $true }
+      Measure-It 'the icon when the taskbar only says that it is new' { [Lab.Product]::AnnounceTaskbar(); Pause-For 1000; Test-Icons }
       Measure-It 'the icon in a new taskbar' { Try-New-Taskbar }
       Measure-It 'the elevated program ends' { Stop-Product }
     }

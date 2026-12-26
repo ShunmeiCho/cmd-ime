@@ -25,6 +25,10 @@ pub const CLICKED: u32 = windows::Win32::UI::WindowsAndMessaging::WM_APP + 1;
 
 const ICON: u32 = 1;
 
+/// Windows keeps the first tip an icon ever had: it names the icon with it in its settings, and a screen reader hears it
+/// before the present tip. So the first one is this and never the name of a source.
+const NAME: &str = "WinIME";
+
 pub struct Tray {
     window: HWND,
     /// The letters in the icon and the text beside the pointer.
@@ -48,7 +52,7 @@ impl Tray {
         let icon = draw(&badge);
         let before = std::mem::replace(&mut self.icon, icon);
         self.shown = (badge, text);
-        self.is_there = self.is_there && self.tell(NIM_MODIFY);
+        self.is_there = self.is_there && self.tell(NIM_MODIFY, &self.shown.1);
         self.keep();
         if !before.is_invalid() {
             // SAFETY: made by draw, and no longer shown.
@@ -56,9 +60,12 @@ impl Tray {
         }
     }
 
-    /// Puts the icon there, also again after the taskbar has started anew.
+    /// Puts the icon there, also again after the taskbar has started anew. The taskbar says so as well when only the scale
+    /// of the screen changed and the icon is still there; it does not take the same one twice.
     pub fn add(&mut self) {
-        self.is_there = self.tell(NIM_ADD) && self.tell(NIM_SETVERSION);
+        self.remove();
+        self.is_there =
+            self.tell(NIM_ADD, NAME) && self.tell(NIM_SETVERSION, NAME) && self.tell(NIM_MODIFY, &self.shown.1);
         if self.is_refused == self.is_there {
             self.is_refused = !self.is_there;
             files::log(if self.is_there {
@@ -77,10 +84,10 @@ impl Tray {
     }
 
     pub fn remove(&self) {
-        self.tell(NIM_DELETE);
+        self.tell(NIM_DELETE, NAME);
     }
 
-    fn tell(&self, what: windows::Win32::UI::Shell::NOTIFY_ICON_MESSAGE) -> bool {
+    fn tell(&self, what: windows::Win32::UI::Shell::NOTIFY_ICON_MESSAGE, tip: &str) -> bool {
         let mut about = NOTIFYICONDATAW {
             cbSize: size_of::<NOTIFYICONDATAW>() as u32,
             hWnd: self.window,
@@ -93,7 +100,7 @@ impl Tray {
         about.Anonymous.uVersion = NOTIFYICON_VERSION_4;
         // The last place stays zero.
         let room = about.szTip.len() - 1;
-        for (place, letter) in about.szTip[..room].iter_mut().zip(self.shown.1.encode_utf16()) {
+        for (place, letter) in about.szTip[..room].iter_mut().zip(tip.encode_utf16()) {
             *place = letter;
         }
         // SAFETY: about says how large it is.
