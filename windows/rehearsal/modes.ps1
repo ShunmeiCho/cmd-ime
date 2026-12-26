@@ -3,7 +3,7 @@
 # program, and then writes the mode back in documents that it opens itself in four of them. Part restore runs lab restore
 # after a run that ended, one that was stopped and one that was killed. Part away goes from Pinyin back to the US keyboard
 # by a message, and presses single keys while Pinyin is active; what was typed afterwards says what became of it. Part
-# keys presses single keys in both modes, and lets a message follow such a press at once.
+# keys presses single keys in both modes, and lets a message follow such a press at once. The other parts are in gaps.ps1.
 #
 # Only for the cloud desktop. It types and switches without looking for a person, and the tool must not do what it
 # tries out here. Nothing of it is a measurement for the protocol.
@@ -11,7 +11,7 @@
 # Every reading goes to OUT/PART.jsonl as it came. The exit code is the number of things that could not be measured or,
 # in part restore, that came out wrong. What a switch does to a mode is a finding and no reason to fail.
 param(
-  [Parameter(Mandatory)] [ValidateSet('own', 'hosts', 'restore', 'away', 'keys')] [string] $Part,
+  [Parameter(Mandatory)] [ValidateSet('own', 'hosts', 'restore', 'away', 'keys', 'same', 'each', 'cut', 'flicker', 'english')] [string] $Part,
   [Parameter(Mandatory)] [string] $Out,
   [string] $Lab = "$PWD/lab.exe",
   [string] $Protocol = 'windows/lab/PROTOCOL.md',
@@ -1358,6 +1358,7 @@ switch ($Part) {
   'hosts' { Measure-Hosts; Measure-Back }
   'restore' { Measure-Restore; Measure-SameLanguage }
   { $_ -in 'away', 'keys' } { Measure-Away }
+  { $_ -in 'same', 'each', 'cut', 'flicker', 'english' } { . "$PSScriptRoot/gaps.ps1"; Measure-Gaps }
 }
 "could not be measured or came out wrong: $script:failed"
 exit $script:failed

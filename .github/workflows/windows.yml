@@ -28,6 +28,7 @@ on:
           - modes
           - away from Pinyin
           - single keys
+          - open questions
           - rehearsal of the measurement
           - measurement
       commit:
@@ -791,22 +792,26 @@ jobs:
           retention-days: 14
 
   # From Pinyin back to the US keyboard by a message, or what a single press of a key does to Pinyin, in the window of the
-  # tool and in four programs, judged by what is typed afterwards. On three machines at once. No measurement for the
-  # protocol either.
+  # tool and in four programs, judged by what is typed afterwards. The open questions are in gaps.ps1. Every part on three
+  # machines, and not so many at once that nobody else gets one. No measurement for the protocol either.
   away:
-    name: ${{ inputs.what == 'single keys' && 'Single keys in Pinyin' || 'Away from Pinyin by a message' }}
+    name: Tried from outside, part ${{ matrix.part }}, machine ${{ matrix.machine }}
     needs: lab
-    if: ${{ inputs.what == 'away from Pinyin' || inputs.what == 'single keys' }}
+    if: ${{ inputs.what == 'away from Pinyin' || inputs.what == 'single keys' || inputs.what == 'open questions' }}
     runs-on: windows-latest
     strategy:
       fail-fast: false
+      max-parallel: 12
       matrix:
         machine: [1, 2, 3]
+        part: >-
+          ${{ fromJSON(inputs.what == 'open questions' && '["same", "each", "cut", "flicker", "english"]'
+          || inputs.what == 'single keys' && '["keys"]' || '["away"]') }}
     continue-on-error: true
-    timeout-minutes: 120
+    timeout-minutes: 150
     env:
       FOLDER: away
-      PART: ${{ inputs.what == 'single keys' && 'keys' || 'away' }}
+      PART: ${{ matrix.part }}
 
     steps:
       - *checkout
@@ -828,7 +833,7 @@ jobs:
 
       - name: Switch and type in every program
         if: ${{ !cancelled() }}
-        timeout-minutes: 100
+        timeout-minutes: 130
         run: |
           $env:LOCALAPPDATA = "$PWD/programs"
           windows/rehearsal/modes.ps1 -Part $env:PART -Out away
@@ -837,7 +842,7 @@ jobs:
         if: ${{ !cancelled() }}
         uses: actions/upload-artifact@v7
         with:
-          name: away-${{ matrix.machine }}
+          name: ${{ matrix.part }}-${{ matrix.machine }}
           path: away
           if-no-files-found: ignore
           retention-days: 14

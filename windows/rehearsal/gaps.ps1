@@ -1,0 +1,516 @@
+# The questions that the scope of the product left open, tried out from outside like the rest of modes.ps1, which loads this
+# file for the parts named below and has the functions for windows, documents and probes. What was typed says what a switch
+# did. Only for the cloud desktop: two parts change settings of the machine. No measurement for the protocol.
+#
+#   same     Two Chinese input methods have one layout number. Which of them does a message with that number select?
+#   each     Windows keeps an input method for every window. What does a message do to the window in front and one behind?
+#   cut      Something is still being composed when the switch comes. What becomes of it, and of the switch?
+#   flicker  What Pinyin answers about its mode while somebody types, and shortly after.
+#   english  Pinyin begins in its English mode. In which mode is it after a switch away and back?
+
+Add-Type -TypeDefinition @'
+using System;
+using System.Collections.Generic;
+using System.ComponentModel;
+using System.Diagnostics;
+using System.Runtime.InteropServices;
+using System.Threading;
+
+namespace Lab {
+  public static class Gaps {
+    [DllImport("user32.dll", SetLastError = true)] static extern bool SystemParametersInfoW(uint what, uint number, out int value, uint how);
+    [DllImport("user32.dll", SetLastError = true, EntryPoint = "SystemParametersInfoW")] static extern bool SetParameter(uint what, uint number, IntPtr value, uint how);
+    [DllImport("user32.dll")] static extern void keybd_event(byte key, byte scan, uint what, IntPtr extra);
+    [DllImport("user32.dll")] static extern IntPtr SendMessageTimeoutW(IntPtr window, uint message, IntPtr what, IntPtr value, uint how, uint limit, out IntPtr answer);
+
+    // SPI_GETTHREADLOCALINPUTSETTINGS and its counterpart: whether every window keeps an input method of its own.
+    public static bool EachWindow() {
+      int value;
+      if (!SystemParametersInfoW(0x104e, 0, out value, 0)) throw new Win32Exception();
+      return value != 0;
+    }
+    public static void SetEachWindow(bool on) {
+      if (!SetParameter(0x104f, 0, new IntPtr(on ? 1 : 0), 3)) throw new Win32Exception();
+    }
+
+    static string Ask(IntPtr input, int command) {
+      IntPtr answer;
+      var came = SendMessageTimeoutW(input, 0x283, new IntPtr(command), IntPtr.Zero, 2, 500, out answer);
+      return came == IntPtr.Zero ? "none" : answer.ToInt64().ToString();
+    }
+
+    public static double[] Sent;
+    public static int Readings;
+    public static double Longest;
+    // Sends every key at its time and asks for the mode about once a millisecond, until so long after the last one. Every
+    // change of the answer, with the times between which it was asked for. All in milliseconds since the start.
+    public static string[] Trace(IntPtr input, double[] times, byte[] keys, byte[] scans, uint[] how, double tail) {
+      var seen = new List<string>();
+      var clock = Stopwatch.StartNew();
+      string last = null;
+      double before = 0, after = 0;
+      int next = 0;
+      Sent = new double[times.Length];
+      Readings = 0;
+      Longest = 0;
+      while (next < times.Length || clock.Elapsed.TotalMilliseconds < Sent[times.Length - 1] + tail) {
+        while (next < times.Length && clock.Elapsed.TotalMilliseconds >= times[next]) {
+          Sent[next] = Math.Round(clock.Elapsed.TotalMilliseconds, 1);
+          keybd_event(keys[next], scans[next], how[next], IntPtr.Zero);
+          next++;
+        }
+        before = clock.Elapsed.TotalMilliseconds;
+        Longest = Math.Max(Longest, before - after);
+        string now = "(" + Ask(input, 5) + ", " + Ask(input, 1) + ")";
+        after = clock.Elapsed.TotalMilliseconds;
+        Longest = Math.Max(Longest, after - before);
+        Readings++;
+        if (now != last) seen.Add(Math.Round(before, 1) + " to " + Math.Round(after, 1) + " ms: " + now);
+        last = now;
+        while (clock.Elapsed.TotalMilliseconds < after + 1) Thread.SpinWait(50);
+      }
+      return seen.ToArray();
+    }
+  }
+}
+'@
+
+$tips = [ordered]@{
+  pinyin = '0804:{81D4E9C9-1D3B-41BC-9E6C-4B40BF79E35E}{FA550B04-5AD7-411F-A5AC-CA038EC515D7}'
+  wubi = '0804:{6A498709-E00B-4C45-A018-8F9E4081AE40}{82590C13-F4DD-44F4-BA1D-8667246FDF8E}'
+}
+$space = , (0x20, 0x39)
+
+# Types keys and gives what they added to the text, once it has stayed the same for a second and may be all of it. An editor
+# can take many seconds before its file has it, so a text that is not what was looked for is waited on to the end.
+function Type-Keys($app, $keys, $before, $enough) {
+  if ($null -eq $before) { throw 'its text cannot be read' }
+  foreach ($key in $keys) {
+    Need-Front $app 'keys'
+    Press $key[0] $key[1]
+    Pause-For 80
+  }
+  $added, $same = $null, 0
+  for ($n = 0; $n -lt 60; $n++) {
+    Pause-For 250
+    $after = Read-App $app
+    $now = if ($null -ne $after -and $after.StartsWith($before, [StringComparison]::Ordinal)) { $after.Substring($before.Length) }
+    $same = if ($null -ne $now -and $now -ceq $added) { $same + 1 } else { 0 }
+    $added = $now
+    if ($same -ge 4 -and (& $enough $added)) { break }
+  }
+  Record @{ cell = $script:cell; step = 'keys'; before = $before; after = $after; waits = $n }
+  if ($null -eq $added) { throw 'the text from before the keys cannot be read any more' }
+  $added
+}
+
+# The probe, and whatever comes out of it.
+function Type-Any($app) { Type-Into $app (Read-App $app) $false $true }
+
+function Post-To($app, $source) { $null = [Lab.Native]::PostMessageW($app.top, 0x50, 0, $layouts[$source]) }
+
+# A window of the tool that stands for something else the person has open.
+function Open-Other {
+  $window = Open cmdime-other
+  $script:other = $window
+  $script:elsewhere = [pscustomobject]@{ name = 'lab'; top = Top $window; window = $window }
+}
+function Close-Other {
+  if ($script:other) { $script:other.StandardInput.WriteLine('{"ask":"quit"}') }
+  $script:other = $script:elsewhere = $null
+}
+
+# What a person does to change the input source, until the window has the one that is wanted. Where one press only goes to
+# and fro between two sources, more presses while Win is held get to the others.
+function Press-WinSpace($reached) {
+  for ($n = 1; $n -le 14; $n++) {
+    [Lab.Native]::keybd_event(0x5b, 0x5b, 1, 0)
+    Pause-For 50
+    for ($press = 0; $press -le [Math]::Max(0, $n - 7); $press++) { Press 0x20 0x39; Pause-For 50 }
+    [Lab.Native]::keybd_event(0x5b, 0x5b, 3, 0)
+    Pause-For 1500
+    if (& $reached) { return $n }
+  }
+  throw 'Win and Space did not get to the source that was wanted'
+}
+
+# ---- same
+
+# Which of the two is active in a window of the tool, by the identity it reads on its own thread.
+function Name-Of($app) {
+  $service = (Inside $app.window).service
+  $known = $tips.Keys | Where-Object { $service -like "*$($tips[$_].Substring(6, 36))*" }
+  if ($known) { $known } else { "neither: $service" }
+}
+
+# What the keys w, q and space give in Wubi, where they are the code of one character, was looked at in a window of the tool,
+# which knows what is active. In Pinyin they give other characters. A layout leaves the letters.
+$script:gives = @{}
+$tip_keys = (0x57, 0x11), (0x51, 0x10), (0x20, 0x39)
+function Tell-Tip($app) {
+  $kind = { param($text) if ($text -ceq 'wq ') { 'layout' } elseif ($text -ceq $script:gives.wubi) { 'wubi' } elseif ($text -match '^[\u4e00-\u9fff]+$') { 'pinyin' } }
+  $script:gave = Type-Keys $app $tip_keys (Read-App $app) $kind
+  $is = & $kind $script:gave
+  if ($is) { $is } else { "neither: $script:gave" }
+}
+
+# Looks at that. The two must differ, and the answer must be the same every time.
+function Learn-Tips {
+  $script:gives = @{}
+  $found = @{}
+  foreach ($name in 'pinyin', 'wubi', 'pinyin', 'wubi') {
+    Call-Tip $script:elsewhere $name
+    $is = Name-Of $script:elsewhere
+    if ($is -ne $name) { throw "the call to $name left $is active" }
+    $text = Type-Keys $script:elsewhere $tip_keys (Read-App $script:elsewhere) { $args[0] -match '[\u4e00-\u9fff]$' }
+    if ($text -notmatch '^[\u4e00-\u9fff]+$') { throw "$name gave '$text'" }
+    if ($found[$name] -and $found[$name] -cne $text) { throw "$name gave '$($found[$name])' and then '$text'" }
+    $found[$name] = $text
+  }
+  if ($found.pinyin -ceq $found.wubi) { throw "both gave '$($found.wubi)'" }
+  $script:gives = $found
+  "wq gives $($found.pinyin) in Pinyin and $($found.wubi) in Wubi"
+}
+
+# Puts both into the list of the languages, in this order.
+function Set-Tips($order) {
+  $change = '$list = Get-WinUserLanguageList; $tips = ($list | Where-Object LanguageTag -like ''zh-Hans*'').InputMethodTips; $tips.Clear(); ' +
+    (($order | ForEach-Object { '$tips.Add(''' + $tips[$_] + '''); ' }) -join '') +
+    'Set-WinUserLanguageList $list -Force; (Get-WinUserLanguageList | Where-Object LanguageTag -like ''zh-Hans*'').InputMethodTips -join '' '''
+  powershell -NoProfile -Command $change
+}
+
+# Makes one of the two the active one, by the call that says which. It reaches every window.
+function Call-Tip($app, $name) {
+  $null = Bring $app "to select $name"
+  $null = Send-To $app us
+  Renew-Caller
+  $script:called = Tell $script:caller $name
+  for ($n = 0; $n -lt 40 -and [Lab.Native]::LayoutOf($app.top) -ne $layouts.pinyin; $n++) { Pause-For 125 }
+  $null = Rest $app "the call to $name"
+  Need-Front $app "to select $name"
+}
+
+# The same, and typing proves it.
+function Select-Tip($app, $name) {
+  Call-Tip $app $name
+  $is = Tell-Tip $app
+  if ($is -ne $name) { throw "the call to $name gave $script:called, and then it typed as $is" }
+}
+
+function Try-Same($app, $way) {
+  $from, $last, $else = $way -split ', '
+  $last = $last -replace '^last '
+  if ($from -eq 'new') {
+    Select-Tip $script:elsewhere $last
+    $app = $script:document = Open-Any $script:host_name
+    First-Key $app
+  } else {
+    Select-Tip $app $last
+    if ($else) {
+      $wanted = $else -replace ' elsewhere$'
+      $null = Bring $script:elsewhere 'elsewhere'
+      $null = Press-WinSpace { (Name-Of $script:elsewhere) -eq $wanted }
+      $came = Bring $app 'back again'
+    }
+    if ($from -eq 'us') { $null = Send-To $app us }
+  }
+  Need-Front $app 'the switch'
+  Post-To $app pinyin
+  for ($n = 0; $n -lt 40 -and [Lab.Native]::LayoutOf($app.top) -ne $layouts.pinyin; $n++) { Pause-For 125 }
+  $has = Rest $app 'switched'
+  $named = if ($app.name -eq 'lab') { Name-Of $app }
+  $typed = Tell-Tip $app
+  Keep-Row ([ordered]@{
+    cell = $script:cell; step = 'result'; program = $app.name; way = $script:way; came_back_to = $came.layout
+    layout = $has.layout; named = $named; typed = $typed; text = $script:gave
+  })
+  "layout $($has.layout), $(if ($named) { "named $named, " })types as $typed"
+}
+
+# ---- each
+
+# What a window has and types once it is in front again.
+function See-Again($app, $step) {
+  $seen = Bring $app $step
+  [ordered]@{ layout = $seen.layout; typed = Type-Any $app }
+}
+
+function Try-Each($app, $way) {
+  $setting = [Lab.Gaps]::EachWindow()
+  $begin, $to = if ($way -like '*to us') { 'pinyin', 'us' } else { 'us', 'pinyin' }
+  $first, $second = if ($way -like 'behind*') { $app, $script:elsewhere } else { $script:elsewhere, $app }
+  foreach ($one in $first, $second) {
+    $null = Bring $one 'to begin with'
+    if ($begin -eq 'pinyin') { $null = Send-To $one us }
+    $null = Send-To $one $begin
+  }
+  $had = [ordered]@{ this = (Outside $app.top).layout; other = (Outside $script:elsewhere.top).layout }
+  if ($way -like 'behind*') {
+    Post-To $app $to
+    Pause-For 3000
+    $after = [ordered]@{ this = (Outside $app.top).layout; other = (Outside $script:elsewhere.top).layout }
+    $in_front = [ordered]@{ layout = $after.other; typed = Type-Any $script:elsewhere }
+    $this = See-Again $app 'in front now'
+    $other = See-Again $script:elsewhere 'the other again'
+  } else {
+    $switched = [Lab.Native]::AskFor($app.top, $layouts[$to])
+    $null = Rest $app 'switched'
+    $after = [ordered]@{ this = (Outside $app.top).layout; other = (Outside $script:elsewhere.top).layout }
+    $in_front = [ordered]@{ layout = $after.this; typed = Type-Any $app }
+    $other = See-Again $script:elsewhere 'the other'
+    $this = See-Again $app 'back again'
+  }
+  Keep-Row ([ordered]@{
+    cell = $script:cell; step = 'result'; program = $app.name; way = $script:way; each_window = $setting; switched_ms = $switched
+    had = $had; after = $after; in_front = $in_front; other = $other; this = $this
+  })
+  "had $($had.this) and $($had.other), after it $($after.this) and $($after.other); in front $($in_front.typed); the other then $($other.layout) $($other.typed); this one in front again $($this.layout) $($this.typed)"
+}
+
+# ---- cut
+
+function Try-Cut($app, $way) {
+  Begin-Chinese $app
+  $before = Read-App $app
+  if ($null -eq $before) { throw 'its text cannot be read' }
+  foreach ($key in $probe[0..4]) {
+    Need-Front $app 'letters'
+    Press $key[0] $key[1]
+    Pause-For 80
+  }
+  Pause-For 500
+  $during = Read-App $app
+  $preedit = if ($app.name -eq 'lab') { (Ask $app.window composing).preedit }
+  if ($app.name -eq 'lab' -and -not $preedit) { throw 'nothing is being composed' }
+  Need-Front $app 'the switch'
+  $what, $wait = $way -split '; '
+  if ($what -match '^(left|right) Ctrl') { Press-Single $Matches[0] }
+  if ($what -like '*message to us') { Post-To $app us }
+  if ($what -like '*message to pinyin') { Post-To $app pinyin }
+  if ($what -eq 'Win and Space') { $presses = Press-WinSpace { [Lab.Native]::LayoutOf($app.top) -eq $layouts.us } }
+  $at = $null
+  if ($wait -eq 'rest') { $null = Rest $app 'switched'; $at = Read-App $app }
+  # Away from Pinyin the probe tells whether the switch was made. In Pinyin a space ends what is being composed.
+  $added = if ($what -like '*to us' -or $what -eq 'Win and Space') {
+    Type-Keys $app $probe $before { $args[0] -cmatch 'nihao $' }
+  } else {
+    Pause-For 500
+    Type-Keys $app $space $before { $args[0] -ceq '你好' }
+  }
+  $end = Rest $app 'at the end'
+  Keep-Row ([ordered]@{
+    cell = $script:cell; step = 'result'; program = $app.name; way = $way; during = $during; was_readable = $null -ne $during
+    preedit = $preedit; presses = $presses; at_rest = $(if ($null -ne $at) { $at.Substring([Math]::Min($before.Length, $at.Length)) })
+    before = $before; typed = $added; layout = $end.layout
+  })
+  "added '$added', at the end $($end.layout)"
+}
+
+# ---- flicker
+
+# Keys at their times, and what Pinyin answers meanwhile. A way is written like "Chinese; nihao_; 80; Ctrl": the mode, the
+# keys with _ for the space bar, the milliseconds from one to the next, and what follows them.
+function Try-Flicker($app, $way) {
+  $mode, $word, $gap, $then = $way -split '; '
+  $codes = @{ n = 0x4e, 0x31; i = 0x49, 0x17; h = 0x48, 0x23; a = 0x41, 0x1e; o = 0x4f, 0x18; _ = 0x20, 0x39 }
+  if ($script:mode_now -ne $mode) {
+    Begin-Chinese $app
+    if ($mode -eq 'English') {
+      Press 0xa0 0x2a
+      $null = Rest $app 'after Shift'
+      if ((Type-Into $app) -ne 'English') { throw 'Shift did not make Pinyin type English' }
+    }
+    $script:mode_now = $mode
+  }
+  $had = Rest $app 'before the keys'
+  $before = Read-App $app
+  Need-Front $app 'keys'
+  $times, $keys, $scans, $how, $time = @(), @(), @(), @(), 20
+  foreach ($letter in $word.ToCharArray()) {
+    $key, $scan = $codes["$letter"]
+    $times += $time, ($time + [Math]::Min(20, $gap / 2)); $keys += $key, $key; $scans += $scan, $scan; $how += 0, 2
+    $time += [int] $gap
+  }
+  if ($then -eq 'Ctrl') { $times += $time, ($time + 60); $keys += 0xa2, 0xa2; $scans += 0x1d, 0x1d; $how += 0, 2 }
+  $seen = [Lab.Gaps]::Trace([Lab.Native]::InputWindowOf($app.top), $times, $keys, $scans, $how, 700)
+  $sent, $readings, $longest = [Lab.Gaps]::Sent, [Lab.Gaps]::Readings, [Lab.Gaps]::Longest
+  Need-Front $app 'after the keys'
+  # What had been typed was in this mode, whatever was answered.
+  $wanted = if ($mode -eq 'Chinese') { '你好' } else { 'nihao ' }
+  $typed = Type-Keys $app $(if ($word -notlike '*_') { , $space }) $before { $args[0] -ceq $wanted }
+  if ($typed -cne $wanted) { $script:mode_now = $null; throw "in the $mode mode the keys gave '$typed'" }
+  Keep-Row ([ordered]@{
+    cell = $script:cell; step = 'result'; program = $app.name; way = $way; had = Show $had; typed = $typed
+    sent = $sent; seen = $seen; readings = $readings; longest_ms = [Math]::Round($longest, 1)
+  })
+  "$readings readings, at most $([Math]::Round($longest, 1)) ms apart: $($seen -join '; ')"
+}
+
+# ---- english
+
+$settings_of_pinyin = 'HKCU:\Software\Microsoft\InputMethod\Settings\CHS'
+
+function New-Mode {
+  $app = Open-Any lab
+  try { First-Key $app; $null = Send-To $app pinyin; Type-Any $app } finally { Close-Any $app }
+}
+
+# The page of the settings has "default mode"; how it is stored is not documented. A value counts when a new window then
+# begins in English.
+function Make-English {
+  $had = Get-ItemProperty $settings_of_pinyin -ErrorAction Ignore
+  $names = @($had.PSObject.Properties | Where-Object Name -notlike 'PS*' | ForEach-Object { "$($_.Name)=$($_.Value)" })
+  Record @{ cell = $script:cell; step = 'settings'; values = $names }
+  $new = New-Mode
+  if ($new -ne 'Chinese') { throw "a new window typed $new before anything was changed" }
+  $null = New-Item $settings_of_pinyin -Force:(-not (Test-Path $settings_of_pinyin)) -ErrorAction Ignore
+  foreach ($value in 1, 0, 2) {
+    $null = New-ItemProperty $settings_of_pinyin -Name 'Default Mode' -PropertyType DWord -Value $value -Force
+    foreach ($restart in $false, $true) {
+      if ($restart) { Get-Process ChsIME -ErrorAction Ignore | Stop-Process -Force -ErrorAction Ignore; Pause-For 5000 }
+      $new = New-Mode
+      Record @{ cell = $script:cell; step = 'tried'; value = $value; restarted = $restart; typed = $new }
+      if ($new -eq 'English') { return "Default Mode = $value$(if ($restart) { ' and new processes' })" }
+    }
+  }
+  throw 'no value made a new window begin in English'
+}
+
+function Try-English($app, $way) {
+  $kept = $null
+  if ($way -ne 'new') {
+    $wanted = $way -replace '^left in '
+    $null = Send-To $app us
+    $null = Send-To $app pinyin
+    for ($n = 0; (Type-Into $app) -ne $wanted; $n++) {
+      if ($n -eq 2) { throw "Shift did not make Pinyin type $wanted" }
+      Need-Front $app Shift
+      Press 0xa0 0x2a
+      $null = Rest $app 'after Shift'
+    }
+    $kept = Rest $app 'to remember'
+    $null = Send-To $app us
+  }
+  Need-Front $app 'the switch'
+  $switched = [Lab.Native]::AskFor($app.top, $layouts.pinyin)
+  if ($null -eq $switched) { throw 'the message did not switch it' }
+  [Lab.Native]::Watch($app.top, $switched + 1500)
+  $seen = @([Lab.Native]::Seen)
+  $came = Rest $app 'switched back'
+  $typed = Type-Any $app
+  Keep-Row ([ordered]@{
+    cell = $script:cell; step = 'result'; program = $app.name; way = $way; kept = $(if ($kept) { Show $kept }); switched_ms = $switched
+    seen = $seen; came = Show $came; typed = $typed
+  })
+  "$(if ($kept) { "left with $(Show $kept), " })came back to $(Show $came), types $typed; $($seen -join '; ')"
+}
+
+# ---- all of them
+
+$gap_ways = @{
+  same = 'us, last pinyin', 'us, last wubi', 'on, last pinyin', 'on, last wubi', 'us, last pinyin, wubi elsewhere', 'us, last wubi, pinyin elsewhere',
+    'new, last pinyin', 'new, last wubi'
+  each = 'in front, to pinyin', 'in front, to us', 'behind, to pinyin', 'behind, to us'
+  cut = 'nothing', 'left Ctrl', 'message to us; rest', 'message to us', 'left Ctrl, message to us', 'Win and Space; rest', 'message to pinyin', 'right Ctrl, message to pinyin'
+  english = 'new', 'left in Chinese', 'left in English'
+}
+$flicker_often = @('Chinese; nihao_; 80; Ctrl', 'Chinese; nihao_; 80; nothing', 'Chinese; nihao_; 30; Ctrl', 'Chinese; nihao_; 30; nothing', 'Chinese; nihao; 80; Ctrl') * 3
+$flicker_seldom = @('English; nihao_; 80; Ctrl', 'English; nihao_; 30; Ctrl') * 3
+
+# Every way once in every round. A round has a document of its own, and so has whatever follows a try that failed.
+function Measure-Ways($name, $ways, $count, $try, $label) {
+  $script:host_name, $script:unopened = $name, 0
+  try {
+    for ($round = 1; $round -le $count; $round++) {
+      $script:mode_now = $null
+      foreach ($what in $ways) {
+        $lost, $script:way = $script:failed, "$label$what"
+        # What is about a new document opens it itself, after whatever has to be done before.
+        $is_new = $what -like 'new*'
+        if ($is_new -and $script:document) { Close-Any $script:document; $script:document = $null }
+        if (-not $script:document -and -not ($is_new -and $Part -eq 'same')) {
+          Measure-It "$name, a document" { $script:document = Open-Any $name; First-Key $script:document; 'opened' }
+        }
+        if ($script:failed -eq $lost) { Measure-It "$name, $label$what, $round" { & $try $script:document $what } }
+        if ($script:failed -ne $lost -and $script:document) { Close-Any $script:document; $script:document = $null; $script:mode_now = $null }
+      }
+      if ($script:document) { Close-Any $script:document; $script:document = $null }
+    }
+  } finally {
+    if ($script:document) { Close-Any $script:document; $script:document = $null }
+  }
+}
+
+function Say-Ways {
+  $script:rows | Group-Object program, way -CaseSensitive | ForEach-Object {
+    $one = $_.Group[0]
+    $kinds = if ($Part -eq 'each') { { "in front $($_.in_front.typed), the other $($_.other.typed), this one again $($_.this.typed)" } } else { { "'$($_.typed)'" } }
+    $found = ($_.Group | Group-Object $kinds -CaseSensitive | ForEach-Object { "$($_.Count) x $($_.Name)" }) -join ', '
+    '{0,-60} {1}' -f "$($one.program), $($one.way), in all", $found
+  }
+}
+
+function Measure-Gaps {
+  $script:caller, $script:program, $script:rows, $script:document = $null, '', @(), $null
+  $hosts = 'lab', 'notepad', 'chromium', 'vscode', 'terminal'
+  Measure-It 'the program that opens the others' { $script:program = Build-Caller; 'built' }
+  Open-Other
+  try {
+    switch ($Part) {
+      'same' {
+        foreach ($order in @('pinyin', 'wubi'), @('wubi', 'pinyin')) {
+          $lost = $script:failed
+          Measure-It "$($order -join ' before ')" {
+            $said = Set-Tips $order
+            # One that was just added can take a while.
+            for ($n = 1; $true; $n++) { try { $gives = Learn-Tips; break } catch { if ($n -eq 6) { throw }; Record @{ cell = $script:cell; step = 'not yet'; why = "$_" }; Pause-For 5000 } }
+            "$gives; the list has now: $said"
+          }
+          if ($script:failed -ne $lost) { continue }
+          $first = $order[0] -eq 'pinyin'
+          foreach ($name in $hosts) {
+            Measure-Ways $name $(if ($first) { $gap_ways.same } else { $gap_ways.same | Where-Object { $_ -notlike '*elsewhere' } }) $(if ($first) { 3 } else { 2 }) ${function:Try-Same} "$($order[0]) first: "
+          }
+        }
+      }
+      'each' {
+        try {
+          foreach ($on in $false, $true) {
+            $lost = $script:failed
+            Measure-It "an input method for every window: $on" {
+              # The documented command first. What it leaves of the parameter of the system says whether the two are the same.
+              $said = powershell -NoProfile -Command "Set-WinLanguageBarOption$(if ($on) { ' -UseLegacySwitchMode' }); (Get-WinLanguageBarOption).IsLegacySwitchMode"
+              $after = [Lab.Gaps]::EachWindow()
+              if ($after -ne $on) { [Lab.Gaps]::SetEachWindow($on) }
+              $is = [Lab.Gaps]::EachWindow()
+              if ($is -ne $on) { throw "the setting did not change: the command left $said and $after" }
+              Close-Other
+              Open-Other
+              "the command says $said, the parameter was $after after it and is $is"
+            }
+            if ($script:failed -ne $lost) { continue }
+            foreach ($name in $hosts) { Measure-Ways $name $gap_ways.each $(if ($on) { 4 } else { 2 }) ${function:Try-Each} "$(if ($on) { 'every window' } else { 'all windows' }): " }
+          }
+        } finally { [Lab.Gaps]::SetEachWindow($false) }
+      }
+      'cut' { foreach ($name in $hosts) { Measure-Ways $name $gap_ways.cut $Rounds ${function:Try-Cut} } }
+      'flicker' {
+        foreach ($name in $hosts) {
+          $often = $name -eq 'notepad'
+          Measure-Ways $name $(if ($often) { $flicker_often + $flicker_seldom } else { ($flicker_often + $flicker_seldom) | Select-Object -Unique }) $(if ($often) { 10 } else { 2 }) ${function:Try-Flicker}
+        }
+      }
+      'english' {
+        $lost = $script:failed
+        Measure-It 'Pinyin begins in English' { Make-English }
+        if ($script:failed -eq $lost) { foreach ($name in $hosts) { Measure-Ways $name $gap_ways.english $Rounds ${function:Try-English} } }
+      }
+    }
+  } finally {
+    Measure-It 'a keyboard layout at the end' { $null = Bring $script:elsewhere end; $null = Send-To $script:elsewhere us; 'selected' }
+    Close-Other
+    if ($script:caller) { $script:caller.StandardInput.WriteLine('quit') }
+  }
+  Say-Ways
+}
