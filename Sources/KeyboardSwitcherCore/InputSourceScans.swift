@@ -33,8 +33,6 @@ public final class InputSourceScans {
         var number: Int
         /// Why that one failed, nil while it is on its way.
         var problem: String?
-        /// What the user was told of a failure. That is so until a later scan has worked, also while this is tried again.
-        var told: String?
         var isWaiting = false
         var waits = InputSourceScans.waits[...]
 
@@ -58,6 +56,9 @@ public final class InputSourceScans {
     private var said: String? {
         didSet { onNotice?(said) }
     }
+    /// The last failure that was told, with the number of its scan. That is so until a scan begun later has worked, also
+    /// once its request has given way to a later one that failed without a word.
+    private var told: (number: Int, text: String)?
 
     #if DEBUG
     var requestsKeptForTesting: Int { open.count }
@@ -143,15 +144,15 @@ public final class InputSourceScans {
             guard request === open.last else { return .passedOver }
             switcher.updateConfig(switcher.config)
             outcome = .failed(problem, sources: try? switcher.currentSources())
-            request.told = nil
             failed(request, problem)
         } else if let result, number > taken {
             taken = number
             switcher.updateConfig(switcher.config, scan: result)
             outcome = .taken(result.sources)
             open.removeAll { $0.number <= number }
-            // What was said of a source left out is over. One begun later may have failed: that is the first of them.
-            if said != open.first?.told { said = open.first?.told }
+            if let failure = told, failure.number < number { told = nil }
+            // What was said of a source left out is over. A failure of one begun later is not.
+            if said != told?.text { said = told?.text }
         } else {
             return .passedOver
         }
@@ -160,9 +161,9 @@ public final class InputSourceScans {
     }
 
     private func failed(_ request: Request, _ problem: String) {
-        let text = CoreLocalization.text("Input source refresh failed: %@", problem)
-        if request.told != text {
-            request.told = text
+        if told?.number != request.number {
+            let text = CoreLocalization.text("Input source refresh failed: %@", problem)
+            told = (request.number, text)
             said = text
         }
         // Nobody presses anything while no listener runs, and the next one has the sources scanned for.
