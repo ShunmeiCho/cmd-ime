@@ -17,6 +17,8 @@ What the program must do is taken from the decision about its scope, which stand
   - Unless every window keeps its own input method, the other windows follow when they come to the front, as they do after Win and Space.
   - A switch in the middle of a word drops the letters or leaves them, depending on the program, exactly as Win and Space does.
   - A letter held down before the tap and let go during it does not spoil the tap (F1.5).
+  - When Windows stops calling the keyboard hook, no key switches anything until the program has put the hook back: 2 seconds at most, counted from the first key that comes more than 200 ms after the last one the hook got. A tap within those 200 ms does nothing either, and when no key follows it, the loss is found out only when the next one comes; that key does nothing as well.
+  - A tap of a Ctrl key that another program keeps for itself does nothing.
 
 ## F1. A tap of the left Ctrl key selects the US keyboard
 
