@@ -75,6 +75,8 @@ struct Interface {
     profiles: Result<Profiles, String>,
     /// Hears when an input source is added or removed.
     methods: Option<Watch>,
+    /// The number of the look at which it last did.
+    heard_at: u64,
     listing: Listing,
     longest_list: Duration,
     plan: Plan,
@@ -141,6 +143,7 @@ pub fn run() -> windows::core::Result<()> {
         methods: Watch::new(METHODS)
             .inspect_err(|error| files::log(&format!("a new input source may be noticed late: {error}")))
             .ok(),
+        heard_at: 0,
         listing: Err("not asked yet".into()),
         longest_list: LONG,
         plan: Plan::default(),
@@ -253,6 +256,12 @@ impl Interface {
             self.front_changed(front);
         }
         if self.methods.as_ref().is_some_and(Watch::has_changed) {
+            self.heard_at = self.looks;
+        }
+        // Windows writes down a change before it lists it. How long that takes is not documented, so the sources are listed
+        // at once, and again after a quarter of a second, a half, one, two, four, eight and sixteen.
+        let since = self.looks - self.heard_at;
+        if since <= 64 && (since == 0 || since.is_power_of_two()) {
             self.list();
         }
         if self.looks.is_multiple_of(LOOKS_PER_FILE) {

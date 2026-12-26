@@ -242,7 +242,8 @@ function Show-Icon {
   throw 'the shell has no entry for its icon'
 }
 # What the shell says of the icon: its tip, which is the name of the source, and more when something is off. Before the
-# present tip Windows puts the one that the icon had when it was new, should they differ.
+# present tip Windows puts the one that the icon had when it came into sight, should they differ. For somebody who has just
+# put it there that is a source, and from the next start of the program on it is the name of the program.
 function Read-Icon {
   $x, $y = [Lab.Product]::IconAt()
   $bar = [Windows.Automation.AutomationElement]::FromHandle([Lab.Product]::Taskbar())
@@ -254,6 +255,17 @@ function Read-Icon {
 }
 # With nothing before the name but that of the program.
 function Test-Icon($said, $name) { $said -cin $name, "WinIME $name" }
+function Measure-Icon($elevated) {
+  Measure-It 'its icon is put in sight' {
+    $sight = Show-Icon
+    Pause-For 3000
+    $null = Bring $script:elsewhere 'the icon in sight'
+    $icons = foreach ($source in 'us', 'pinyin') { $null = Send-To $script:elsewhere $source; Pause-For 600; Read-Icon }
+    Need ("$($icons[0])".EndsWith($names_of.us) -and "$($icons[1])".EndsWith($names_of.pinyin)) "it is called $($icons -join ', ')"
+    "$sight; until the program starts again it is called $($icons -join ', ')"
+  }
+  Measure-It 'its icon after the next start' { $null = Stop-Product; $null = Start-Product $elevated; Pause-For 3000; Test-Icons }
+}
 
 $sides = @{ left = 0xa2, 0x1d, 0, 'us'; right = 0xa3, 0x1d, 1, 'pinyin' }
 $types_as = @{ us = 'nihao '; pinyin = '你好' }
@@ -745,7 +757,7 @@ function Test-Said($old, $new, $changed, $leaves, $said, $at) {
 }
 
 function Test-Icons {
-  $null = Bring $script:elsewhere 'after the new taskbar'
+  $null = Bring $script:elsewhere 'the icon'
   $icons = foreach ($source in 'us', 'pinyin') { $null = Send-To $script:elsewhere $source; Pause-For 600; Read-Icon }
   Need ((Test-Icon $icons[0] $names_of.us) -and (Test-Icon $icons[1] $names_of.pinyin)) "the icon is called $($icons -join ', ')"
   "the icon still follows: $($icons -join ', ')"
@@ -765,7 +777,9 @@ function Try-New-Taskbar {
 
 $tap_ways = foreach ($gap in 0, 10, 30, 80) { "tap, right, $gap"; "tap, left, $gap" }
 $once_ways = @('again, right, 80', 'again, left, 80', 'letter let go, right, 300', 'letter let go, left, 300') +
-  @(foreach ($side in 'right', 'left') { 'Ctrl and C', 'click', 'fast click', 'wheel', 'held' | ForEach-Object { "$_, $side, 80" } })
+  @(foreach ($side in 'right', 'left') { 'Ctrl and C', 'wheel', 'held' | ForEach-Object { "$_, $side, 80" } })
+# In a document of their own: a click has to be beside the text, and a line that has grown long would get under it.
+$click_ways = foreach ($side in 'right', 'left') { "click, $side, 80"; "fast click, $side, 80" }
 $look_ways = 'look: tap to pinyin', 'look: tap to us', 'look: command to pinyin', 'look: command to us', 'watch: Win and Space to pinyin', 'watch: Win and Space to us'
 
 # What the program says of the two input methods with one layout, without a key and without another window in front.
@@ -857,11 +871,12 @@ function Measure-Product {
       $script:has_icon = $bar -le $own
       'it runs at level 0x{0:x}, the taskbar at 0x{1:x}: {2}' -f $own, $bar, $(if ($script:has_icon) { 'its icon is looked at' } else { 'no icon for now' })
     }
-    if ($script:has_icon) { Measure-It 'its icon' { "$(Show-Icon); $(Pause-For 3000)$(Read-Icon)" } }
+    if ($script:has_icon) { Measure-Icon }
     Measure-It 'the settings of a first run' { Need (Test-Path $settings_file) 'there is no file'; (Get-Content $settings_file -Raw | ConvertFrom-Json).bindings.trigger.keyName -join ', ' }
     foreach ($name in $hosts) {
       Measure-Ways $name $tap_ways $Rounds ${function:Try-Keys}
       Measure-Ways $name $once_ways $seldom ${function:Try-Keys}
+      Measure-Ways $name $click_ways $seldom ${function:Try-Keys}
       Measure-Ways $name $look_ways 1 ${function:Try-Look}
     }
     $null = Bring $script:elsewhere 'after the documents'
@@ -998,8 +1013,7 @@ function Measure-Product {
     if (-not $script:has_icon) {
       Measure-It 'the program, elevated like the taskbar' { "process $(Start-Product $true)" }
       $script:has_icon = $true
-      Measure-It 'its icon is put in sight' { "$(Show-Icon)$(Pause-For 3000)" }
-      Measure-It 'its icon' { Read-Icon }
+      Measure-Icon $true
       foreach ($name in $hosts) { Measure-Ways $name $look_ways 1 ${function:Try-Look} 'with the icon: ' }
       $null = Bring $script:elsewhere 'after the looks'
       Measure-It 'the icon when something is off' { Try-Refused 'right Shift' }

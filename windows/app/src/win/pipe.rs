@@ -202,15 +202,16 @@ pub fn ask(request: &str) -> Option<(bool, String)> {
     // Whoever has taken the name of this pipe may learn who asks, and not act in their name.
     let connect =
         || OpenOptions::new().read(true).write(true).security_qos_flags(SECURITY_IDENTIFICATION.0).open(name());
-    let mut connection = connect();
-    for _ in 0..50 {
-        // Somebody else is being answered.
-        if connection.as_ref().is_err_and(|error| error.raw_os_error() == Some(ERROR_PIPE_BUSY.0 as i32)) {
-            std::thread::sleep(Duration::from_millis(20));
-            connection = connect();
+    // Every place may be taken by somebody who is only sent away after a while.
+    let until = Instant::now() + PATIENCE * 2;
+    let mut connection = loop {
+        match connect() {
+            Ok(connection) => break connection,
+            Err(error) if error.raw_os_error() != Some(ERROR_PIPE_BUSY.0 as i32) => return None,
+            Err(_) if Instant::now() >= until => return Some((false, SILENT.into())),
+            Err(_) => std::thread::sleep(STEP),
         }
-    }
-    let mut connection = connection.ok()?;
+    };
     let mut buffer = vec![0; LONGEST];
     let length = match connection.write_all(request.as_bytes()) {
         Ok(()) if gets_text(&connection) => connection.read(&mut buffer).unwrap_or(0),

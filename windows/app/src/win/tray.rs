@@ -27,8 +27,9 @@ pub const CLICKED: u32 = windows::Win32::UI::WindowsAndMessaging::WM_APP + 1;
 
 const ICON: u32 = 1;
 
-/// Windows keeps the first tip of an icon: it names the icon with it in its settings, and a screen reader hears it before
-/// the present tip. So the first one is this and not the name of a source, and it stays until Windows has taken it in.
+/// Windows names an icon in its settings with the first tip it had, and a screen reader hears the tip from when the icon
+/// came into sight before the present one. So the first one is this and not the name of a source, and it stays until
+/// Windows has taken it in. Only when somebody has just put the icon in sight it is a source, until the next start.
 const NAME: &str = "WinIME";
 const TAKEN_IN: Duration = Duration::from_millis(200);
 

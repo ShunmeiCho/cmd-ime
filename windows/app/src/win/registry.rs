@@ -81,7 +81,11 @@ impl Watch {
     pub fn has_changed(&self) -> bool {
         // SAFETY: the event stays open.
         let has_changed = unsafe { WaitForSingleObject(self.changed, 0) } == WAIT_OBJECT_0;
-        has_changed && self.ask().is_ok()
+        if has_changed {
+            // Without an answer nothing more is heard, and the sources are still listed at every change of the window.
+            let _ = self.ask();
+        }
+        has_changed
     }
 
     /// Windows says it once for each time it is asked.
