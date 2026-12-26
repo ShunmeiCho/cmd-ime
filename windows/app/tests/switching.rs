@@ -1,0 +1,146 @@
+mod common;
+
+use common::*;
+use winime::worker::{Input, Output};
+
+/// Taps right Ctrl at 0 ms with a window that follows after so long, and says what was shown and when after the
+/// key was let go.
+fn shown_after(delay: Option<f64>, wait: f64) -> Vec<(i64, u32)> {
+    let mut program = Program::new();
+    program.windows_take(delay).tap(RIGHT_CTRL).wait(wait);
+    assert_eq!(program.asked(), [(NOTEPAD, CHINESE)], "asked once, and not again");
+    program.shown().into_iter().map(|(at, layout)| (at - 60, layout)).collect()
+}
+
+#[test]
+fn what_the_window_has_is_shown_once_it_has_what_was_asked_for() {
+    // The window has not looked at the request yet when it is read for the first time.
+    assert_eq!(shown_after(Some(0.0), 5.0), [(10, CHINESE)]);
+    assert_eq!(shown_after(Some(0.015), 5.0), [(20, CHINESE)]);
+    assert_eq!(shown_after(Some(1.985), 5.0), [(1990, CHINESE)]);
+    assert_eq!(shown_after(Some(2.0), 5.0), [(2000, CHINESE)]);
+}
+
+#[test]
+fn after_two_seconds_the_layout_that_is_there_is_shown_and_a_later_change_follows() {
+    assert_eq!(shown_after(Some(3.3), 5.0), [(2000, ENGLISH), (3300, CHINESE)]);
+    assert_eq!(shown_after(None, 60.0), [(2000, ENGLISH)]);
+    assert_eq!(shown_after(None, 1.9), []);
+}
+
+#[test]
+fn another_window_in_front_ends_it() {
+    for is_back in [false, true] {
+        let mut program = Program::new();
+        program.windows_take(Some(0.5)).tap(RIGHT_CTRL).wait(0.1);
+        program.bring(EDITOR);
+        if is_back {
+            program.bring(NOTEPAD);
+        }
+        program.wait(5.0);
+        assert_eq!(program.shown(), [], "the first window is back: {is_back}");
+    }
+    let mut unnoticed = Program::new();
+    unnoticed.windows_take(Some(0.5)).tap(RIGHT_CTRL).bring_quietly(Some(EDITOR));
+    unnoticed.wait(5.0);
+    assert_eq!(unnoticed.shown(), []);
+}
+
+#[test]
+fn a_late_notice_of_the_window_in_front_changes_nothing() {
+    let mut program = Program::new();
+    program.windows_take(Some(0.5)).tap(RIGHT_CTRL).send(Input::Front(Some(NOTEPAD))).wait(5.0);
+    assert_eq!(program.shown(), [(560, CHINESE)]);
+}
+
+#[test]
+fn a_second_tap_is_a_second_request_and_only_its_outcome_is_shown() {
+    let mut program = Program::new();
+    program.windows_take(Some(0.3)).tap(RIGHT_CTRL).wait(0.1).tap(LEFT_CTRL).wait(5.0);
+    assert_eq!(program.asked(), [(NOTEPAD, CHINESE), (NOTEPAD, ENGLISH)]);
+    // The window had the US layout when the second tap came, so that is shown at once, before the first request
+    // reached it; what the window goes through afterwards is for the tray.
+    assert_eq!(program.shown(), [(220, ENGLISH)]);
+    let mut slow = Program::new();
+    slow.window_has(NOTEPAD, Some(CHINESE));
+    slow.windows_take(Some(0.3)).tap(RIGHT_CTRL).tap(LEFT_CTRL).wait(5.0);
+    assert_eq!(slow.shown(), [(60, CHINESE), (420, ENGLISH)]);
+}
+
+#[test]
+fn a_switch_asks_the_window_in_front_and_no_other() {
+    let mut program = Program::new();
+    program.tap(RIGHT_CTRL).wait(0.1).bring(EDITOR);
+    program.tap(RIGHT_CTRL).wait(0.1);
+    assert_eq!(program.asked(), [(NOTEPAD, CHINESE), (EDITOR, CHINESE)]);
+}
+
+#[test]
+fn a_window_that_does_not_take_the_request_is_not_asked_again() {
+    let mut program = Program::new();
+    program.windows_refuse("access denied");
+    program.tap(RIGHT_CTRL).wait(5.0);
+    assert_eq!(program.asked().len(), 1);
+    assert_eq!(program.shown(), []);
+    let logged = |output: &Output| matches!(output, Output::Log(line) if line.contains("access denied"));
+    assert!(program.outputs.iter().any(|(_, output)| logged(output)));
+}
+
+#[test]
+fn without_a_window_in_front_nothing_is_asked() {
+    let mut program = Program::new();
+    program.bring_quietly(None);
+    program.tap(RIGHT_CTRL).wait(5.0).send(Input::Switch { slot: "chinese".into(), caller: 7 });
+    assert_eq!((program.asked().len(), program.shown().len()), (0, 0));
+    assert_eq!(program.answers(), [(7, false, "no window is in front".into())]);
+}
+
+#[test]
+fn a_command_goes_the_way_of_a_tap_and_is_answered_once_with_what_was_read() {
+    let mut program = Program::new();
+    program.windows_take(Some(0.2)).send(Input::Switch { slot: "Chinese".into(), caller: 1 }).wait(0.1);
+    assert_eq!(program.answers(), []);
+    program.wait(5.0);
+    assert_eq!(program.answers(), [(1, true, "Microsoft Pinyin".into())]);
+    assert_eq!((program.asked(), program.shown()), (vec![(NOTEPAD, CHINESE)], vec![(200, CHINESE)]));
+
+    let mut stuck = Program::new();
+    stuck.windows_take(Some(3.0)).send(Input::Switch { slot: "chinese".into(), caller: 2 }).wait(5.0);
+    assert_eq!(stuck.answers(), [(2, false, "US".into())]);
+
+    let mut unreadable = Program::new();
+    unreadable.window_has(NOTEPAD, None);
+    unreadable.windows_take(None).send(Input::Switch { slot: "chinese".into(), caller: 3 }).wait(5.0);
+    assert_eq!(unreadable.answers(), [(3, false, "an unknown layout".into())]);
+    assert_eq!(unreadable.shown(), []);
+}
+
+#[test]
+fn a_command_that_cannot_end_well_says_why() {
+    let mut program = Program::new();
+    program.windows_take(None).send(Input::Switch { slot: "klingon".into(), caller: 1 });
+    program.send(Input::Switch { slot: "chinese".into(), caller: 2 }).wait(0.1);
+    program.send(Input::Switch { slot: "english".into(), caller: 3 });
+    program.send(Input::Switch { slot: "chinese".into(), caller: 4 }).wait(0.1).bring(EDITOR);
+    let answers: Vec<_> = program.answers();
+    assert_eq!(
+        answers,
+        [
+            (1, false, "there is no such slot. Slots: english, chinese".into()),
+            (2, false, "another switch came after it".into()),
+            (3, true, "US".into()),
+            (4, false, "another window came to the front".into()),
+        ]
+    );
+}
+
+#[test]
+fn the_sources_are_listed_again_once_after_every_switch() {
+    let mut program = Program::new();
+    program.tap(RIGHT_CTRL).wait(3.0);
+    assert_eq!(program.lists_sources(), 1);
+    program.windows_take(Some(2.5)).tap(LEFT_CTRL).wait(5.0);
+    assert_eq!(program.lists_sources(), 2);
+    program.windows_take(None).tap(RIGHT_CTRL).wait(0.1).bring(EDITOR);
+    assert_eq!(program.lists_sources(), 3);
+}

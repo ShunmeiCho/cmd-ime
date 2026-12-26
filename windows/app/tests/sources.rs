@@ -1,0 +1,122 @@
+mod common;
+
+use common::*;
+use winime::plan::{listing_text, plan};
+use winime::settings;
+use winime::sources::{Listing, PINYIN, badge, name_of};
+use winime::watchdog::Watchdog;
+use winime::worker::Input;
+
+/// Taps both keys and says what was asked for.
+fn asked_with(listing: Listing) -> (Vec<u32>, Vec<String>) {
+    let mut program = Program::with(&settings_of(|_| {}), listing);
+    program.tap(LEFT_CTRL).wait(1.0).tap(RIGHT_CTRL).wait(1.0);
+    (program.asked().into_iter().map(|(_, layout)| layout).collect(), program.problems())
+}
+
+fn with_wubi() -> Listing {
+    let mut listing = sources();
+    listing.push(source(WUBI, "Microsoft Wubi", "zh-Hans-CN", CHINESE));
+    Ok(listing)
+}
+
+#[test]
+fn a_layout_two_enabled_sources_share_is_not_bound() {
+    let (asked, problems) = asked_with(with_wubi());
+    assert_eq!(asked, [ENGLISH], "the other key works");
+    let expected = "slot Chinese: ambiguous: Microsoft Pinyin and Microsoft Wubi share the layout 0x08040804, \
+                    and a switch could select any";
+    assert_eq!(problems, [expected]);
+    assert_eq!(name_of(CHINESE, &with_wubi()), "0x08040804, several input methods");
+
+    let mut turned_off = with_wubi().unwrap();
+    turned_off[2].is_enabled = false;
+    assert_eq!(asked_with(Ok(turned_off)), (vec![ENGLISH, CHINESE], vec![]));
+}
+
+#[test]
+fn a_source_that_is_not_there_is_not_replaced_by_another_one_of_its_language() {
+    let mut wubi_alone = with_wubi().unwrap();
+    wubi_alone[1].is_enabled = false;
+    let (asked, problems) = asked_with(Ok(wubi_alone.clone()));
+    assert_eq!(
+        (asked, problems),
+        (vec![ENGLISH], vec!["slot Chinese: Microsoft Pinyin is not enabled in Windows".into()])
+    );
+    assert_eq!(name_of(CHINESE, &Ok(wubi_alone.clone())), "Microsoft Wubi");
+    wubi_alone.remove(1);
+    let (asked, problems) = asked_with(Ok(wubi_alone));
+    assert_eq!((asked, problems), (vec![ENGLISH], vec![format!("slot Chinese: {PINYIN} is not enabled in Windows")]));
+}
+
+#[test]
+fn a_source_without_a_layout_is_not_bound() {
+    let mut listing = sources();
+    listing[1].layout = None;
+    let (asked, problems) = asked_with(Ok(listing));
+    assert_eq!(asked, [ENGLISH]);
+    assert_eq!(problems, ["slot Chinese: Microsoft Pinyin does not say on which layout it runs"]);
+}
+
+#[test]
+fn nothing_is_bound_while_the_sources_cannot_be_listed() {
+    let mut program = Program::with(&settings_of(|_| {}), Err("out of memory".into()));
+    program.tap(LEFT_CTRL).tap(RIGHT_CTRL).wait(1.0);
+    assert_eq!(program.asked(), []);
+    assert_eq!(program.problems().len(), 2);
+    program.send(Input::Sources(Ok(sources()))).tap(RIGHT_CTRL).wait(1.0);
+    assert_eq!((program.asked(), program.problems()), (vec![(NOTEPAD, CHINESE)], vec![]));
+}
+
+#[test]
+fn a_source_added_while_the_program_runs_is_noticed() {
+    let mut program = Program::new();
+    program.send(Input::Sources(with_wubi())).tap(RIGHT_CTRL).wait(1.0);
+    assert_eq!(program.asked(), []);
+}
+
+#[test]
+fn ids_are_the_same_in_any_case() {
+    let file = settings_of(|file| file["inputSources"]["chinese"]["preferredIDs"][0] = PINYIN.to_lowercase().into());
+    let mut program = Program::with(&file, Ok(sources()));
+    program.tap(RIGHT_CTRL).wait(1.0);
+    assert_eq!(program.asked(), [(NOTEPAD, CHINESE)]);
+}
+
+#[test]
+fn a_list_says_what_every_source_is_for() {
+    let config = settings::first();
+    let text = |listing: &Listing| listing_text(&plan(&config, listing), listing);
+    let expected =
+        format!("0x04090409  US  0409:00000409  slot english\n0x08040804  Microsoft Pinyin  {PINYIN}  slot chinese\n");
+    assert_eq!(text(&Ok(sources())), expected);
+    let ambiguous = text(&with_wubi());
+    let line = |name: &str| ambiguous.lines().find(|line| line.contains(name)).unwrap().to_owned();
+    assert!(line(WUBI).contains("ambiguous") && line(PINYIN).contains("ambiguous"), "{ambiguous}");
+    assert!(!ambiguous.contains("slot chinese"));
+    assert_eq!(text(&Err("no".into())), "the input sources could not be listed: no\n");
+}
+
+#[test]
+fn a_badge_names_the_language() {
+    let badges: Vec<String> = ["en-US", "zh-Hans-CN", "ja", "ko-KR", "ru-RU", ""].map(badge).to_vec();
+    assert_eq!(badges, ["EN", "中", "あ", "한", "RU", "?"]);
+}
+
+#[test]
+fn a_hook_that_sees_nothing_while_keys_arrive_is_dead() {
+    let mut watchdog = Watchdog::default();
+    // The time, what the hook and the other observer have counted, and whether that is by design.
+    let mut look = |now: f64, hook: u64, observer: u64, is_blind: bool| watchdog.look(now, hook, observer, is_blind);
+    assert!(!look(0.0, 5, 5, false));
+    assert!(!look(0.25, 5, 7, false), "the hook may be a moment behind");
+    assert!(!look(1.0, 7, 7, false), "it has caught up");
+    assert!(!look(60.0, 7, 7, false), "nobody types");
+    assert!(!look(61.0, 7, 9, false));
+    assert!(!look(61.9, 7, 12, false));
+    assert!(look(62.1, 7, 12, false));
+    assert!(!look(62.3, 7, 12, false), "said once");
+    assert!(!look(63.0, 7, 20, true));
+    assert!(!look(65.0, 7, 30, true), "a window with more rights is in front");
+    assert!(!look(65.5, 7, 30, false));
+}

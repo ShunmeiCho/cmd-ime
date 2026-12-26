@@ -1,0 +1,61 @@
+[package]
+name = "winime"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.90"
+license = "MIT"
+publish = false
+description = "Selects an input source of Windows with one tap of a Ctrl key."
+
+[lib]
+name = "winime"
+path = "src/lib.rs"
+
+[[bin]]
+name = "winime"
+path = "src/main.rs"
+
+# A program with windows cannot answer on the console it was started from, so the commands are one of their own.
+[[bin]]
+name = "winimectl"
+path = "src/ctl.rs"
+
+[dependencies]
+cmdime-core = { path = "../../crates/cmdime-core" }
+
+[dev-dependencies]
+serde_json = "1"
+
+[target.'cfg(windows)'.dependencies]
+windows = { version = "0.101", features = [
+  "Win32_Foundation",
+  "Win32_Globalization",
+  "Win32_Graphics_Gdi",
+  "Win32_Security",
+  "Win32_Storage_FileSystem",
+  "Win32_System_Com",
+  "Win32_System_IO",
+  "Win32_System_LibraryLoader",
+  "Win32_System_Pipes",
+  "Win32_System_Power",
+  "Win32_System_Registry",
+  "Win32_System_RemoteDesktop",
+  "Win32_System_SystemInformation",
+  "Win32_System_SystemServices",
+  "Win32_System_Threading",
+  "Win32_UI_Accessibility",
+  "Win32_UI_HiDpi",
+  "Win32_UI_Input",
+  "Win32_UI_Input_KeyboardAndMouse",
+  "Win32_UI_Shell",
+  "Win32_UI_TextServices",
+  "Win32_UI_WindowsAndMessaging",
+] }
+
+[features]
+# For a test on the cloud desktop only: `winimectl stall` holds up the next callback of the hook, and `winimectl lose`
+# removes the hook without telling the program. No released program is built with it.
+stall = []
+
+# The repository root holds a workspace of its own; this package is not part of it.
+[workspace]

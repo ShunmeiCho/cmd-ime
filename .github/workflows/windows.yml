@@ -29,6 +29,7 @@ on:
           - away from Pinyin
           - single keys
           - open questions
+          - product
           - rehearsal of the measurement
           - measurement
       commit:
@@ -42,6 +43,8 @@ jobs:
   lab:
     name: Measuring tool
     runs-on: windows-latest
+    outputs:
+      changed: ${{ steps.changed.outputs.lab }}
     env:
       # The exe is carried to machines that may lack the Visual C++ runtime.
       RUSTFLAGS: -C target-feature=+crt-static
@@ -51,6 +54,18 @@ jobs:
         uses: actions/checkout@v7
         with:
           persist-credentials: false
+
+      # The trial below takes an hour. A push that leaves the tool alone does without it.
+      - name: Whether the tool changed
+        id: changed
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BEFORE: ${{ github.event.before }}
+        run: |
+          $files = gh api "repos/$env:GITHUB_REPOSITORY/compare/$env:BEFORE...$env:GITHUB_SHA" --jq '.files[].filename' 2>$null
+          $changed = $LASTEXITCODE -ne 0 -or [bool] ($files -match '^windows/lab/')
+          "lab=$("$changed".ToLower())" | Tee-Object -Append $env:GITHUB_OUTPUT
+          exit 0
 
       - name: Rust version
         run: rustc --version
@@ -71,12 +86,54 @@ jobs:
           if-no-files-found: error
           retention-days: 90
 
+  app:
+    name: The program
+    runs-on: windows-latest
+    env:
+      RUSTFLAGS: -C target-feature=+crt-static
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Build
+        run: cargo build --locked --release --manifest-path windows/app/Cargo.toml
+
+      - name: Test
+        run: cargo test --locked --manifest-path windows/app/Cargo.toml
+
+      # For the trial alone: its hook can be made to fail.
+      - name: Build with a hook that can fail
+        run: cargo build --locked --release --features stall --manifest-path windows/app/Cargo.toml --target-dir windows/app/target/stall
+
+      - name: Keep the program
+        uses: actions/upload-artifact@v7
+        with:
+          name: winime
+          path: |
+            windows/app/target/release/winime.exe
+            windows/app/target/release/winimectl.exe
+          if-no-files-found: error
+          retention-days: 90
+
+      - name: Keep the one for the trial
+        uses: actions/upload-artifact@v7
+        with:
+          name: winime-stall
+          path: |
+            windows/app/target/stall/release/winime.exe
+            windows/app/target/stall/release/winimectl.exe
+          if-no-files-found: error
+          retention-days: 14
+
   # Shows whether the tool can type and read back on a real desktop at all. It is no measurement:
   # the machine is not the one asked about.
   trial:
     name: Trial on a cloud desktop
     needs: lab
-    if: ${{ github.event_name != 'workflow_dispatch' || inputs.what == 'rehearsal' }}
+    if: ${{ inputs.what == 'rehearsal' || github.event_name != 'workflow_dispatch' && needs.lab.outputs.changed == 'true' }}
     runs-on: windows-latest
     continue-on-error: true
     timeout-minutes: 120
@@ -846,3 +903,63 @@ jobs:
           path: away
           if-no-files-found: ignore
           retention-days: 14
+
+  # The program itself: its keys go in from outside through its own hook, and what was typed says what came of it. A push
+  # gets a short look on one machine. The acceptance is on a real machine and not here.
+  product:
+    name: The program on a cloud desktop, machine ${{ matrix.machine }}
+    needs: [lab, app]
+    if: ${{ inputs.what == 'product' || github.event_name == 'push' && github.ref == 'refs/heads/feat/windows' }}
+    runs-on: windows-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        machine: ${{ fromJSON(inputs.what == 'product' && '[1, 2, 3]' || '[1]') }}
+    continue-on-error: true
+    timeout-minutes: 120
+    env:
+      FOLDER: product-readings
+      ROUNDS: ${{ inputs.what == 'product' && 10 || 2 }}
+
+    steps:
+      - *checkout
+      - *exe
+
+      - name: Fetch the program
+        uses: actions/download-artifact@v8
+        with:
+          name: winime
+          path: product
+
+      - name: Fetch the one whose hook can fail
+        uses: actions/download-artifact@v8
+        with:
+          name: winime-stall
+          path: product/stall
+
+      - *rights
+      - *editor
+      - *terminal
+      - *sources
+
+      - name: Which editor and which terminal were installed
+        run: |
+          mkdir product-readings
+          $files = "$env:ProgramFiles/Microsoft VS Code/Code.exe", 'programs/Microsoft/WindowsApps/WindowsTerminal.exe', 'product/winime.exe', 'product/stall/winime.exe'
+          $files | ForEach-Object { [ordered]@{ file = Split-Path $_ -Leaf; version = (Get-Item $_).VersionInfo.FileVersion; sha256 = (Get-FileHash $_).Hash.ToLower() } } |
+            ConvertTo-Json | Tee-Object product-readings/versions.json
+
+      - name: Try it in every program
+        timeout-minutes: 110
+        run: |
+          $env:LOCALAPPDATA = "$PWD/programs"
+          windows/rehearsal/modes.ps1 -Part product -Out product-readings -Rounds $env:ROUNDS
+
+      - name: Keep the readings
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: product-${{ matrix.machine }}
+          path: product-readings
+          if-no-files-found: ignore
+          retention-days: 90
