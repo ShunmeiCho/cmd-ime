@@ -13,15 +13,32 @@ final class InputSourceScansTests: XCTestCase {
     /// What this process lists. Selecting only remembers the source.
     private final class Listed: InputSourceService {
         var sources = [RememberingSources.abc, InputSourceScansTests.other, RememberingSources.kana]
+        /// What is there once those have been listed one more time, nil for the same.
+        var next: [InputSourceInfo]?
+        var fails = false
+        /// Whether selecting a source that is not there fails, as it does on macOS, and those it has failed for.
+        var refusesAbsent = false
+        private(set) var refused: [String] = []
         private(set) var selected: [String] = []
         private(set) var timesListed = 0
 
         func listInputSources() throws -> [InputSourceInfo] {
             timesListed += 1
+            if fails { throw CocoaError(.featureUnsupported) }
+            defer {
+                sources = next ?? sources
+                next = nil
+            }
             return sources
         }
         func currentInputSource() throws -> InputSourceInfo? { sources.first { $0.id == selected.last } }
-        func selectInputSource(id: String) throws { selected.append(id) }
+        func selectInputSource(id: String) throws {
+            if refusesAbsent, !sources.contains(where: { $0.id == id }) {
+                refused.append(id)
+                throw CocoaError(.featureUnsupported)
+            }
+            selected.append(id)
+        }
     }
 
     /// A scan that has begun, and ends when the test says so.
@@ -516,20 +533,147 @@ final class InputSourceScansTests: XCTestCase {
         XCTAssertEqual(notice, Self.failure)
     }
 
+    /// The third fails without a word, for the fourth is on its way. What was said of the second is still so when the first
+    /// one works, which began before it.
+    func testAFailureThatWasSaidStandsWhenTheNextOneFailsWithoutAWord() throws {
+        for isTakenDown in [false, true] {
+            try pauseWithKotoeriGone()
+            let first = try resume()
+            try end(request(), finding: nil)
+            XCTAssertEqual(notice, Self.failure)
+            if isTakenDown { window.dismissFailure(.sourceScan) }
+            let said = notice, before = outcomes
+            let third = request(), last = request()
+            try end(third, finding: nil)
+            XCTAssertEqual(notice, said, "taken down: \(isTakenDown)")
+            try end(first, finding: with)
+            XCTAssertEqual(notice, said, "taken down: \(isTakenDown), the fourth is not back")
+            XCTAssertEqual(try pressJapanese(), kana)
+            XCTAssertEqual(notice, said, "taken down: \(isTakenDown)")
+            try end(last, finding: with)
+            XCTAssertNil(notice)
+            XCTAssertEqual(outcomes, before + [.taken(with), .taken(with)])
+            listener?.stop()
+        }
+    }
+
+    // MARK: - When the first choice goes as well
+
+    private static let first = InputSourceInfo(id: "first.japanese", localizedName: "First", languages: ["ja"], isSelectCapable: true)
+    /// First goes in the pause, or only once the listener runs, which finds that out by selecting it. With another one to
+    /// fall back on or without.
+    private static let waysToGo: [(inThePause: Bool, hasOther: Bool)] = [(true, true), (true, false), (false, true), (false, false)]
+
+    /// The slot names First and then Kotoeri. A scan has found Kotoeri gone, a listener has been paused and resumed, and
+    /// First has gone.
+    private func resumeWithoutTheFirst(_ way: (inThePause: Bool, hasOther: Bool), listing isListed: Bool) throws -> Scan? {
+        let always = way.hasOther ? without : [RememberingSources.abc]
+        var config = SwitcherConfig.default
+        config.inputSources[InputRole.japanese.rawValue] = RoleInputSourcePreference(preferredIDs: [Self.first.id, kana], fallbackLanguage: "ja")
+        switcher.updateConfig(config)
+        listed.refusesAbsent = true
+        listed.sources = always + [RememberingSources.kana, Self.first]
+        try end(resume(), finding: listed.sources)
+        try end(request(), finding: always + [Self.first])
+        XCTAssertEqual(try pressJapanese(), Self.first.id)
+        XCTAssertNil(notice)
+        listener?.stop()
+
+        let left = always + (isListed ? [RememberingSources.kana] : [])
+        if way.inThePause { listed.sources = left }
+        defer { listed.sources = left }
+        return try resume()
+    }
+
+    private var isKotoeriMissed: Bool { notice?.hasPrefix("Hiragana was not used") == true }
+
+    /// The press selects the other one or nothing. Before that it asks for First, when nothing has said yet that it is gone.
+    private func pressFindsTheFirstGone(_ way: (inThePause: Bool, hasOther: Bool), line: UInt = #line) throws {
+        let before = listed.refused.count
+        XCTAssertEqual(try pressJapanese(), way.hasOther ? other : nil, "\(way)", line: line)
+        XCTAssertEqual(Array(listed.refused[before...]), way.inThePause ? [] : [Self.first.id], "\(way)", line: line)
+    }
+
+    func testASourceLeftOutIsToldThoughTheFirstChoiceHasGone() throws {
+        for way in Self.waysToGo {
+            let resumed = try resumeWithoutTheFirst(way, listing: true)
+            try pressFindsTheFirstGone(way)
+            XCTAssertTrue(isKotoeriMissed, "\(way), the user is told: \(notice ?? "nothing")")
+            try end(resumed, finding: listed.sources)
+            XCTAssertNil(notice, "\(way)")
+            XCTAssertEqual(try pressJapanese(), kana, "\(way)")
+            XCTAssertNil(notice, "\(way)")
+            listener?.stop()
+        }
+    }
+
+    func testNothingIsToldWhenTheFirstChoiceHasGoneAndNothingWasLeftOut() throws {
+        for way in Self.waysToGo {
+            let resumed = try resumeWithoutTheFirst(way, listing: false)
+            try pressFindsTheFirstGone(way)
+            XCTAssertNil(notice, "\(way)")
+            try end(resumed, finding: listed.sources)
+            XCTAssertNil(notice, "\(way)")
+            listener?.stop()
+        }
+    }
+
+    /// Kotoeri comes or goes right after the list that a press goes by.
+    func testWhatIsToldGoesByTheSameListAsThePress() throws {
+        for way in Self.waysToGo {
+            for isListed in [true, false] {
+                let resumed = try resumeWithoutTheFirst(way, listing: isListed)
+                listed.next = listed.sources.filter { $0.id != kana } + (isListed ? [] : [RememberingSources.kana])
+                let before = listed.timesListed
+                try pressFindsTheFirstGone(way)
+                XCTAssertEqual(listed.timesListed, before + 1, "\(way)")
+                XCTAssertEqual(isKotoeriMissed, isListed, "\(way), the user is told: \(notice ?? "nothing")")
+                try end(resumed, finding: listed.sources)
+                XCTAssertNil(notice, "\(way)")
+                listener?.stop()
+            }
+        }
+    }
+
+    /// The scan began when this process could not list them, and is all there is to go by. A list is made for what is told,
+    /// and none when nothing can be missing.
+    func testAScanThatAloneCountsIsGoneByWithoutAListUnlessALaterOneIsOnItsWay() throws {
+        listed.sources = without + [RememberingSources.kana]
+        try end(resume(), finding: with)
+        listed.fails = true
+        try end(request(), finding: without)
+        listed.fails = false
+        for _ in 1...2 {
+            let before = listed.timesListed
+            XCTAssertEqual(try pressJapanese(), other)
+            XCTAssertEqual(listed.timesListed, before)
+            XCTAssertNil(notice)
+        }
+
+        let later = request(), before = listed.timesListed
+        XCTAssertEqual(try pressJapanese(), other)
+        XCTAssertEqual(listed.timesListed, before + 1)
+        XCTAssertTrue(isKotoeriMissed, "the user is told: \(notice ?? "nothing")")
+        try end(later, finding: with)
+        XCTAssertNil(notice)
+        XCTAssertEqual(try pressJapanese(), kana)
+    }
+
     // MARK: - A request that is cancelled
 
-    /// Asks for a scan, and cancels that once the scan has begun and `meanwhile` is over.
-    private func requestAndCancel(meanwhile: () throws -> Void = {}) throws {
+    /// Asks for a scan, and cancels that once the scan has begun and `meanwhile` is over. From before it was asked for until
+    /// it is over, the app hears of `heard` and of nothing else.
+    private func requestAndCancel(hearing heard: [InputSourceScans.Outcome] = [], meanwhile: () throws -> Void = {}) throws {
+        let before = outcomes
         var outcome: InputSourceScans.Outcome?
         var request: Task<Void, Never>?
         XCTAssertNotNil(scan { request = Task { outcome = await scans.refresh() } })
         try meanwhile()
-        let before = outcomes
         request?.cancel()
         runMainLoop(for: 5) { outcome != nil }
         runMainLoop()
         XCTAssertEqual(outcome, .passedOver)
-        XCTAssertEqual(outcomes, before)
+        XCTAssertEqual(outcomes, before + heard)
     }
 
     func testACancelledRequestChangesNothing() throws {
@@ -582,10 +726,23 @@ final class InputSourceScansTests: XCTestCase {
         XCTAssertNil(notice)
     }
 
+    /// The one before was said and taken down. This is another failure.
+    func testAFailureHeldBackIsToldThoughTheOneBeforeWasTakenDown() throws {
+        try pauseWithKotoeriGone()
+        try end(resume(), finding: nil)
+        window.dismissFailure(.sourceScan)
+        let next = request()
+        try requestAndCancel {
+            try end(next, finding: nil)
+            XCTAssertNil(notice)
+        }
+        XCTAssertEqual(notice, Self.failure)
+    }
+
     func testCancellingALaterRequestDoesNotBringBackWhatIsOver() throws {
         try pauseWithKotoeriGone()
         let earlier = try resume()
-        try requestAndCancel {
+        try requestAndCancel(hearing: [.taken(with)]) {
             try pressMissesKotoeri()
             try end(earlier, finding: with)
             XCTAssertNil(notice)
