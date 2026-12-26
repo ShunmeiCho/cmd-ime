@@ -198,8 +198,8 @@ impl Worker {
         desktop: &impl Desktop,
         out: &mut Vec<Output>,
     ) {
-        // Before anything else: the next letter may be on its way to the same window. A list can be older than what Windows
-        // has by now, and a request for a layout that is gone does not come to nothing: the window gets another language.
+        // Before anything else: the next letter may be on its way to the same window. The list can be a second older than
+        // what Windows has, and right after a layout is gone a request for it takes the window to some other language.
         let is_there = desktop.has(target.layout);
         let front = desktop.front().filter(|_| is_there);
         let asked = front.map(|window| desktop.ask(window, target.layout).map(|()| window));

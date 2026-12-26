@@ -128,8 +128,8 @@ fn a_window_that_does_not_take_the_request_is_not_asked_again() {
 
 #[test]
 fn a_layout_that_windows_has_unloaded_is_asked_for_by_nobody() {
-    // Pinyin was taken out of the list of Windows, and no new list has come yet. A request would leave the window in some
-    // other language, and Pinyin with nothing but letters once it is back.
+    // Pinyin was taken out of the list of Windows, and no new list has come yet. A request would take the window to some
+    // other language.
     let mut program = Program::new();
     program.windows_unload(&[CHINESE]);
     program.tap(RIGHT_CTRL).wait(5.0).send(Input::Switch { slot: "chinese".into(), caller: 1 });

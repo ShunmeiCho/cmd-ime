@@ -690,21 +690,29 @@ function Put-Back {
     '$tips = ($list | Where-Object LanguageTag -like ''zh-Hans*'').InputMethodTips; $tips.Clear(); $tips.Add(''' + $tips.pinyin + '''); Set-WinUserLanguageList $list -Force; ''done''')
   Need ("$said" -eq 'done') "the input sources could not be put back: $said"
 }
-# The program knows it, and Pinyin is what it was: a request at the wrong moment has left it with nothing but letters.
+# The program knows it, and Pinyin types Chinese again. Often it does not by itself: taken out of the list and put back it gave
+# nothing but letters in every window, on three machines of three without the program (part unloaded-nothing of gaps.ps1), until
+# its own process was ended. So that is done here when it is needed, and written down.
 function Undo-Change {
   Put-Back
   for ($n = 0; $n -lt 100 -and (Ask-Program status).text -like '*(off)*'; $n++) { Pause-For 200 }
   Need ($n -lt 100) 'the program did not notice that Pinyin is there again'
   $null = Bring $script:elsewhere 'after the change was undone'
-  Begin-Chinese $script:elsewhere
-  Record @{ cell = $script:cell; step = 'put back'; pinyin = 'types Chinese' }
+  foreach ($end in 'nothing', 'ChsIME', 'ctfmon') {
+    if ($end -ne 'nothing') { Get-Process $end -ErrorAction Ignore | Stop-Process -Force; Pause-For 5000; $null = Bring $script:elsewhere "after the end of $end" }
+    try { Begin-Chinese $script:elsewhere } catch { if ($end -eq 'ctfmon' -or "$_" -notlike 'Pinyin typed English*') { throw }; continue }
+    Record @{ cell = $script:cell; step = 'put back'; pinyin = 'types Chinese'; had_to_end = $end }
+    return
+  }
 }
 # What of the machine a key must not change.
 function Read-Sources($file) { $it = Take-Snapshot $file; @($it.enabled) + $it.default }
 
 # Right Ctrl is tapped so many milliseconds after the first sign that the input sources of the person changed, before the
 # program can have a new list. Pinyin with another input method beside it: Pinyin is what it switches to. Pinyin gone: to
-# nothing else, and it does not bring Pinyin back. Once the program knows, the key does nothing in either case.
+# nothing else, and it does not bring Pinyin back. Once the program knows, the key does nothing in either case. Neither does it
+# in the tenth of a second in which Windows itself has unloaded every layout but the first and has not loaded that one again; the
+# program says so in its log then. Those are counted apart.
 $without_key = @{}
 function Try-Changing($what, $delay) {
   $app = $script:elsewhere
@@ -730,13 +738,22 @@ function Try-Changing($what, $delay) {
         $line = Read-Log | Where-Object { $_ -like '*off: slot Chinese*' -and (Read-Time $_) -gt $moment } | Select-Object -First 1
       }
       Need $line 'the program did not notice it'
+      # The first line may only say that the layout is not loaded for the moment. This one is about the new list.
+      $why = if ($what -eq 'added') { 'ambiguous' } else { 'is not enabled' }
+      $final = $null
+      for ($n = 0; $n -lt 200 -and -not $final; $n++) {
+        $final = Read-Log | Where-Object { $_ -like "*off: slot Chinese*$why*" -and (Read-Time $_) -gt $moment } | Select-Object -First 1
+        if (-not $final) { Pause-For 100 }
+      }
+      Need $final 'the program did not get the new list'
     } finally { $seen = [Lab.Moments]::End() }
-    $noticed = [Math]::Round(((Read-Time $line) - $moment).TotalMilliseconds)
+    $noticed, $settled = $line, $final | ForEach-Object { [Math]::Round(((Read-Time $_) - $moment).TotalMilliseconds) }
+    $refused = @(Read-Log | Where-Object { $_ -like '*taken its layout away*' -and (Read-Time $_) -gt $moment }).Count -gt 0
     Pause-For 1500
     $sources = Read-Sources "$Out/$what.json"
     if ($null -eq $delay) {
       $without_key[$what] = $sources
-      Record @{ cell = $script:cell; step = 'without a key'; what = $what; noticed = $noticed; places = $seen; line = $line }
+      Record @{ cell = $script:cell; step = 'without a key'; what = $what; noticed = $noticed; settled = $settled; places = $seen; line = $line }
       Tap-In-Vain right
       return "the program knew it after $noticed ms, and then the key does nothing: $($line -replace '^\S+ ')"
     }
@@ -747,16 +764,16 @@ function Try-Changing($what, $delay) {
     $changed = @(Compare-Object $without_key[$what] $sources | ForEach-Object { "$($_.SideIndicator) $($_.InputObject)" })
     # When both came at the same time either is as it should be.
     $is_close = [Math]::Abs($noticed - $released) -lt 50
-    $allowed = @(if ($knew -or $is_close -or $what -ne 'added') { $types_as.us }; if (-not $knew -or $is_close) { $types_as.pinyin })
+    $allowed = @(if ($knew -or $is_close -or $refused -or $what -ne 'added') { $types_as.us }; if (-not $knew -or $is_close) { $types_as.pinyin })
     # Whoever typed letters has to be where the tap left him, and not in a third language that types them as well.
     $has = [Lab.Native]::LayoutOf($app.top)
     $right = $typed -cin $allowed -and -not $changed -and ($typed -cne $types_as.us -or $has -eq $layouts.us)
     Keep-Row ([ordered]@{
       cell = $script:cell; step = 'result'; program = $app.name; way = "$what, right, $delay"; from = 'us'; expected = $allowed -join ' or '
       typed = $typed; right = $right; layout = '0x{0:x8}' -f $has; sent = [Lab.Product]::Sent
-      released = $released; noticed = $noticed; knew = $knew; places = $seen; changed = $changed
+      released = $released; noticed = $noticed; settled = $settled; knew = $knew; refused = $refused; places = $seen; changed = $changed
     })
-    "$(if ($right) { 'right' } else { 'WRONG' }): '$typed' in $('0x{0:x8}' -f $has), the tap ended after $released ms and the program knew it after $noticed ms$(if ($changed) { "; other sources than without the key: $($changed -join ' / ')" })"
+    "$(if ($right) { 'right' } else { 'WRONG' }): '$typed' in $('0x{0:x8}' -f $has), the tap ended after $released ms$(if ($refused) { ', when the layout was not loaded' }), the slot was off after $noticed ms and the new list was there after $settled ms$(if ($changed) { "; other sources than without the key: $($changed -join ' / ')" })"
   } finally {
     if (-not $change.HasExited) { $change.Kill() }
     Undo-Change
