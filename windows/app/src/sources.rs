@@ -31,6 +31,14 @@ pub struct Source {
 /// the only one with its layout.
 pub type Listing = Result<Vec<Source>, String>;
 
+/// The layout an input method runs on: the one it was registered with, or else the one that bears the number of its
+/// language twice, provided that one is loaded. That Windows does the latter is not documented. Pinyin says nothing of
+/// a layout and was found on that one every time, and so was Wubi. No other language was looked at.
+pub fn layout_of_method(registered: Option<Layout>, language: u16, loaded: &[Layout]) -> Option<Layout> {
+    let of_language = u32::from(language) << 16 | u32::from(language);
+    registered.or_else(|| loaded.contains(&of_language).then_some(of_language))
+}
+
 /// Ids are compared as they are written, so there is one way to write them.
 pub fn spelled(id: &str) -> String {
     id.trim().to_ascii_uppercase()

@@ -218,7 +218,7 @@ impl Program {
 
 /// The file of a first run, changed as JSON.
 pub fn settings_of(change: impl FnOnce(&mut serde_json::Value)) -> String {
-    let mut file = serde_json::from_str(&shared::text_of(&settings::first(), None)).unwrap();
+    let mut file = serde_json::from_str(&shared::text_of(&settings::first())).unwrap();
     change(&mut file);
     file.to_string()
 }

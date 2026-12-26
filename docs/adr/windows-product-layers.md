@@ -26,9 +26,9 @@ The message is documented as posted "to the window with the focus". The program 
 | Worker | the arbiter, the settings in force, the list of sources, the switch on its way, all timers | block on anything but its own queue |
 | Interface | the tray icon, the indicator, notices about the foreground, locking and sleep, a watch over the hook, the settings file and the listing of sources | decide what a key means or post a switch |
 
-The command line is the same program started again. It talks to the running one through a named pipe, which has a small thread of its own that hands each request to the worker and waits for the answer.
+The commands are a second, small program, `winimectl`: one that has windows cannot answer on the console it was started from. It talks to the running program through a named pipe, which has a small thread of its own that hands each request to the worker and waits for the answer.
 
-Everything between threads is a message. The worker is the only place where a decision is made, so a tap, a command and a changed file always come one after the other. Its logic is a plain state machine: events and times in, a list of things to do out. It calls no Windows function itself, which is what makes it testable on Linux.
+Everything between threads is a message. The worker is the only place where a decision is made, so a tap, a command and a changed file always come one after the other. Its logic is a plain state machine: events and times in, a list of things to do out. It reaches Windows through four calls alone (which window is in front, what layout it has, ask it for another, which modifiers are down), and the tests on Linux put a pretended desktop in their place.
 
 Rejected:
 
@@ -38,11 +38,11 @@ Rejected:
 
 ## Hook thread
 
-The callback does four things: it leaves out events with the program's own mark, turns the key into one of nine values (left or right Ctrl, Shift, Alt, Win, or "another key"), puts that with the time into a queue of fixed size, and passes the event on. So what is typed never leaves the callback, and there is nothing to log by mistake. No event is ever swallowed; the first version posts no keys at all, and synthetic keys of other programs count like real ones.
+The callback does three things: it turns the key into one of nine values (left or right Ctrl, Shift, Alt, Win, or "another key"), puts that with the time into a queue of fixed size, and passes the event on. So what is typed never leaves the callback, and there is nothing to log by mistake. No event is ever swallowed. The first version posts no keys, so there are none of its own to leave out, and synthetic keys of other programs count like real ones.
 
 A full queue sets a flag. The worker then calls `interrupted` instead of trusting what is left of the gesture.
 
-The time is that of the event itself: the arrival by the monotonic clock, less the age of the event by the tick count it carries. An age that cannot be right counts as zero. With the time of arrival alone, a key held through a stall would look like a tap.
+The time is that of the event itself: the arrival by the monotonic clock, less the age of the event by the tick count it carries. An age that cannot be right counts as zero, and no event is put before the one that came before it, because the tick count goes in steps of up to 16 ms. With the time of arrival alone, a key held through a stall would look like a tap.
 
 **Clicks and scrolling.** The mouse hook sits on the same thread as the keyboard hook. Both are called by a message sent to that thread, so the order of a click and a key should survive; the tests check it. It is installed when a Ctrl key goes down and removed when it is up. Kept in place all day it would put this program into the path of every mouse movement, which some mice report 8000 times a second. How long installing takes, and whether a click right after the press can slip by, is not measured; if it can, the hook stays installed. Raw Input is the other way to see clicks. It costs the mouse nothing, but nothing says how its order relates to the keyboard hook.
 
@@ -58,7 +58,7 @@ The core gets `interrupted`, and the keys held are read afresh with `GetAsyncKey
 
 **A tap** is what the core says it is: up to 0.8 seconds, no other key pressed, no click, no scrolling in between. Letting go of a letter that was down before does not count as another key: a letter still held when Ctrl is tapped does not spoil the tap. The Mac does the same, and the acceptance list has a line for it.
 
-**Switching.** For a tap or a command the worker looks up the window in front, posts the request, and starts to watch. Every request has a number, and a new one ends the watch of the one before. Two taps in a row are two requests; nothing is merged or held back.
+**Switching.** For a tap or a command the worker looks up the window in front, posts the request, and starts to watch. A new request ends the watch of the one before. Two taps in a row are two requests; nothing is merged or held back.
 
 **Watching.** The layout is read from the thread that has the focus in the window in front, every 10 ms for up to 2 seconds. The message being accepted says nothing: right after it, 128 of 150 readings still gave the old layout, and all 150 gave the new one 200 ms later. Then:
 
@@ -81,7 +81,7 @@ The message carries only a layout number, and several input methods of a languag
 
 The core falls back to another source of the same language when the one a slot names is not there. On Windows that would silently turn Pinyin into Wubi, so slots written here carry no fallback language, and what the core finds is compared with the id that was asked for.
 
-An input method either names the layout it runs on or it cannot be bound. The measuring tool then takes the first loaded layout of the language, which is good enough for a report and no proof for a switch. A listing that ends with an error proves nothing either: a source is then neither unique nor ambiguous, and nothing is bound until a listing succeeds. The sources are listed at the start, after unlocking and waking up, when the settings change, for the command line, and after every switch, so that a method added in between is noticed by the next one. No documented notice for such a change was found.
+An input method can be registered with a layout of its own. Pinyin is not: Windows leaves that field empty for it. It runs on the layout that bears the number of its language twice, `0x08040804`, and so does Wubi. That is measured for these two and not documented, so it is only relied on when such a layout is loaded; without one the source cannot be bound. A keyboard layout that is enabled under the same number counts as a source that shares it. A listing that ends with an error proves nothing either: a source is then neither unique nor ambiguous, and nothing is bound until a listing succeeds. The sources are listed at the start, after unlocking and waking up, when the settings change, for the command line, and after every switch, so that a method added in between is noticed by the next one. No documented notice for such a change was found.
 
 ## Settings file
 
@@ -89,9 +89,10 @@ An input method either names the layout it runs on or it cannot be bound. The me
 
 - No file: one is written with the two slots and the two keys. The core's own default is for the Mac and is not used.
 - A file that does not parse: the settings in force stay, the program says where and why, and the file is left alone. At the start there is nothing in force, so nothing is bound.
-- A binding the first version cannot carry out: that one is off, the others work, and the program says which one, what is in it and why. Win opens the start menu, Alt the menu bar, Pinyin takes a tap of Shift for its Chinese and English modes, and everything else is not offered yet. This is checked here after the core has read the file, since the core reads such bindings well. So are two bindings on one key, of which the core would carry out the first and say nothing. A binding that is switched off is not looked at.
+- A binding the first version cannot carry out: that one is off, the others work, and the program says which one, what is in it and why. Win opens the start menu, Alt the menu bar, Pinyin takes a tap of Shift for its Chinese and English modes, and everything else is not offered yet. This is checked here after the core has read the file, since the core reads such bindings well. So are two bindings on one key, of which the core would carry out the first and say nothing, and a key whose name and code do not belong together, which the core would never carry out. A binding that is switched off is not looked at.
 - Bindings the core cannot read are counted by calling `store::read` at every change. `store::reload` answers "unchanged" when such a binding is all that was added.
-- Writing goes through `store::save` with the bytes that are on disk at that moment, into a temporary file that then takes the place of the old one. The first version writes only the first file and one that had to be migrated, so what it does not know in the file is safe by not being touched, and by the core when it is.
+- A file that cannot be opened, because an editor has it, is said to be so and tried again two seconds later. One that is gone changes nothing: some editors replace a file by removing it first.
+- The first version writes only the file of a first run, and only where there is none, so what it does not know in a file is safe by not being touched. That it would survive a save is tested all the same.
 
 The file names keys by the codes of the core on both systems, and says left and right Ctrl in the same words. How long a tap may be is the core's 0.8 seconds and no setting.
 
@@ -99,11 +100,11 @@ The file names keys by the codes of the core on both systems, and says left and 
 
 The indicator is a plain Win32 window that takes no focus and lets clicks through (`WS_EX_NOACTIVATE`, `WS_EX_TRANSPARENT`, `WS_EX_TOPMOST`, `WS_EX_TOOLWINDOW`), at a fixed place on the monitor of the window in front. It shows the name of the source when one enabled source has the layout, the number and "several input methods" when more do, and the bare number when none does.
 
-The tray icon follows the window in front, also when the person switches with Win and Space. There is a shell notice for a change of language, but the documentation calls the function that subscribes to it not intended for general use, so the layout is read again when the foreground changes and four times a second. The menu has the two slots, the reason for anything that is off, the settings file, and Quit. The icon is put back when the taskbar restarts.
+The tray icon follows the window in front, also when the person switches with Win and Space. There is a shell notice for a change of language, but the documentation calls the function that subscribes to it not intended for general use, so the layout is read again when the foreground changes and four times a second. The menu says what each key selects and the reason for anything that is off, opens the settings file, and quits. It does not switch: while it is open, no other window is in front. The icon is put back when the taskbar restarts.
 
 ## Command line
 
-`list` gives the enabled sources with their layouts, the slot of each, and why one cannot be bound. `current` reads the layout of the window in front. Both only read, use the same functions as the running program and work without it. `switch <slot>` goes through the running program and the same path as a tap, and answers with what was read in the end; without the running program it fails and says so, because a second way to switch would be a second thing to test. Started without a command while another one runs in the same session, the program says so and ends.
+`winimectl list` gives the enabled sources with their layouts, the slot of each, and why one cannot be bound. `current` reads the layout of the window in front. Both only read, use the same functions as the running program and work without it. `switch <slot>` goes through the running program and the same path as a tap, and answers with what was read in the end; without the running program it fails and says so, because a second way to switch would be a second thing to test. `status` says what each key selects, what is off, whether the hook is in place, how often it was installed, and how long the last thousand callbacks took. When one program is running in a session, a second one says so and ends.
 
 ## When the hook stops
 

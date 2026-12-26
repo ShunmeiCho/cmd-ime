@@ -30,6 +30,8 @@ static WAKE: AtomicIsize = AtomicIsize::new(0);
 static THREAD: AtomicU32 = AtomicU32::new(0);
 static IS_INSTALLED: AtomicBool = AtomicBool::new(false);
 static INSTALLED: AtomicU32 = AtomicU32::new(0);
+/// It has been asked for a new hook and has not come to it. A thread that hangs would otherwise find many requests.
+static IS_ASKED: AtomicBool = AtomicBool::new(false);
 /// One bit for each Ctrl key that is down. Clicks matter only then.
 static CTRL: AtomicU8 = AtomicU8::new(0);
 
@@ -78,7 +80,9 @@ pub fn status() -> String {
 
 /// Asks for the keyboard hook to be installed again.
 pub fn install_again() {
-    post(AGAIN);
+    if !IS_ASKED.swap(true, Ordering::Relaxed) {
+        post(AGAIN);
+    }
 }
 
 /// Keys may have gone by unseen, so what is known about Ctrl may be wrong.
@@ -136,7 +140,7 @@ unsafe extern "system" fn on_key(code: i32, what: WPARAM, about: LPARAM) -> LRES
         let took = micros() - began;
         TIMES.note(took);
         if took > SLOW {
-            post(AGAIN);
+            install_again();
         }
     }
     // SAFETY: the parameters go on as they came.
@@ -220,6 +224,7 @@ fn run(to_worker: &ToWorker, tell: &impl Fn(Option<String>), ready: &Sender<()>)
             #[cfg(feature = "stall")]
             stall::LOSE => remove(&mut keyboard),
             AGAIN => {
+                IS_ASKED.store(false, Ordering::Relaxed);
                 files::log(&format!("the keyboard hook is installed again after {} keys", keys_seen()));
                 install(&mut keyboard);
                 to_worker.send(Input::Missed);

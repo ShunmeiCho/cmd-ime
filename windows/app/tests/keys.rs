@@ -133,6 +133,11 @@ fn nothing_begun_before_missed_events_counts() {
         program.send(Input::Missed).wait(0.05).release(RIGHT_CTRL);
     };
     assert_eq!(requests(missed), 0, "still held");
+    let repeated = |program: &mut Program| {
+        program.press(RIGHT_CTRL).wait(0.5).hold(&[RIGHT_CTRL]);
+        program.send(Input::Missed).press(RIGHT_CTRL).wait(0.03).press(RIGHT_CTRL).release(RIGHT_CTRL);
+    };
+    assert_eq!(requests(repeated), 0, "still held, and Windows goes on repeating it");
     let let_go = |program: &mut Program| {
         program.press(RIGHT_CTRL).send(Input::Missed).tap(RIGHT_CTRL);
     };

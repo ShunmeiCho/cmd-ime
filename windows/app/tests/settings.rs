@@ -130,7 +130,7 @@ fn a_file_that_does_not_read_leaves_the_settings_in_force() {
 }
 
 #[test]
-fn what_the_program_does_not_know_is_still_there_after_a_save() {
+fn unknown_fields_roundtrip_through_a_save() {
     let mut on_disk: Value = serde_json::from_str(&settings_of(|_| {})).unwrap();
     let places = ["", "/slots/1", "/bindings/0", "/bindings/0/trigger", "/bindings/0/action", "/inputSources/chinese"];
     for place in places {
@@ -139,7 +139,7 @@ fn what_the_program_does_not_know_is_still_there_after_a_save() {
     let bytes = on_disk.to_string().into_bytes();
     let (mut config, _) = shared::read(&bytes).unwrap();
     config.shows_indicator = false;
-    let saved: Value = serde_json::from_str(&shared::text_of(&config, Some(&bytes))).unwrap();
+    let saved: Value = serde_json::from_str(&shared::text_of(&config)).unwrap();
     on_disk["showSwitchIndicator"] = false.into();
     assert_eq!(saved, on_disk);
 }

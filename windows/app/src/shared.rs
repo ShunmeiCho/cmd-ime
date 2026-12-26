@@ -8,7 +8,7 @@ pub fn read(file: &[u8]) -> Result<(Config, usize), String> {
     store::read(file).map(|(config, unread)| (config.migrated(), unread)).map_err(|error| error.to_string())
 }
 
-/// The text to save. What the file on disk holds and this program does not know stays in it.
-pub fn text_of(config: &Config, on_disk: Option<&[u8]>) -> String {
-    store::save(config, on_disk).0
+/// The text to save. What was read and this program does not know is still in it.
+pub fn text_of(config: &Config) -> String {
+    store::save(config, None).0
 }

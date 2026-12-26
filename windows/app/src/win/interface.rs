@@ -144,8 +144,8 @@ pub fn run() -> windows::core::Result<()> {
     INTERFACE.set(Some(interface));
     work::start(worker_inputs, to_worker.wake, to_interface.clone())?;
     with(|interface| {
-        interface.read_file();
         interface.list();
+        interface.read_file();
     });
     pipe::start(to_worker.clone());
     listen(window)?;

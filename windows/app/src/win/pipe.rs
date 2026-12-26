@@ -3,6 +3,7 @@
 use std::collections::HashMap;
 use std::fs::{File, OpenOptions};
 use std::io::{Read, Write};
+use std::os::windows::fs::OpenOptionsExt;
 use std::os::windows::io::FromRawHandle;
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -11,7 +12,7 @@ use std::time::Duration;
 
 use windows::Win32::Foundation::{ERROR_PIPE_BUSY, ERROR_PIPE_CONNECTED, GetLastError};
 use windows::Win32::Storage::FileSystem::{
-    FILE_FLAG_FIRST_PIPE_INSTANCE, FILE_FLAGS_AND_ATTRIBUTES, PIPE_ACCESS_DUPLEX,
+    FILE_FLAG_FIRST_PIPE_INSTANCE, FILE_FLAGS_AND_ATTRIBUTES, PIPE_ACCESS_DUPLEX, SECURITY_IDENTIFICATION,
 };
 use windows::Win32::System::Pipes::{
     ConnectNamedPipe, CreateNamedPipeW, PIPE_READMODE_MESSAGE, PIPE_REJECT_REMOTE_CLIENTS, PIPE_TYPE_MESSAGE,
@@ -132,7 +133,9 @@ fn reply(request: &str, to_worker: &ToWorker) -> (bool, String) {
 
 /// Asks the running program, from another one. None when there is none.
 pub fn ask(request: &str) -> Option<(bool, String)> {
-    let connect = || OpenOptions::new().read(true).write(true).open(name());
+    // Whoever has taken the name of this pipe may learn who asks, and not act in their name.
+    let connect =
+        || OpenOptions::new().read(true).write(true).security_qos_flags(SECURITY_IDENTIFICATION.0).open(name());
     let mut connection = connect();
     for _ in 0..50 {
         // Somebody else is being answered.
@@ -144,6 +147,7 @@ pub fn ask(request: &str) -> Option<(bool, String)> {
     let mut connection = connection.ok()?;
     connection.write_all(request.as_bytes()).ok()?;
     let mut text = String::new();
-    connection.read_to_string(&mut text).ok()?;
+    connection.take(1 << 16).read_to_string(&mut text).ok()?;
+    text.retain(|letter| letter == '\n' || !letter.is_control());
     Some((text.starts_with('0'), text.get(1..).unwrap_or_default().to_owned()))
 }

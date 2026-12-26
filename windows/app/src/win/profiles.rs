@@ -4,7 +4,7 @@ use std::sync::LazyLock;
 
 use windows::Win32::Globalization::LCIDToLocaleName;
 use windows::Win32::System::Com::{CLSCTX_INPROC_SERVER, COINIT_APARTMENTTHREADED, CoCreateInstance, CoInitializeEx};
-use windows::Win32::UI::Input::KeyboardAndMouse::HKL;
+use windows::Win32::UI::Input::KeyboardAndMouse::{GetKeyboardLayoutList, HKL};
 use windows::Win32::UI::TextServices::{
     CLSID_TF_InputProcessorProfiles, GUID_TFCAT_TIP_KEYBOARD, ITfInputProcessorProfileMgr, ITfInputProcessorProfiles,
     TF_INPUTPROCESSORPROFILE, TF_IPP_FLAG_ENABLED, TF_PROFILETYPE_INPUTPROCESSOR, TF_PROFILETYPE_KEYBOARDLAYOUT,
@@ -12,7 +12,7 @@ use windows::Win32::UI::TextServices::{
 use windows::core::{GUID, Interface};
 
 use super::registry;
-use crate::sources::{Layout, Listing, Source, spelled};
+use crate::sources::{Layout, Listing, Source, layout_of_method, spelled};
 
 pub struct Profiles {
     manager: ITfInputProcessorProfileMgr,
@@ -34,6 +34,7 @@ impl Profiles {
     /// source look like the only one with its layout.
     pub fn list(&self) -> Listing {
         let mut found: Vec<Source> = Vec::new();
+        let loaded = loaded();
         // SAFETY: the buffer holds one profile, and fetched says whether it was written.
         unsafe {
             let entries = self.manager.EnumProfiles(0).map_err(|error| error.to_string())?;
@@ -44,13 +45,13 @@ impl Profiles {
                 if fetched == 0 {
                     return Ok(found);
                 }
-                let source = self.describe(&entry[0]);
+                let source = self.describe(&entry[0], &loaded);
                 found.extend(source.filter(|source| !found.iter().any(|known| known.id == source.id)));
             }
         }
     }
 
-    fn describe(&self, entry: &TF_INPUTPROCESSORPROFILE) -> Option<Source> {
+    fn describe(&self, entry: &TF_INPUTPROCESSORPROFILE, loaded: &[Layout]) -> Option<Source> {
         let language = entry.langid;
         let (id, name, layout) = if entry.dwProfileType == TF_PROFILETYPE_KEYBOARDLAYOUT {
             let klid = klid(entry.hkl);
@@ -61,7 +62,7 @@ impl Profiles {
             // SAFETY: the pointers refer to fields of entry, which outlives the call.
             let name = unsafe { self.names.GetLanguageProfileDescription(&entry.clsid, language, &entry.guidProfile) };
             let name = name.map(|name| String::from_utf16_lossy(&name)).unwrap_or_else(|_| id.clone());
-            (id, name, number(entry.hklSubstitute))
+            (id, name, layout_of_method(number(entry.hklSubstitute), language, loaded))
         } else {
             return None;
         };
@@ -72,6 +73,16 @@ impl Profiles {
 
 fn number(layout: HKL) -> Option<Layout> {
     (!layout.0.is_null()).then_some(layout.0 as usize as Layout)
+}
+
+/// The layouts of this session. Empty when Windows does not say.
+fn loaded() -> Vec<Layout> {
+    // SAFETY: the second call gets a buffer of the length the first one asked for.
+    unsafe {
+        let mut layouts = vec![HKL::default(); GetKeyboardLayoutList(None).max(0) as usize];
+        let filled = GetKeyboardLayoutList(Some(&mut layouts)).max(0) as usize;
+        layouts.into_iter().take(filled).filter_map(number).collect()
+    }
 }
 
 fn braced(id: &GUID) -> String {

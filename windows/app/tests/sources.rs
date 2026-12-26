@@ -3,7 +3,7 @@ mod common;
 use common::*;
 use winime::plan::{listing_text, plan};
 use winime::settings;
-use winime::sources::{Listing, PINYIN, badge, name_of};
+use winime::sources::{Listing, PINYIN, badge, layout_of_method, name_of};
 use winime::watchdog::Watchdog;
 use winime::worker::Input;
 
@@ -56,6 +56,14 @@ fn a_source_without_a_layout_is_not_bound() {
     let (asked, problems) = asked_with(Ok(listing));
     assert_eq!(asked, [ENGLISH]);
     assert_eq!(problems, ["slot Chinese: Microsoft Pinyin does not say on which layout it runs"]);
+}
+
+#[test]
+fn an_input_method_runs_on_the_layout_of_its_language_unless_it_names_one() {
+    let loaded = [ENGLISH, 0x0409_0804, CHINESE];
+    assert_eq!(layout_of_method(None, 0x0804, &loaded), Some(CHINESE));
+    assert_eq!(layout_of_method(None, 0x0411, &loaded), None, "no such layout is loaded");
+    assert_eq!(layout_of_method(Some(0xe001_0411), 0x0411, &loaded), Some(0xe001_0411));
 }
 
 #[test]

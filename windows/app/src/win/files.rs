@@ -25,7 +25,7 @@ pub fn write_first() -> std::io::Result<()> {
     }
     match OpenOptions::new().write(true).create_new(true).open(&path) {
         Ok(mut file) => {
-            file.write_all(shared::text_of(&settings::first(), None).as_bytes())?;
+            file.write_all(shared::text_of(&settings::first()).as_bytes())?;
             log("wrote the settings of a first run");
             Ok(())
         }

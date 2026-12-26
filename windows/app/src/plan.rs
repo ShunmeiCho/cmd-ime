@@ -18,7 +18,7 @@ pub struct Slot {
 
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Plan {
-    /// What the core is given: only bindings that can be carried out.
+    /// What the core is given: the bindings this version takes. One whose slot has no target leads nowhere.
     pub bindings: Vec<Binding>,
     pub slots: Vec<Slot>,
     /// Everything that is off, one sentence each.
@@ -40,8 +40,7 @@ pub fn plan(config: &Config, listing: &Listing) -> Plan {
             target: sources::target(&sources::ids_of(config, &slot.id), listing),
         })
         .collect();
-    let works = |binding: &&&Binding| slots.iter().any(|slot| slot.target.is_ok() && binding.switches_to(&slot.id));
-    let bindings = usable.iter().filter(works).map(|binding| (*binding).clone()).collect();
+    let bindings = usable.into_iter().cloned().collect();
     let off =
         slots.iter().filter_map(|slot| slot.target.as_ref().err().map(|why| format!("slot {}: {why}", slot.name)));
     let problems = checked.refused.into_iter().chain(off).collect();
