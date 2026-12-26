@@ -232,6 +232,13 @@ impl Program {
             .map_or_else(Vec::new, |plan| plan.problems.clone())
     }
 
+    pub fn logged(&self) -> Vec<&str> {
+        let lines = self.outputs.iter();
+        lines
+            .filter_map(|(_, output)| if let Output::Log(line) = output { Some(line.as_str()) } else { None })
+            .collect()
+    }
+
     pub fn lists_sources(&self) -> usize {
         self.outputs.iter().filter(|(_, output)| *output == Output::ListSources).count()
     }

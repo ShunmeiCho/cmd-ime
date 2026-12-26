@@ -69,12 +69,14 @@ impl Queue {
     /// What was missed may belong anywhere among what waited here when that was said, so all of that is thrown away: a tap
     /// that was begun before must not end after it, and one tap too few does no harm.
     pub fn take(&self) -> Option<Next> {
+        // Read first. Whoever says that something was missed and then puts a key has done both when the key is seen here.
+        let written = self.written.load(Ordering::Acquire);
         if self.has_missed.swap(false, Ordering::AcqRel) {
             self.read.fetch_max(self.missed_at.load(Ordering::Acquire), Ordering::AcqRel);
             return Some(Next::Missed);
         }
         let read = self.read.load(Ordering::Relaxed);
-        if read == self.written.load(Ordering::Acquire) {
+        if read == written {
             return None;
         }
         let place = self.places[read % PLACES].load(Ordering::Relaxed);

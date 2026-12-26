@@ -136,6 +136,8 @@ fn a_layout_that_windows_has_unloaded_is_asked_for_by_nobody() {
     assert_eq!((program.asked(), program.shown()), (vec![], vec![]));
     assert_eq!(program.answers(), [(1, false, "Windows has taken its layout away".into())]);
     assert_eq!(program.lists_sources(), 2, "the program is to know it at once");
+    let why = "switch to Microsoft Pinyin: Windows has taken its layout away";
+    assert_eq!(program.logged().iter().filter(|line| **line == why).count(), 2);
     program.tap(LEFT_CTRL).wait(1.0);
     assert_eq!(program.asked(), [(NOTEPAD, ENGLISH)]);
 

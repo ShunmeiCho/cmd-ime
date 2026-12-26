@@ -4,9 +4,9 @@
 use cmdime_core::gesture::{Arbiter, KeyEvent};
 use cmdime_core::model::{Config, SlotId};
 
-use crate::keys::Keyboard;
+use crate::keys;
 use crate::plan::{self, Plan};
-use crate::queue::Seen;
+use crate::queue::{Next, Queue, Seen};
 use crate::shared;
 use crate::sources::{self, Layout, Listing, Target};
 
@@ -78,6 +78,23 @@ pub enum Output {
     Log(String),
 }
 
+/// Gives the worker what waits for it, and before every key all that the other threads have found out by then: a list of
+/// the sources that waits there is newer than the one in force.
+pub fn hand_over(mut others: impl FnMut() -> Option<Input>, keys: &Queue, mut to: impl FnMut(Input)) {
+    loop {
+        // In this order. The other way round, a list that came just before the key would count after it.
+        let next = keys.take();
+        while let Some(input) = others() {
+            to(input);
+        }
+        match next {
+            Some(Next::Seen(seen, happened_at)) => to(Input::Seen { seen, happened_at: happened_at as f64 / 1e6 }),
+            Some(Next::Missed) => to(Input::Missed),
+            None => return,
+        }
+    }
+}
+
 /// A request on its way.
 #[derive(Debug)]
 struct Request {
@@ -94,7 +111,6 @@ struct Request {
 #[derive(Debug)]
 pub struct Worker {
     arbiter: Arbiter,
-    keyboard: Keyboard,
     config: Option<Config>,
     /// Why the file that is there now is not in force.
     file_problem: Option<String>,
@@ -109,7 +125,6 @@ impl Default for Worker {
     fn default() -> Self {
         Worker {
             arbiter: Arbiter::default(),
-            keyboard: Keyboard::default(),
             config: None,
             file_problem: None,
             listing: Err("not asked yet".into()),
@@ -124,15 +139,15 @@ impl Worker {
     pub fn handle(&mut self, now: f64, input: Input, desktop: &impl Desktop, out: &mut Vec<Output>) {
         match input {
             Input::Seen { seen: Seen::Key { key, is_down, before }, happened_at } => {
-                if let Some(event) = self.keyboard.event(key, is_down, before, happened_at, now) {
+                if !is_down && keys::was_kept(key, before) {
+                    self.arbiter.interrupted();
+                }
+                if let Some(event) = keys::event(key, is_down, before, happened_at, now) {
                     self.key(now, &event, desktop, out);
                 }
             }
             Input::Seen { seen, .. } => self.arbiter.pointer_used(seen == Seen::Click),
-            Input::Missed => {
-                self.arbiter.interrupted();
-                self.keyboard.missed();
-            }
+            Input::Missed => self.arbiter.interrupted(),
             Input::File(file) => {
                 self.read(file, out);
                 self.plan_again(out);

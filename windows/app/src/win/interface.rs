@@ -274,11 +274,12 @@ impl Interface {
             self.hear_of_locks();
         }
         self.look_at_hooks();
+        self.watch_over_the_hook();
         self.show_what_is_there();
         self.tray.keep();
     }
 
-    /// Puts into words what the hook thread left in numbers, and watches over it.
+    /// Puts into words what the hook thread left in numbers.
     fn look_at_hooks(&mut self) {
         let problems = hook::problems();
         for problem in problems.iter().filter(|problem| !self.hook_problems.contains(problem)) {
@@ -291,6 +292,10 @@ impl Interface {
             let before = if hook::was_gone() { "Windows had removed it" } else { "it was still there" };
             files::log(&format!("the keyboard hook is installed again after {} keys; {before}", hook::keys_seen()));
         }
+    }
+
+    /// Compares what the hook saw with what came.
+    fn watch_over_the_hook(&mut self) {
         if self.is_blind {
             self.watchdog.excuse(running_for());
         }
@@ -330,11 +335,12 @@ impl Interface {
     /// A window has come to the front, and may have left again by now: every one of them ends what was begun for the one
     /// before.
     fn front_changed(&mut self, front: Option<Window>) {
+        // What is missing by now was typed before, and has nothing to do with the rights of this window.
+        self.watch_over_the_hook();
         self.front = front;
         let was_blind = std::mem::replace(&mut self.is_blind, front.is_some_and(has_more_rights));
         self.to_worker.send(Input::Front(front));
         if was_blind && !self.is_blind {
-            self.watchdog.excuse(running_for());
             hook::missed();
         }
         // Whoever has just added an input source did it in another window.

@@ -1,11 +1,13 @@
 mod common;
 
+use std::sync::atomic::{AtomicU64, Ordering};
+
 use cmdime_core::gesture::{EventKind, flags, modifier_key};
 use cmdime_core::shortcut::ONE_SHOT_NAMES;
 use common::*;
-use winime::keys::{Held, Key, Keyboard, MODIFIER_KEYS, code_of, name_of, virtual_key_of};
+use winime::keys::{Held, Key, MODIFIER_KEYS, code_of, event, name_of, virtual_key_of};
 use winime::queue::{Next, Pace, Queue, Seen};
-use winime::worker::Input;
+use winime::worker::{Input, hand_over};
 
 #[test]
 fn the_table_reads_the_same_in_both_directions() {
@@ -47,11 +49,11 @@ fn only_modifiers_can_be_told_apart() {
 
 #[test]
 fn events_say_what_is_held_and_on_which_side() {
-    let (mut keyboard, mut held) = (Keyboard::default(), Held::default());
+    let mut held = Held::default();
     let mut event = |key, is_down| {
         let (key, before) = (Key::of(key), held);
         held = before.after(key, is_down);
-        keyboard.event(key, is_down, before, 1.0, 1.0)
+        event(key, is_down, before, 1.0, 1.0)
     };
     let down = event(RIGHT_CTRL, true).unwrap();
     assert_eq!((down.kind, down.key_code, down.flags), (EventKind::FlagsChanged, 62, flags::CONTROL | 0x2000));
@@ -193,24 +195,30 @@ fn a_release_that_nobody_saw_costs_no_tap() {
 }
 
 #[test]
-fn a_ctrl_key_that_another_program_keeps_for_itself_is_not_pressed_again_by_its_repeats() {
+fn a_ctrl_key_that_another_program_keeps_for_itself_is_never_tapped() {
     // That program comes after this one, so the key is seen here, and Windows never calls it held.
-    let kept = |seconds: f64, between: Option<u16>| {
+    let kept = |repeats: usize, gap: bool| {
         move |program: &mut Program| {
-            program.press(LETTER).wait(0.1).press(RIGHT_CTRL).wait(0.1).release(LETTER).wait(0.4);
-            for _ in 0..(((seconds - 0.5) / 0.033) as usize) {
-                program.hold(&[]);
-                program.press(RIGHT_CTRL).wait(0.033);
+            program.press(RIGHT_CTRL).wait(0.06).hold(&[]);
+            for repeat in 0..repeats {
+                if gap && repeat == repeats / 2 {
+                    program.wait(0.25).send(Input::Missed);
+                }
+                program.wait(0.033).press(RIGHT_CTRL).hold(&[]);
             }
-            between.map(|key| program.tap(key));
-            program.hold(&[]);
             program.release(RIGHT_CTRL);
         }
     };
-    assert_eq!(requests(kept(3.0, None)), 0, "held for three seconds");
-    assert_eq!(requests(kept(1.0, None)), 0, "held for one, and a letter from before let go meanwhile");
-    assert_eq!(requests(kept(0.6, None)), 1, "tapped");
-    assert_eq!(requests(kept(0.6, Some(LETTER))), 0, "with a letter");
+    for repeats in [0, 1, 20, 90] {
+        for gap in [false, true] {
+            assert_eq!(requests(kept(repeats, gap)), 0, "{repeats} repeats, and the hook thread stood still: {gap}");
+        }
+    }
+    let then_not = |program: &mut Program| {
+        kept(20, true)(program);
+        program.wait(0.1).tap(RIGHT_CTRL);
+    };
+    assert_eq!(requests(then_not), 1, "the next one is not kept");
 }
 
 #[test]
@@ -284,12 +292,33 @@ fn a_key_held_when_the_program_starts_is_known_to_be_held() {
 
 /// Gives the program what the queue has, as its thread does.
 fn drain(queue: &Queue, program: &mut Program) {
-    while let Some(next) = queue.take() {
-        program.send(match next {
-            Next::Seen(seen, happened_at) => Input::Seen { seen, happened_at: happened_at as f64 / 1e6 },
-            Next::Missed => Input::Missed,
+    hand_over(|| None, queue, |input| _ = program.send(input));
+}
+
+#[test]
+fn a_miss_comes_before_the_key_that_was_put_there_after_it() {
+    // The reader comes at any moment between the two.
+    let (queue, turn) = (Queue::new(), AtomicU64::new(0));
+    const ROUNDS: u64 = 300_000;
+    let mut too_late = 0;
+    std::thread::scope(|scope| {
+        scope.spawn(|| {
+            for round in 1..=ROUNDS {
+                while turn.load(Ordering::Acquire) < round {
+                    std::hint::spin_loop();
+                }
+                queue.miss();
+                queue.put(Seen::Click, round);
+            }
         });
-    }
+        for round in 1..=ROUNDS {
+            turn.store(round, Ordering::Release);
+            let first = std::iter::repeat_with(|| queue.take()).flatten().next();
+            let second = std::iter::repeat_with(|| queue.take()).flatten().next();
+            too_late += u32::from((first, second) != (Some(Next::Missed), Some(Next::Seen(Seen::Click, round))));
+        }
+    });
+    assert_eq!(too_late, 0);
 }
 
 #[test]

@@ -18,7 +18,7 @@ pub struct Watchdog {
 
 impl Watchdog {
     /// A window with more rights hides its keys from the hook by design. This is said while it is in front, and once
-    /// more when it leaves.
+    /// more when it leaves. What was found to be missing before it came stays missing until the hook sees a key.
     pub fn excuse(&mut self, until: u64) {
         self.excused = until;
     }
@@ -26,7 +26,8 @@ impl Watchdog {
     /// Whether the hook has to be installed again. One that still sees keys never has.
     pub fn look(&mut self, now: f64, hook: u64, observer: u64) -> bool {
         let sees_keys = std::mem::replace(&mut self.hook, hook) != hook;
-        if sees_keys || observer <= hook + SAME || observer <= self.excused {
+        let is_excused = observer <= self.excused && self.missing_since.is_none();
+        if sees_keys || observer <= hook + SAME || is_excused {
             self.missing_since = None;
             return false;
         }

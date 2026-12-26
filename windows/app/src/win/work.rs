@@ -11,8 +11,7 @@ use windows::Win32::System::Threading::{
 use super::desktop::Screen;
 use super::interface::{News, ToInterface};
 use super::{Wake, files, hook, pipe, seconds};
-use crate::queue::Next;
-use crate::worker::{Input, Output, Worker};
+use crate::worker::{Input, Output, Worker, hand_over};
 
 pub fn start(inputs: Receiver<Input>, wake: Wake, to_interface: ToInterface) -> windows::core::Result<()> {
     // The usual timers may come 16 ms late. SAFETY: a timer without a name and without a security descriptor.
@@ -30,17 +29,8 @@ fn run(inputs: &Receiver<Input>, wake: Wake, timer: Wake, to_interface: &ToInter
     let mut worker = Worker::default();
     let mut out = Vec::new();
     loop {
-        // First what the others have found out: a list of the sources that waits here is newer than the one in force.
-        while let Ok(input) = inputs.try_recv() {
-            worker.handle(seconds(), input, &Screen, &mut out);
-        }
-        while let Some(next) = hook::QUEUE.take() {
-            let input = match next {
-                Next::Seen(seen, happened_at) => Input::Seen { seen, happened_at: happened_at as f64 / 1e6 },
-                Next::Missed => Input::Missed,
-            };
-            worker.handle(seconds(), input, &Screen, &mut out);
-        }
+        let others = || inputs.try_recv().ok();
+        hand_over(others, &hook::QUEUE, |input| worker.handle(seconds(), input, &Screen, &mut out));
         worker.tick(seconds(), &Screen, &mut out);
         out.drain(..).for_each(|output| carry_out(output, to_interface));
         // Whatever came meanwhile has woken it again.

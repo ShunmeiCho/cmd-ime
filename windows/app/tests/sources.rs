@@ -1,12 +1,15 @@
 mod common;
 
+use std::cell::Cell;
+
 use cmdime_core::matcher;
 use cmdime_core::model::InputSource;
 use common::*;
 use winime::plan::{listing_text, plan};
+use winime::queue::Queue;
 use winime::sources::{Listing, PINYIN, US, badge, layout_of_method, name_of};
 use winime::watchdog::Watchdog;
-use winime::worker::Input;
+use winime::worker::{Input, hand_over};
 use winime::{settings, shared};
 
 /// Taps both keys and says what was asked for.
@@ -86,6 +89,69 @@ fn a_source_added_while_the_program_runs_is_noticed() {
     let mut program = Program::new();
     program.send(Input::Sources(with_wubi())).tap(RIGHT_CTRL).wait(1.0);
     assert_eq!(program.asked(), []);
+}
+
+#[test]
+fn a_new_list_counts_for_every_key_that_is_taken_after_it_came() {
+    // The list with a second Chinese source comes once so many of the two keys were handled. The second one waited there
+    // already or comes right after the list.
+    for (handled, is_waiting, expected) in [(0, true, 0), (1, true, 0), (1, false, 0), (2, true, 1)] {
+        let (queue, count) = (Queue::new(), Cell::new(0));
+        let mut program = Program::new();
+        let [down, up] = [true, false].map(|is_down| program.happens(RIGHT_CTRL, is_down));
+        queue.put(down, 1_000_000);
+        if is_waiting {
+            queue.put(up, 1_060_000);
+        }
+        program.wait(0.06);
+        let mut list = Some(Input::Sources(with_wubi()));
+        let mut others = || {
+            let list = list.take_if(|_| count.get() >= handled)?;
+            if !is_waiting {
+                queue.put(up, 1_060_000);
+            }
+            Some(list)
+        };
+        for _ in 0..2 {
+            hand_over(&mut others, &queue, |input| {
+                count.set(count.get() + i32::from(matches!(input, Input::Seen { .. })));
+                program.send(input);
+            });
+        }
+        assert_eq!((count.get(), program.problems().len()), (2, 1), "both keys and the list came");
+        assert_eq!(program.wait(1.0).asked().len(), expected, "after {handled} keys, the second waiting: {is_waiting}");
+    }
+}
+
+#[test]
+fn a_list_and_then_a_key_that_come_while_the_worker_looks_are_taken_in_that_order() {
+    let queue = Queue::new();
+    let mut program = Program::new();
+    program.press(RIGHT_CTRL).wait(0.06);
+    let up = program.happens(RIGHT_CTRL, false);
+    let (mut has_come, mut list) = (false, Some(Input::Sources(with_wubi())));
+    let mut others = || {
+        if has_come {
+            return list.take();
+        }
+        // The worker finds nothing, and right then both come.
+        has_come = true;
+        queue.put(up, 1_060_000);
+        None
+    };
+    for _ in 0..2 {
+        hand_over(&mut others, &queue, |input| _ = program.send(input));
+    }
+    assert_eq!((program.asked(), program.problems().len()), (vec![], 1));
+}
+
+#[test]
+fn a_source_that_was_taken_away_is_named_in_the_log_and_not_on_the_screen() {
+    let mut program = Program::new();
+    program.send(Input::Sources(Ok(vec![sources().remove(0)]))).tap(RIGHT_CTRL).wait(3.0);
+    assert_eq!((program.asked(), program.shown()), (vec![], vec![]));
+    let why = format!("off: slot Chinese (right Ctrl): {PINYIN} is not enabled in Windows");
+    assert!(program.logged().contains(&why.as_str()), "{:?}", program.logged());
 }
 
 #[test]
@@ -215,4 +281,22 @@ fn keys_for_a_window_with_more_rights_are_not_missed() {
     assert!(!watchdog.look(14.0, 1_000, 11_900), "it was typed before that window left");
     assert!(!watchdog.look(15.1, 1_000, 15_000));
     assert!(watchdog.look(16.2, 1_000, 15_000));
+}
+
+#[test]
+fn a_window_with_more_rights_does_not_excuse_what_was_missed_before_it_came() {
+    let mut watchdog = Watchdog::default();
+    assert!(!watchdog.look(10.0, 9_000, 9_000));
+    assert!(!watchdog.look(10.25, 9_000, 10_230), "missed, with an ordinary window in front");
+    // That window is in front from now on, and somebody types there.
+    for (now, observer) in [(10_500, 10_230), (10_750, 10_700), (11_000, 10_900)] {
+        watchdog.excuse(now);
+        assert!(!watchdog.look(now as f64 / 1e3, 9_000, observer));
+    }
+    watchdog.excuse(11_250);
+    assert!(watchdog.look(11.25, 9_000, 11_200), "a second after it was noticed");
+    for now in [11_500, 13_000] {
+        watchdog.excuse(now);
+        assert!(!watchdog.look(now as f64 / 1e3, 11_300, now - 50), "the new hook misses only what is typed there");
+    }
 }

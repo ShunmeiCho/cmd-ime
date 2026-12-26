@@ -87,41 +87,26 @@ fn bit(code: i64) -> u8 {
     place.map_or(0, |place| (1_u32 << place) as u8)
 }
 
-/// The events the core gets. What is held comes from Windows with every key, so nothing that went by unseen can leave a
-/// key behind that counts as held.
-#[derive(Debug, Default)]
-pub struct Keyboard {
-    /// The key that went down last, until it is let go.
-    last: Option<Key>,
+/// Whether another program kept this key for itself when it went down, asked when it comes up: Windows then never called
+/// it held. How long it was down is not known, because Windows repeats it like a new press every time, so it is no tap.
+pub fn was_kept(key: Key, before: Held) -> bool {
+    matches!(key, Key::Modifier(code) if !before.has(code))
 }
 
-impl Keyboard {
-    /// Keys may have gone by unseen.
-    pub fn missed(&mut self) {
-        self.last = None;
-    }
-
-    /// `before` is what was held before this key. None for a press that Windows repeats because the key is held: to the
-    /// core it would be a new press, and holding Ctrl for three seconds would then end in a tap. Windows does not call a
-    /// key held that another program keeps for itself, but only repeats the one that went down last.
-    pub fn event(&mut self, key: Key, is_down: bool, before: Held, happened_at: f64, now: f64) -> Option<KeyEvent> {
-        let (kind, key_code) = match key {
-            Key::Modifier(code) => (EventKind::FlagsChanged, code),
-            Key::Another if is_down => (EventKind::KeyDown, ANOTHER_KEY),
-            Key::Another => (EventKind::KeyUp, ANOTHER_KEY),
-        };
-        let was_last = self.last == Some(key);
-        if is_down || was_last {
-            self.last = is_down.then_some(key);
-        }
-        if is_down && key != Key::Another && (was_last || before.has(key_code)) {
-            return None;
-        }
-        let after = before.after(key, is_down);
-        let held = MODIFIER_KEYS.iter().filter(|(_, code, _)| after.has(*code));
-        let flags = held.filter_map(|(_, code, _)| gesture::modifier_key(*code));
-        let flags = flags.fold(0, |bits, (key, side)| bits | flags::of(key) | flags::of_side(key, side));
-        let (is_repeat, is_own, typed) = (false, false, None);
-        Some(KeyEvent { kind, key_code, flags, is_repeat, is_own, typed, happened_at, arrived_at: now })
-    }
+/// The event the core gets, and `before` is what was held before this key. It comes from Windows with every key, so
+/// nothing that went by unseen can leave a key behind that counts as held. None for a press that Windows repeats because
+/// the key is held: to the core it would be a new press, and holding Ctrl for three seconds would then end in a tap.
+pub fn event(key: Key, is_down: bool, before: Held, happened_at: f64, now: f64) -> Option<KeyEvent> {
+    let (kind, key_code) = match key {
+        Key::Modifier(code) if is_down && before.has(code) => return None,
+        Key::Modifier(code) => (EventKind::FlagsChanged, code),
+        Key::Another if is_down => (EventKind::KeyDown, ANOTHER_KEY),
+        Key::Another => (EventKind::KeyUp, ANOTHER_KEY),
+    };
+    let after = before.after(key, is_down);
+    let held = MODIFIER_KEYS.iter().filter(|(_, code, _)| after.has(*code));
+    let flags = held.filter_map(|(_, code, _)| gesture::modifier_key(*code));
+    let flags = flags.fold(0, |bits, (key, side)| bits | flags::of(key) | flags::of_side(key, side));
+    let (is_repeat, is_own, typed) = (false, false, None);
+    Some(KeyEvent { kind, key_code, flags, is_repeat, is_own, typed, happened_at, arrived_at: now })
 }
