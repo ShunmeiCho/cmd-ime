@@ -437,6 +437,8 @@ function Save-Versions($file) {
   "$($versions.place), $($versions.windows); $(($versions.programs | ForEach-Object { "$($_.file) $($_.version) $($_.sha256.Substring(0, 8))" }) -join ', ')"
 }
 
+# The layout of the window in front. Null when there is none: asked about no window, Windows gives the layout of this script.
+function Get-FrontLayout { $front = [Lab.Native]::GetForegroundWindow(); if ($front -ne [IntPtr]::Zero) { '0x{0:x8}' -f [Lab.Native]::LayoutOf($front) } }
 # What must be the same before and after: the input sources, the one a new program begins with, the one of the window in
 # front, and what starts together with Windows.
 function Take-Snapshot($file) {
@@ -448,7 +450,7 @@ function Take-Snapshot($file) {
   $snapshot = [ordered]@{
     enabled = @(& $values 'HKCU:\Keyboard Layout\Preload') + @(& $values 'HKCU:\Keyboard Layout\Substitutes') + @(& $values $person) + $languages
     default = '0x{0:x8}' -f [Lab.Product]::DefaultLayout()
-    current = '0x{0:x8}' -f [Lab.Native]::LayoutOf([Lab.Native]::GetForegroundWindow())
+    current = Get-FrontLayout
     startup = @($runs | ForEach-Object { & $values $_ }) + @($folders | Where-Object { $_ } | ForEach-Object { Get-ChildItem $_ -Force -ErrorAction Ignore } | ForEach-Object Name)
     processes = @(Get-Process winime -ErrorAction Ignore | ForEach-Object Id)
   }
@@ -705,6 +707,7 @@ function Put-Back {
 # unloaded-nothing of gaps.ps1), until its own process was ended. In 2 of 66 times not even then, nor after the end of ctfmon,
 # but when it was taken out and put back once more. So that is done here when it is needed, and written down.
 function Undo-Change {
+  $script:is_broken = $true
   Put-Back
   $tries = 'nothing', 'ChsIME', 'ctfmon', 'the list, once', 'the list, twice', 'the list, three times'
   foreach ($try in $tries) {
@@ -721,6 +724,7 @@ function Undo-Change {
     $null = Bring $script:elsewhere "after the change was undone; ended or done again: $try"
     try { Begin-Chinese $script:elsewhere } catch { if ($try -eq $tries[-1] -or "$_" -notlike 'Pinyin typed English*') { throw }; continue }
     Record @{ cell = $script:cell; step = 'put back'; pinyin = 'types Chinese'; had_to_end = $try }
+    $script:is_broken = $false
     return
   }
 }
@@ -739,11 +743,14 @@ function Judge-Tap($moment, $pressed, $sent, $typed, $has, $shown) {
   $noticed = if ($off) { [Math]::Round(((Read-Time $off) - $moment).TotalMilliseconds) }
   $knew = $null -ne $noticed -and $noticed -le $released
   $refused = @($lines | Where-Object { $_ -like '*taken its layout away*' }).Count -gt 0
-  $right = if ($typed -ceq $types_as.pinyin) { -not $knew -and -not $refused } else {
-    $typed -ceq $types_as.us -and $has -eq $layouts.us -and ($knew -or $refused) -and $shown.Count -eq 0
-  }
+  $stayed = $has -eq $layouts.us -and ($knew -or $refused) -and $shown.Count -eq 0
+  $right = if ($typed -ceq $types_as.pinyin) { -not $knew -and -not $refused } else { $typed -ceq $types_as.us -and $stayed }
+  # Some of the letters are gone, so they do not say whether it switched. The window, the log and the screen have to agree
+  # all the same: nobody can tell only when they do.
+  $is_short = $typed -cmatch '^n?i?h?a?o? ?$' -and $typed -cne $types_as.us
+  $unclear = $is_short -and ($stayed -or ($has -eq $layouts.pinyin -and -not $knew -and -not $refused))
   [ordered]@{
-    right = $right; layout = '0x{0:x8}' -f $has; sent = $sent; released = $released; noticed = $noticed; knew = $knew; refused = $refused
+    right = $right; unclear = $unclear; layout = '0x{0:x8}' -f $has; sent = $sent; released = $released; noticed = $noticed; knew = $knew; refused = $refused
     shown = $shown; moment = $moment.ToString('o'); pressed = $pressed.ToString('o'); log = $lines
   }
 }
@@ -1133,13 +1140,36 @@ function Try-Held-At-Start {
   Need ($typed -eq 'English') "it types $typed"
   "process $number; right Ctrl was held before, and its release switches nothing"
 }
+# What there is before anything is changed: the input sources and the one that is selected. All of it has to be something that
+# can be put back, and a winime that is there already is not ended. If not, nothing is opened, switched or changed.
+function Keep-Entry {
+  $lost = $script:failed
+  Measure-It 'what there is before anything is changed' {
+    $it = $script:snapshot = Take-Snapshot "$Out/before.json"
+    $script:entered, $script:entry_mode = (@($it.enabled) + $it.default), $null
+    Need (-not $it.processes) "winime is there already, process $($it.processes -join ', ')"
+    $script:entry = $layouts.Keys | Where-Object { ('0x{0:x8}' -f $layouts[$_]) -eq $it.current }
+    Need $script:entry "the window in front has $(if ($it.current) { "the layout $($it.current), which is none of those that can be selected here" } else { 'no layout that can be read' })"
+    # Put-Back makes this list and no other one.
+    $methods = @($it.enabled | Where-Object { $_ -like 'zh-Hans*, 0804:*' })
+    Need ($methods.Count -eq 1 -and $methods[0] -like "zh-Hans-CN, $($tips.pinyin) = *" -and ($it.enabled -match '^Languages = \S+ zh-Hans-CN( |$)')) "Chinese is not the second language with Pinyin alone: $($methods -join ' / ')"
+    "$script:entry is selected, Pinyin is the only Chinese input method, and no winime is running"
+  }
+  if ($script:failed -ne $lost) { throw 'nothing is tried, because it could not be put back' }
+}
+# Without the mode there is no way back to it, so nothing else is tried then.
+function Begin-Entry {
+  $lost = $script:failed
+  Measure-It 'the mode of Pinyin before' { See-Mode }
+  if ($script:failed -ne $lost) { throw 'nothing is tried, because the mode of Pinyin is not known' }
+}
 # In which mode Pinyin is in the window of the tool, before anything else is done with it.
-$script:entry_mode = $null
 function See-Mode {
   $null = Bring $script:elsewhere 'the mode of Pinyin'
   if ([Lab.Native]::LayoutOf($script:elsewhere.top) -ne $layouts.pinyin) { $null = Send-To $script:elsewhere pinyin }
-  $script:entry_mode = Type-Any $script:elsewhere
-  Need ($script:entry_mode -in 'Chinese', 'English') "Pinyin typed $script:entry_mode"
+  $mode = Type-Any $script:elsewhere
+  Need ($mode -in 'Chinese', 'English') "Pinyin typed $mode"
+  $script:entry_mode = $mode
   Begin-Chinese $script:elsewhere
   $null = Send-To $script:elsewhere $script:entry
   "Pinyin types $script:entry_mode, and $script:entry is selected"
@@ -1159,17 +1189,15 @@ function Restore-Entry {
 
 function Measure-Product {
   $script:folder = "$PWD\product"
-  $script:caller, $script:program, $script:rows, $script:document = $null, '', @(), $null
+  $script:caller, $script:program, $script:rows, $script:document, $script:is_broken = $null, '', @(), $null, $false
   $hosts = 'lab', 'notepad', 'chromium', 'vscode', 'terminal'
   $seldom = if ($Rounds -ge 5) { 3 } else { 1 }
   Measure-It 'the programs' { Save-Versions "$Out/versions.json" }
   Measure-It 'the program that opens the others' { $script:program = Build-Caller; 'built' }
-  $script:snapshot = Take-Snapshot "$Out/before.json"
-  # The source that is there now is there again at the end.
-  $script:entry = @($layouts.Keys | Where-Object { ('0x{0:x8}' -f $layouts[$_]) -eq $script:snapshot.current }) + 'us' | Select-Object -First 1
+  Keep-Entry
   Open-Other
   try {
-    Measure-It 'the mode of Pinyin before' { See-Mode }
+    Begin-Entry
     # Without the program the same keys change nothing.
     foreach ($side in 'right', 'left') {
       Measure-It "without the program, $side" {
@@ -1349,11 +1377,11 @@ function Measure-Product {
         Tap-Once right
         "noticed $took ms later; both keys switch"
       }
-      $script:entered = Read-Sources "$Out/entered.json"
       foreach ($what in 'added', 'removed') {
         Measure-It "$what, no key" { Try-Changing $what }
         $count = if ($Rounds -lt 5) { 2 } else { $Rounds }
-        for ($round = 1; $round -le $count; $round++) {
+        # What cannot be undone is the last thing that is tried.
+        for ($round = 1; $round -le $count -and -not $script:is_broken; $round++) {
           # Half of the times at once, and then later and later, but long before a new list can be there.
           $delay = [Math]::Max(0, $round - [Math]::Ceiling($count / 2)) * 30
           Measure-It "$what, right Ctrl, $round" { Try-Changing $what $delay }

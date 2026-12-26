@@ -736,16 +736,17 @@ function Measure-Moment {
 # somebody asks for the layout of Pinyin and types. Then Pinyin comes back. "Nothing" only types, so it says what the change does
 # alone. "Program" and "exchanged" have the program there and tap right Ctrl; the others send its message themselves. What a tap
 # comes to is judged as in product.ps1, against what the change does to the input sources without a key. Windows loses some of
-# the letters now and then, also without the program; then nobody can say what the tap did, and it is counted apart.
+# the letters now and then, also without the program; then nobody can say what the tap did. It is counted apart, never as
+# right, and tried again. The input sources are put back however a try ends.
 function Try-Unloaded($way, $delay) {
   $app = $script:watched = $script:elsewhere
   $null = Bring $app 'to begin with'
   $null = Send-To $app pinyin
-  $null = Send-To $app us
+  Begin-With $app us
   $steps = Get-Script 'tap' right 80
   $letters = $steps[2..($steps.Count - 1)] | ForEach-Object { , (($_[0] - 60), $_[1]) }
+  if ($way -eq 'exchanged-keys') { Begin-With $app pinyin }
   $before = Read-App $app
-  if ($way -eq 'exchanged-keys') { $null = Send-To $app pinyin }
   $has_program = $way -in 'program', 'exchanged'
   $change = Start-Change $(if ($way -like 'exchanged*') { 'exchanged' } else { 'removed' })
   try {
@@ -778,12 +779,19 @@ function Try-Unloaded($way, $delay) {
     $after = Read-App $app
     $typed = if ($null -ne $after -and $after.StartsWith($before, [StringComparison]::Ordinal)) { $after.Substring($before.Length) } else { "another text: $after" }
     $has = (Outside $app.top).layout
-  } finally { if (-not $change.HasExited) { $change.Kill() } }
-  Put-Back
-  Pause-For 5000
-  $back = Read-Sources "$Out/put-back.json"
+  } finally {
+    if (-not $change.HasExited) { $change.Kill() }
+    # Nothing more is tried unless they are as before again.
+    $script:is_broken = $true
+    Put-Back
+    Pause-For 5000
+    $back = Read-Sources "$Out/put-back.json"
+    $not_put_back = Compare-Sources $script:entered $back
+    $script:is_broken = $not_put_back.Count -gt 0
+  }
   if ($null -eq $delay) {
-    $without_key[$way], $script:entered = $sources, $back
+    Need (-not $not_put_back) "the input sources are not as before: $($not_put_back -join ' / ')"
+    $without_key[$way] = $sources
     $null = Bring $app 'with Pinyin again'
     $then = See-Number $app message
     Need ($then -eq 'pinyin') "Pinyin was put back and gives $then"
@@ -795,15 +803,16 @@ function Try-Unloaded($way, $delay) {
   $was_there = $had -like '*0x08040804*'
   $row = [ordered]@{
     cell = $script:cell; step = 'result'; program = 'lab'; way = $way; delay = $delay; at = $at; was_loaded = $was_there; at_once = $typed; layout = $has; then = $then
+    before = $before; after = $after; sources = $sources; put_back = $back
     places = $seen; loaded = $loaded; typed = "after $at ms, $(if ($was_there) { 'still loaded' } else { 'unloaded' }): '$typed' ($has), then $then"
   }
   if ($has_program) {
     $row.changed = Compare-Sources $without_key[$way] $sources
-    $row.not_put_back = Compare-Sources $script:entered $back
+    $row.not_put_back = $not_put_back
     foreach ($one in (Judge-Tap $moment $pressed $sent $typed ([Convert]::ToInt64($has, 16)) $shown).GetEnumerator()) { $row[$one.Key] = $one.Value }
-    $row.lost = $typed -cmatch '^n?i?h?a?o? ?$' -and $typed -cne $types_as.us -and $has -in '0x04090409', '0x08040804'
-    $row.right = ($row.right -or $row.lost) -and -not $row.changed -and -not $row.not_put_back
-    $row.typed += "; $(if (-not $row.right) { 'WRONG' } elseif ($row.lost) { 'letters were lost' } else { 'right' })"
+    $is_same = -not $row.changed -and -not $not_put_back -and $then -eq 'pinyin'
+    $row.right, $row.unclear = ($row.right -and $is_same), ($row.unclear -and $is_same)
+    $row.typed += "; $(if ($row.right) { 'right' } elseif ($row.unclear) { 'letters were lost, so nobody can tell' } else { 'WRONG' })"
   }
   if ($then -ne 'pinyin') { See-Broken $app $row }
   Keep-Row $row
@@ -817,29 +826,46 @@ function Measure-Unloaded {
   $way = $Part -replace '^unloaded-'
   $has_program = $way -in 'program', 'exchanged'
   Measure-It 'the program that opens the others' { $script:program = Build-Caller; 'built' }
+  Keep-Entry
   Open-Other
   try {
-    Measure-It 'Pinyin to begin with' { $null = Bring $script:elsewhere 'to begin with'; Begin-Chinese $script:elsewhere; 'types Chinese' }
+    Begin-Entry
     if ($has_program) {
       Measure-It 'the program starts' { "process $(Start-Product), $((Get-FileHash "$script:folder\winime.exe").Hash.ToLower())" }
       $script:way = $way
       Measure-It "$way, no key" { Try-Unloaded $way }
+      # Nothing to compare the others with.
+      if (-not $without_key[$way]) { $script:is_broken = $true }
     }
-    # Once it is broken whatever follows would say nothing about its own time.
-    $delays = if ($way -eq 'late') { @(3000) * 12 } else { @(0, 60, 90, 120, 150, 200) * 2 }
-    for ($round = 1; $round -le 12 -and -not $script:is_broken; $round++) { $script:way = $way; Measure-It "$way, $round" { Try-Unloaded $way $delays[$round - 1] } }
+    # Once it is broken whatever follows would say nothing about its own time. A try that nobody can judge is made again after
+    # the others, with the same delay, but no more than fifteen are made.
+    $delays = [Collections.Generic.List[int]] $(if ($way -eq 'late') { @(3000) * 12 } else { @(0, 60, 90, 120, 150, 200) * 2 })
+    for ($round = 1; $round -le $delays.Count -and -not $script:is_broken; $round++) {
+      $script:way, $had = $way, $script:rows.Count
+      Measure-It "$way, $round" { Try-Unloaded $way $delays[$round - 1] }
+      if ($script:rows.Count -gt $had -and $script:rows[-1].unclear -and $delays.Count -lt 15) { $delays.Add($delays[$round - 1]) }
+    }
+    Measure-It 'twelve that can be judged' { $told = @($script:rows | Where-Object { -not $_.unclear }).Count; Need ($told -eq 12) "there are $told of them after $($script:rows.Count) tries"; "after $($script:rows.Count) tries" }
     if ($has_program) { Measure-It 'the program ends' { Stop-Product } }
   } finally {
+    Get-Process winime -ErrorAction Ignore | Stop-Process -Force
     Copy-Item $log_file "$Out/log.txt" -ErrorAction Ignore
-    Measure-It 'a keyboard layout at the end' { $null = Bring $script:elsewhere end; $null = Send-To $script:elsewhere us; 'selected' }
+    Measure-It 'the input sources after all that' {
+      $other = Compare-Sources $script:entered (Read-Sources "$Out/after.json")
+      if ($other) { Put-Back; Pause-For 5000; $other = Compare-Sources $script:entered (Read-Sources "$Out/after.json") }
+      Need (-not $other) ($other -join ' / ')
+      'the same as before'
+    }
+    Measure-It 'the source and the mode from the beginning' { Restore-Entry }
     Close-Other
     if ($script:caller) { $script:caller.StandardInput.WriteLine('quit') }
   }
   $script:rows | Group-Object way, was_loaded, at_once, layout, then -CaseSensitive | ForEach-Object { "$($_.Count) x $($_.Name)" }
   if ($has_program) {
-    $wrong = @($script:rows | Where-Object { -not $_.right })
+    $unclear = @($script:rows | Where-Object unclear).Count
+    $wrong = @($script:rows | Where-Object { -not $_.right -and -not $_.unclear })
     $script:failed += $wrong.Count
-    "WRONG in all: $($wrong.Count) of $($script:rows.Count); letters were lost in $(@($script:rows | Where-Object lost).Count)"
+    "WRONG in all: $($wrong.Count) of $($script:rows.Count - $unclear); letters were lost in $unclear more"
   }
 }
 
@@ -901,8 +927,10 @@ function Measure-Swallowed {
   $script:caller, $script:writer, $script:program, $script:rows, $script:document = $null, $null, '', @(), $null
   $script:folder = "$PWD\product"
   Measure-It 'the program that opens the others' { $script:program = Build-Caller; 'built' }
+  Keep-Entry
   Open-Other
   try {
+    Begin-Entry
     Measure-It 'the program starts' { "process $(Start-Product), $((Get-FileHash "$script:folder\winime.exe").Hash.ToLower())" }
     Measure-It 'another hook in front of it' { [Lab.Kept]::Begin(0x4b); 'installed after it' }
     foreach ($keeps in $false, $true) { Measure-It "K alone, $(if ($keeps) { 'kept' } else { 'let through' })" { Try-Alone $keeps } }
@@ -929,7 +957,7 @@ function Measure-Swallowed {
     if ([Lab.Kept]::Hooked -ne $null) { try { [Lab.Kept]::End() } catch { "$_" } }
     Get-Process winime -ErrorAction Ignore | Stop-Process -Force
     Copy-Item $log_file "$Out/log.txt" -ErrorAction Ignore
-    Measure-It 'a keyboard layout at the end' { $null = Bring $script:elsewhere end; $null = Send-To $script:elsewhere us; 'selected' }
+    Measure-It 'the source and the mode from the beginning' { Restore-Entry }
     Close-Other
     if ($script:caller) { $script:caller.StandardInput.WriteLine('quit') }
   }
