@@ -87,10 +87,50 @@ fn bit(code: i64) -> u8 {
     place.map_or(0, |place| (1_u32 << place) as u8)
 }
 
-/// Whether another program kept this key for itself when it went down, asked when it comes up: Windows then never called
-/// it held. How long it was down is not known, because Windows repeats it like a new press every time, so it is no tap.
-pub fn was_kept(key: Key, before: Held) -> bool {
-    matches!(key, Key::Modifier(code) if !before.has(code))
+/// A key that is held is repeated a quarter of a second after its press at the earliest, and a second after it at the latest.
+const NO_REPEAT_BEFORE: f64 = 0.2;
+const NO_REPEAT_AFTER: f64 = 1.1;
+
+#[derive(Clone, Copy, Debug)]
+struct Down {
+    at: f64,
+    /// It went down again without coming up, and Windows did not call it held: another program keeps it for itself.
+    is_kept: bool,
+}
+
+/// The two Ctrl keys, as long as they went down and were not seen to come up. Windows says of every key what is held, but
+/// not of one that a program after this one keeps for itself: that one is repeated like a new press every time, and the
+/// program may stop keeping it halfway. No repeat may begin a tap, or what came before it would be forgotten.
+#[derive(Debug, Default)]
+pub struct CtrlKeys {
+    down: [Option<Down>; 2],
+}
+
+impl CtrlKeys {
+    /// Whether this can belong to a tap. If not, nothing that has begun can either.
+    pub fn allow(&mut self, key: Key, is_down: bool, before: Held, at: f64) -> bool {
+        // One that was not repeated for so long was let go where the hook does not see it.
+        self.down = self.down.map(|down| down.filter(|down| at - down.at <= NO_REPEAT_AFTER));
+        let (side, code) = match key {
+            Key::Modifier(LEFT_CTRL) => (0, LEFT_CTRL),
+            Key::Modifier(RIGHT_CTRL) => (1, RIGHT_CTRL),
+            _ => return true,
+        };
+        let is_held = before.has(code);
+        let known = self.down[side].take();
+        if !is_down {
+            // Kept to the end: how long it was down is not known.
+            return is_held;
+        }
+        self.down[side] = if is_held { known } else { Some(Down { at, is_kept: known.is_some() }) };
+        let is_repeat = known.is_some_and(|down| !is_held || at - down.at < NO_REPEAT_BEFORE);
+        !is_repeat && self.down[1 - side].is_none()
+    }
+
+    /// Keys went by unseen. One that another program keeps is not let go because of that.
+    pub fn missed(&mut self) {
+        self.down = self.down.map(|down| down.filter(|down| down.is_kept));
+    }
 }
 
 /// The event the core gets, and `before` is what was held before this key. It comes from Windows with every key, so

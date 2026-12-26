@@ -1,5 +1,6 @@
 mod common;
 
+use std::ops::Range;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use cmdime_core::gesture::{EventKind, flags, modifier_key};
@@ -98,17 +99,19 @@ fn requests(play: impl FnOnce(&mut Program)) -> usize {
 
 #[test]
 fn what_is_no_tap_does_nothing() {
-    let held = |seconds: f64| {
+    let held = |ctrl: u16, seconds: f64| {
         move |program: &mut Program| {
-            program.press(RIGHT_CTRL).wait(0.5);
+            program.press(ctrl).wait(0.5);
             for _ in 0..(((seconds - 0.5) / 0.033) as usize) {
-                program.press(RIGHT_CTRL).wait(0.033);
+                program.press(ctrl).wait(0.033);
             }
-            program.release(RIGHT_CTRL);
+            program.release(ctrl);
         }
     };
-    assert_eq!(requests(held(3.0)), 0, "held for three seconds, repeats and all");
-    assert_eq!(requests(held(0.7)), 1, "held for a moment");
+    for ctrl in [LEFT_CTRL, RIGHT_CTRL] {
+        assert_eq!(requests(held(ctrl, 3.0)), 0, "{ctrl:x} held for three seconds, repeats and all");
+        assert_eq!(requests(held(ctrl, 0.7)), 1, "{ctrl:x} held for a moment");
+    }
     let chord = |program: &mut Program| {
         program.press(RIGHT_CTRL).wait(0.1).press(LETTER).wait(0.05).release(LETTER);
         program.press(RIGHT_CTRL).wait(0.05).release(RIGHT_CTRL);
@@ -197,28 +200,209 @@ fn a_release_that_nobody_saw_costs_no_tap() {
 #[test]
 fn a_ctrl_key_that_another_program_keeps_for_itself_is_never_tapped() {
     // That program comes after this one, so the key is seen here, and Windows never calls it held.
-    let kept = |repeats: usize, gap: bool| {
+    let kept = |ctrl: u16, repeats: usize, gap: bool| {
         move |program: &mut Program| {
-            program.press(RIGHT_CTRL).wait(0.06).hold(&[]);
+            program.press(ctrl).wait(0.06).hold(&[]);
             for repeat in 0..repeats {
                 if gap && repeat == repeats / 2 {
                     program.wait(0.25).send(Input::Missed);
                 }
-                program.wait(0.033).press(RIGHT_CTRL).hold(&[]);
+                program.wait(0.033).press(ctrl).hold(&[]);
             }
-            program.release(RIGHT_CTRL);
+            program.release(ctrl);
         }
     };
-    for repeats in [0, 1, 20, 90] {
-        for gap in [false, true] {
-            assert_eq!(requests(kept(repeats, gap)), 0, "{repeats} repeats, and the hook thread stood still: {gap}");
+    for ctrl in [LEFT_CTRL, RIGHT_CTRL] {
+        for repeats in [0, 1, 20, 90] {
+            for gap in [false, true] {
+                let asked = requests(kept(ctrl, repeats, gap));
+                assert_eq!(asked, 0, "{ctrl:x}, {repeats} repeats, and the hook thread stood still: {gap}");
+            }
+        }
+        let then_not = |program: &mut Program| {
+            kept(ctrl, 20, true)(program);
+            program.wait(0.1).tap(ctrl);
+        };
+        assert_eq!(requests(then_not), 1, "the next one is not kept");
+    }
+}
+
+/// Ctrl goes down, is repeated ten times, and is let go: twelve events. A program that comes after this one keeps those of
+/// `kept`. The hook thread stands still before the event `gap`, and `missed` events go by.
+fn long_hold(
+    ctrl: u16,
+    (delay, every): (f64, f64),
+    kept: Range<usize>,
+    gap: Option<usize>,
+    missed: usize,
+    click: bool,
+) -> Program {
+    const EVENTS: usize = 12;
+    let mut program = Program::new();
+    let (mut at, mut is_held) = (1.0, false);
+    for event in 0..EVENTS {
+        let pause = [0.0, delay].get(event).copied().unwrap_or(every);
+        program.wait(pause);
+        at += pause;
+        if click && event == kept.end {
+            program.send(Input::Seen { seen: Seen::Click, happened_at: at });
+            program.bring(EDITOR);
+        }
+        if gap == Some(event) {
+            program.send(Input::Missed);
+        }
+        let is_down = event + 1 < EVENTS;
+        let is_kept = is_down && kept.contains(&event);
+        let seen = program.happens(ctrl, is_down);
+        if is_kept && !is_held {
+            program.hold(&[]);
+        }
+        is_held = is_down && (is_held || !is_kept);
+        if !gap.is_some_and(|gap| (gap - missed..gap).contains(&event)) {
+            program.send(Input::Seen { seen, happened_at: at });
         }
     }
-    let then_not = |program: &mut Program| {
-        kept(20, true)(program);
-        program.wait(0.1).tap(RIGHT_CTRL);
-    };
-    assert_eq!(requests(then_not), 1, "the next one is not kept");
+    program.wait(0.1);
+    program
+}
+
+/// What was asked for by now, and by a tap of this key after it.
+fn asked_and_next(program: &mut Program, ctrl: u16) -> (usize, usize) {
+    let first = program.asked().len();
+    (first, program.tap(ctrl).wait(0.1).asked().len() - first)
+}
+
+#[test]
+fn a_long_hold_is_no_tap_whoever_keeps_part_of_it_and_whatever_was_missed() {
+    let kept = [0, 1, 5].into_iter().flat_map(|from| (from..12).map(move |to| from..to));
+    for (kept, ctrl) in kept.flat_map(|kept| [(kept.clone(), LEFT_CTRL), (kept, RIGHT_CTRL)]) {
+        // As Windows repeats by default, and as slowly as it can be told to.
+        for pace in [(0.5, 0.033), (1.0, 0.5)] {
+            for click in [false, true] {
+                let mut program = long_hold(ctrl, pace, kept.clone(), None, 0, click);
+                assert_eq!(asked_and_next(&mut program, ctrl), (0, 1), "{ctrl:x}, kept {kept:?}, {pace:?}, {click}");
+            }
+            for (gap, missed) in (1..12_usize).flat_map(|gap| (0..=gap).map(move |missed| (gap, missed))) {
+                // It is only known to be kept when two presses came before the gap, and to be held when the next one comes
+                // soon. Else what is seen is the same as after a release that went by unseen, and then a tap has to count.
+                let is_known = gap - missed >= 2 && (missed + 1) as f64 * pace.1 <= 1.1;
+                if kept == (0..10) && gap == 10 && !is_known {
+                    continue;
+                }
+                let mut program = long_hold(ctrl, pace, kept.clone(), Some(gap), missed, true);
+                let case = (ctrl, &kept, pace, gap, missed);
+                assert_eq!(asked_and_next(&mut program, ctrl), (0, 1), "{case:x?}");
+            }
+        }
+    }
+}
+
+#[test]
+fn a_key_in_between_does_not_make_a_repeat_a_new_press() {
+    for (ctrl, other_ctrl) in [(LEFT_CTRL, RIGHT_CTRL), (RIGHT_CTRL, LEFT_CTRL)] {
+        for other in [None, Some(LEFT_SHIFT), Some(RIGHT_ALT), Some(LETTER), Some(other_ctrl)] {
+            for (held_for, pause) in [(0.13, 0.05), (0.13, 0.32), (0.13, 0.9), (0.7, 0.32)] {
+                for (click, missed) in [(false, false), (true, false), (false, true), (true, true)] {
+                    for kept in [true, false] {
+                        let mut program = Program::new();
+                        // Kept twice by the program behind this one, which lets it through after the other key.
+                        for wait in [0.5, 0.05] {
+                            program.press(ctrl);
+                            if kept {
+                                program.hold(&[]);
+                            }
+                            program.wait(wait);
+                        }
+                        if let Some(other) = other {
+                            program.press(other).wait(held_for).release(other);
+                        }
+                        program.wait(pause);
+                        if click {
+                            let now = 1.55 + pause + other.map_or(0.0, |_| held_for);
+                            program.send(Input::Seen { seen: Seen::Click, happened_at: now });
+                            program.bring(EDITOR);
+                        }
+                        if missed {
+                            program.send(Input::Missed);
+                        }
+                        program.press(ctrl).wait(0.07).release(ctrl).wait(0.1);
+                        // Held for 0.67 seconds and nothing else.
+                        let is_tap = !kept && !click && !missed && other.is_none() && pause == 0.05;
+                        let case = (ctrl, other, held_for, pause, click, missed, kept);
+                        assert_eq!(asked_and_next(&mut program, ctrl), (is_tap.into(), 1), "{case:x?}");
+                    }
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn a_ctrl_key_with_another_modifier_that_is_kept_is_no_tap() {
+    for ctrl in [LEFT_CTRL, RIGHT_CTRL] {
+        let mut before = Program::new();
+        before.press(LEFT_SHIFT).hold(&[]);
+        before.wait(0.05).press(ctrl).wait(0.05).release(LEFT_SHIFT).wait(0.05).release(ctrl).wait(0.1);
+        assert_eq!(asked_and_next(&mut before, ctrl), (0, 1), "{ctrl:x}, Shift from before");
+        let mut within = Program::new();
+        within.press(ctrl).wait(0.05).press(LEFT_SHIFT).hold(&[ctrl]);
+        within.wait(0.05).release(LEFT_SHIFT).wait(0.05).release(ctrl).wait(0.1);
+        assert_eq!(asked_and_next(&mut within, ctrl), (0, 1), "{ctrl:x}, Shift in between");
+    }
+}
+
+#[test]
+fn other_keys_do_not_keep_a_ctrl_key_down_that_was_let_go_unseen() {
+    for (ctrl, other_ctrl) in [(LEFT_CTRL, RIGHT_CTRL), (RIGHT_CTRL, LEFT_CTRL)] {
+        for (presses, missed) in [(1, false), (1, true), (2, false), (2, true)] {
+            for letters in [0, 3, 20] {
+                for next in [ctrl, other_ctrl] {
+                    let mut program = Program::new();
+                    for _ in 0..presses {
+                        program.press(ctrl).hold(&[]);
+                        program.wait(0.5);
+                    }
+                    if missed {
+                        program.send(Input::Missed);
+                    }
+                    for _ in 0..letters {
+                        program.tap(LETTER).wait(0.44);
+                    }
+                    program.wait(if letters == 0 { 0.7 } else { 0.0 });
+                    for count in 1..=4 {
+                        program.tap(next).wait(0.44);
+                        let case = (ctrl, presses, missed, letters, next);
+                        assert_eq!(program.asked().len(), count, "{case:x?}");
+                    }
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn a_release_where_the_hook_sees_nothing_costs_no_later_tap() {
+    for (ctrl, other_ctrl) in [(LEFT_CTRL, RIGHT_CTRL), (RIGHT_CTRL, LEFT_CTRL)] {
+        for next in [ctrl, other_ctrl] {
+            for (away, expected) in [(0.3, 0), (1.0, 0), (1.2, 1), (60.0, 1)] {
+                let mut program = Program::new();
+                program.press(ctrl).wait(away).hold(&[]);
+                // Down for all it knows, as long as the key could still be repeated.
+                program.tap(next).wait(1.2);
+                assert_eq!(program.asked().len(), expected, "{ctrl:x}, {next:x} after {away} s");
+                assert_eq!(
+                    program.tap(ctrl).wait(0.1).asked().len(),
+                    expected + 1,
+                    "{ctrl:x}, {next:x} after {away} s"
+                );
+            }
+            // The thread says so when it stood still, and then the next tap counts at once.
+            let mut program = Program::new();
+            program.press(ctrl).wait(0.3).hold(&[]);
+            program.send(Input::Missed).tap(next).wait(0.1);
+            assert_eq!(program.asked().len(), 1, "{ctrl:x}, {next:x}");
+        }
+    }
 }
 
 #[test]

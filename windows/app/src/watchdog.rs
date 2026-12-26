@@ -25,9 +25,11 @@ impl Watchdog {
 
     /// Whether the hook has to be installed again. One that still sees keys never has.
     pub fn look(&mut self, now: f64, hook: u64, observer: u64) -> bool {
-        let sees_keys = std::mem::replace(&mut self.hook, hook) != hook;
+        if std::mem::replace(&mut self.hook, hook) != hook {
+            self.missing_since = None;
+        }
         let is_excused = observer <= self.excused && self.missing_since.is_none();
-        if sees_keys || observer <= hook + SAME || is_excused {
+        if observer <= hook + SAME || is_excused {
             self.missing_since = None;
             return false;
         }

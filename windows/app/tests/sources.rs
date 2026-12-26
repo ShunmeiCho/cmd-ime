@@ -284,6 +284,43 @@ fn keys_for_a_window_with_more_rights_are_not_missed() {
 }
 
 #[test]
+fn a_key_that_is_missed_is_found_within_two_seconds_whenever_a_window_with_more_rights_comes() {
+    // The hook sees its last key, one goes by, and then that window comes, is typed in or not, and leaves. The interface
+    // looks every 250 ms, and before and after another window comes in front.
+    let found_at = |hook: u64, missed: Option<u64>, comes: u64, leaves: u64, typing: bool| {
+        let mut watchdog = Watchdog::default();
+        let mut looks: Vec<u64> = (40..240).map(|look| look * 250).chain([comes, leaves]).collect();
+        looks.sort_unstable();
+        looks.into_iter().find(|now| {
+            let hook = if *now < hook { 9_000 } else { hook };
+            let missed = missed.filter(|missed| missed <= now).unwrap_or(0);
+            let above = if typing && *now > comes + 100 { leaves.min(*now) - 10 } else { 0 };
+            if comes < *now && *now <= leaves {
+                watchdog.excuse(*now);
+            }
+            watchdog.look(*now as f64 / 1e3, hook, hook.max(missed).max(above))
+        })
+    };
+    for hook in (10_001..10_251).step_by(15) {
+        for (comes, stays) in (1..1_300).step_by(33).flat_map(|comes| [(comes, 30), (comes, 480), (comes, 30_000)]) {
+            for typing in [false, true] {
+                for apart in [201, 208, 260, 700, 1_500] {
+                    let (missed, comes) = (hook + apart, hook + apart + comes);
+                    let after = found_at(hook, Some(missed), comes, comes + stays, typing).map(|at| at - missed);
+                    let case = (hook, missed, comes, stays, typing);
+                    assert!(after.is_some_and(|after| after <= 2_000), "{after:?}: {case:?}");
+                }
+                assert_eq!(
+                    found_at(hook, None, hook + comes, hook + comes + stays, typing),
+                    None,
+                    "nothing was missed"
+                );
+            }
+        }
+    }
+}
+
+#[test]
 fn a_window_with_more_rights_does_not_excuse_what_was_missed_before_it_came() {
     let mut watchdog = Watchdog::default();
     assert!(!watchdog.look(10.0, 9_000, 9_000));
