@@ -904,7 +904,6 @@ jobs:
     continue-on-error: true
     timeout-minutes: 120
     env:
-      FOLDER: product-readings
       ROUNDS: ${{ inputs.what == 'product' && 10 || 2 }}
 
     steps:
@@ -921,13 +920,6 @@ jobs:
       - *editor
       - *terminal
       - *sources
-
-      - name: Which editor and which terminal were installed
-        run: |
-          mkdir product-readings
-          $files = "$env:ProgramFiles/Microsoft VS Code/Code.exe", 'programs/Microsoft/WindowsApps/WindowsTerminal.exe', 'lab.exe', 'product/winime.exe', 'product/winimectl.exe'
-          $files | ForEach-Object { [ordered]@{ file = Split-Path $_ -Leaf; version = (Get-Item $_).VersionInfo.FileVersion; sha256 = (Get-FileHash $_).Hash.ToLower() } } |
-            ConvertTo-Json | Tee-Object product-readings/versions.json
 
       - name: Try it in every program
         timeout-minutes: 110

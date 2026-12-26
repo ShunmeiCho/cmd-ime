@@ -112,19 +112,43 @@ fn a_badge_names_the_language() {
 }
 
 #[test]
-fn a_hook_that_sees_nothing_while_keys_arrive_is_dead() {
+fn a_hook_that_misses_keys_is_dead() {
     let mut watchdog = Watchdog::default();
-    // The time, what the hook and the other observer have counted, and whether that is by design.
-    let mut look = |now: f64, hook: u64, observer: u64, is_blind: bool| watchdog.look(now, hook, observer, is_blind);
-    assert!(!look(0.0, 5, 5, false));
-    assert!(!look(0.25, 5, 7, false), "the hook may be a moment behind");
-    assert!(!look(1.0, 7, 7, false), "it has caught up");
-    assert!(!look(60.0, 7, 7, false), "nobody types");
-    assert!(!look(61.0, 7, 9, false));
-    assert!(!look(61.9, 7, 12, false));
-    assert!(look(62.1, 7, 12, false));
-    assert!(!look(62.3, 7, 12, false), "said once");
-    assert!(!look(63.0, 7, 20, true));
-    assert!(!look(65.0, 7, 30, true), "a window with more rights is in front");
-    assert!(!look(65.5, 7, 30, false));
+    // The time in seconds, when each of the two last saw a key in milliseconds, and whether a window with more rights
+    // is in front.
+    let mut look = |now, hook, observer, is_blind| watchdog.look(now, hook, observer, is_blind);
+    assert!(!look(0.0, 0, None, false));
+    assert!(!look(5.2, 5_000, Some(4_920), false), "the other one has yet to hear of the last key");
+    assert!(!look(5.4, 5_000, Some(5_016), false), "now it has: the same key");
+    assert!(!look(60.0, 5_000, Some(5_016), false), "and nobody typed since");
+    assert!(!look(61.1, 5_000, Some(61_000), false), "the hook may be a moment behind");
+    assert!(!look(61.4, 61_300, Some(61_000), false), "it has caught up");
+    assert!(!look(90.1, 61_300, Some(90_000), false));
+    assert!(!look(91.0, 61_300, Some(90_500), false));
+    assert!(look(91.2, 61_300, Some(90_500), false));
+    assert!(!look(99.0, 61_300, Some(90_500), false), "said once");
+    assert!(!look(100.1, 61_300, Some(100_000), false));
+    assert!(look(101.2, 61_300, Some(100_000), false), "and again when it misses more");
+}
+
+#[test]
+fn keys_for_a_window_with_more_rights_are_not_missed() {
+    let mut watchdog = Watchdog::default();
+    let mut look = |now, observer, is_blind| watchdog.look(now, 1_000, Some(observer), is_blind);
+    assert!(!look(10.1, 10_000, true));
+    assert!(!look(12.0, 11_900, true));
+    assert!(!look(12.2, 11_900, false));
+    assert!(!look(14.0, 11_900, false), "it was typed before that window left");
+    assert!(!look(15.1, 15_000, false));
+    assert!(look(16.2, 15_000, false));
+}
+
+#[test]
+fn the_time_of_windows_starts_anew_after_49_days() {
+    let mut watchdog = Watchdog::default();
+    let mut look = |now, hook, observer| watchdog.look(now, hook, Some(observer), false);
+    assert!(!look(0.0, u32::MAX - 20, 10));
+    assert!(!look(1.1, u32::MAX - 20, 10), "31 ms later");
+    assert!(!look(2.0, u32::MAX - 20, 1_000));
+    assert!(look(3.1, u32::MAX - 20, 1_000));
 }

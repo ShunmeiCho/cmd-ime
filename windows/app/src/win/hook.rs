@@ -24,6 +24,7 @@ use crate::worker::Input;
 pub static QUEUE: Queue = Queue::new();
 /// The keys the callback was called for.
 static KEYS: AtomicU64 = AtomicU64::new(0);
+static SEEN_AT: AtomicU32 = AtomicU32::new(0);
 static TIMES: Times = Times::new();
 /// The event that wakes the worker, as a number; a callback gets nothing handed to it.
 static WAKE: AtomicIsize = AtomicIsize::new(0);
@@ -41,8 +42,18 @@ const AGAIN: u32 = WM_APP + 1;
 /// A callback that took longer may have cost the hook, whatever the limit of this machine is.
 const SLOW: u64 = 200_000;
 
+/// When the callback was last called, or the hook installed, by the tick count.
+pub fn last_seen() -> u32 {
+    SEEN_AT.load(Ordering::Relaxed)
+}
+
 pub fn keys_seen() -> u64 {
     KEYS.load(Ordering::Relaxed)
+}
+
+fn seen_now() {
+    // SAFETY: takes and returns numbers.
+    SEEN_AT.store(unsafe { GetTickCount() }, Ordering::Relaxed);
 }
 
 /// How long the last thousand callbacks took, in microseconds.
@@ -90,11 +101,13 @@ pub fn status() -> String {
     )
 }
 
-/// Asks for the keyboard hook to be installed again.
-pub fn install_again() {
-    if !IS_ASKED.swap(true, Ordering::Relaxed) {
+/// Asks for the keyboard hook to be installed again. False when that has been asked for already.
+pub fn install_again() -> bool {
+    let is_new = !IS_ASKED.swap(true, Ordering::Relaxed);
+    if is_new {
         post(AGAIN);
     }
+    is_new
 }
 
 /// Keys may have gone by unseen, so what is known about Ctrl may be wrong.
@@ -139,6 +152,7 @@ unsafe extern "system" fn on_key(code: i32, what: WPARAM, about: LPARAM) -> LRES
         let is_down = !event.flags.contains(LLKHF_UP);
         note(Seen::Key { key, is_down }, event.time);
         KEYS.fetch_add(1, Ordering::Relaxed);
+        seen_now();
         if let Key::Modifier(code @ (LEFT_CTRL | RIGHT_CTRL)) = key {
             let before = CTRL.load(Ordering::Relaxed);
             let after = if is_down { before | bit(code) } else { before & !bit(code) };
@@ -199,6 +213,7 @@ fn run(to_worker: &ToWorker, tell: &impl Fn(Option<String>), ready: &Sender<()>)
         match set(WH_KEYBOARD_LL, Some(on_key)) {
             Ok(hook) => {
                 *keyboard = Some(hook);
+                seen_now();
                 failures = 0;
                 INSTALLED.fetch_add(1, Ordering::Relaxed);
                 tell(None);

@@ -19,7 +19,7 @@ use windows::Win32::UI::Accessibility::{HWINEVENTHOOK, SetWinEventHook};
 use windows::Win32::UI::Input::{RAWINPUTDEVICE, RIDEV_INPUTSINK, RegisterRawInputDevices};
 use windows::Win32::UI::Shell::ShellExecuteW;
 use windows::Win32::UI::WindowsAndMessaging::{
-    CreateWindowExW, DefWindowProcW, DispatchMessageW, EVENT_SYSTEM_FOREGROUND, GetMessageW, MSG,
+    CreateWindowExW, DefWindowProcW, DispatchMessageW, EVENT_SYSTEM_FOREGROUND, GetMessageTime, GetMessageW, MSG,
     PBT_APMRESUMEAUTOMATIC, PostMessageW, PostQuitMessage, RegisterClassW, RegisterWindowMessageW, SW_SHOWNORMAL,
     SetTimer, TranslateMessage, WINDOW_EX_STYLE, WINEVENT_OUTOFCONTEXT, WM_APP, WM_CLOSE, WM_CONTEXTMENU, WM_DESTROY,
     WM_INPUT, WM_POWERBROADCAST, WM_TIMER, WM_USER, WM_WTSSESSION_CHANGE, WNDCLASSW, WS_POPUP,
@@ -79,8 +79,8 @@ struct Interface {
     file: Option<Result<Vec<u8>, String>>,
     looks: u64,
     watchdog: Watchdog,
-    /// Movements of keys that Windows reported without the hook.
-    raw_keys: u64,
+    /// When Windows last reported a key without the hook, by the tick count.
+    raw_key: Option<u32>,
     front: Option<Window>,
     /// A window with more rights is in front. Its keys are not for this program.
     is_blind: bool,
@@ -135,7 +135,7 @@ pub fn run() -> windows::core::Result<()> {
         file: None,
         looks: 0,
         watchdog: Watchdog::default(),
-        raw_keys: 0,
+        raw_key: None,
         front: None,
         is_blind: false,
         // SAFETY: the name is a constant.
@@ -244,13 +244,9 @@ impl Interface {
                 self.list();
             }
         }
-        if self.watchdog.look(seconds(), hook::keys_seen(), self.raw_keys, self.is_blind) {
-            files::log(&format!(
-                "the hook saw nothing for a second: {} keys, others saw {}",
-                hook::keys_seen(),
-                self.raw_keys
-            ));
-            hook::install_again();
+        let is_lost = self.watchdog.look(seconds(), hook::last_seen(), self.raw_key, self.is_blind);
+        if is_lost && hook::install_again() {
+            files::log("the hook has missed keys for a second");
         }
         self.show_in_tray();
         self.tray.keep();
@@ -305,7 +301,9 @@ unsafe extern "system" fn on_message(window: HWND, message: u32, what: WPARAM, a
         NEWS => with(Interface::take_news),
         WM_TIMER => with(Interface::look),
         WM_INPUT => {
-            with(|interface| interface.raw_keys += 1);
+            // SAFETY: takes nothing and returns a number.
+            let time = unsafe { GetMessageTime() } as u32;
+            with(|interface| interface.raw_key = Some(time));
             // SAFETY: the parameters go on as they came. Windows frees the event there.
             return unsafe { DefWindowProcW(window, message, what, about) };
         }

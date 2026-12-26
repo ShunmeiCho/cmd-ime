@@ -18,7 +18,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
 use windows::core::PCWSTR;
 
 use super::indicator::font;
-use super::wide;
+use super::{files, wide};
 
 /// What a click on the icon sends to the window that owns it.
 pub const CLICKED: u32 = windows::Win32::UI::WindowsAndMessaging::WM_APP + 1;
@@ -31,11 +31,13 @@ pub struct Tray {
     shown: (String, String),
     icon: HICON,
     is_there: bool,
+    /// The log has it that the taskbar takes no icon.
+    is_refused: bool,
 }
 
 impl Tray {
     pub fn new(window: HWND) -> Tray {
-        Tray { window, shown: Default::default(), icon: HICON::default(), is_there: false }
+        Tray { window, shown: Default::default(), icon: HICON::default(), is_there: false, is_refused: false }
     }
 
     /// Changes the icon when there is something to change.
@@ -57,6 +59,14 @@ impl Tray {
     /// Puts the icon there, also again after the taskbar has started anew.
     pub fn add(&mut self) {
         self.is_there = self.tell(NIM_ADD) && self.tell(NIM_SETVERSION);
+        if self.is_refused == self.is_there {
+            self.is_refused = !self.is_there;
+            files::log(if self.is_there {
+                "the taskbar has the icon now"
+            } else {
+                "the taskbar does not take the icon"
+            });
+        }
     }
 
     /// Tries again when there was no taskbar to take the icon.

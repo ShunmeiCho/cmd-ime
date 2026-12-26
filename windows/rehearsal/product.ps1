@@ -29,6 +29,11 @@ namespace Lab {
     [DllImport("kernel32.dll")] static extern int SuspendThread(IntPtr thread);
     [DllImport("kernel32.dll")] static extern int ResumeThread(IntPtr thread);
     [DllImport("kernel32.dll")] static extern bool CloseHandle(IntPtr handle);
+    [DllImport("kernel32.dll")] static extern IntPtr OpenProcess(uint access, bool inherit, int process);
+    [DllImport("advapi32.dll")] static extern bool OpenProcessToken(IntPtr process, uint access, out IntPtr token);
+    [DllImport("advapi32.dll")] static extern bool GetTokenInformation(IntPtr token, int what, IntPtr into, int room, out int length);
+    [DllImport("advapi32.dll")] static extern IntPtr GetSidSubAuthorityCount(IntPtr sid);
+    [DllImport("advapi32.dll")] static extern IntPtr GetSidSubAuthority(IntPtr sid, uint which);
     [StructLayout(LayoutKind.Sequential)] struct Area { public int Left, Top, Right, Bottom; }
 
     public static double[] Sent;
@@ -93,6 +98,21 @@ namespace Lab {
       Area area;
       return GetWindowRect(GetForegroundWindow(), out area) ? new[] { area.Left, area.Top, area.Right, area.Bottom } : null;
     }
+    // The integrity level: 0x2000 is medium, 0x3000 is high.
+    public static int LevelOf(int number) {
+      IntPtr token;
+      int length;
+      var process = OpenProcess(0x1000, false, number);
+      var room = Marshal.AllocHGlobal(256);
+      try {
+        if (!OpenProcessToken(process, 8, out token)) throw new Exception("the rights of a process cannot be read");
+        bool known = GetTokenInformation(token, 25, room, 256, out length);
+        CloseHandle(token);
+        if (!known) throw new Exception("the level of a process cannot be read");
+        var sid = Marshal.ReadIntPtr(room);
+        return Marshal.ReadInt32(GetSidSubAuthority(sid, (uint)Marshal.ReadByte(GetSidSubAuthorityCount(sid)) - 1));
+      } finally { Marshal.FreeHGlobal(room); CloseHandle(process); }
+    }
     public static long DefaultLayout() {
       IntPtr layout;
       return SystemParametersInfoW(0x59, 0, out layout, 0) ? layout.ToInt64() & 0xffffffff : 0;
@@ -114,6 +134,10 @@ function Save-Picture($file) {
     $picture.Save($file)
   } finally { $canvas.Dispose(); $picture.Dispose() }
 }
+
+# A taskbar that is elevated takes no icon from a program that is not. On the cloud desktop it is, so there the program is
+# elevated for once, and only to look at the icon.
+$script:has_icon = $false
 
 # The shell puts the icon of a new program out of sight. This does what the switch for it in the settings does.
 function Show-Icon {
@@ -169,8 +193,9 @@ function Start-Medium($program, $words) {
   if ($number -notlike '0x*') { throw "it did not start: $number" }
   [int] $number
 }
-function Start-Product {
-  $number = Start-Medium "$PWD\product\winime.exe" ''
+function Start-Product($elevated) {
+  $file = "$PWD\product\winime.exe"
+  $number = if ($elevated) { (Start-Process $file -PassThru).Id } else { Start-Medium $file '' }
   for ($n = 0; $n -lt 40; $n++) {
     if ([Lab.Product]::Main() -ne [IntPtr]::Zero -and (Ask-Program status).text -like '*hook: installed*') { return $number }
     Pause-For 250
@@ -185,6 +210,21 @@ function Stop-Product {
   if (-not $process.WaitForExit(5000)) { $process.Kill(); throw 'it did not end when it was asked to' }
   Need ($process.ExitCode -eq 0) "it ended with exit code $($process.ExitCode)"
   'ended with exit code 0'
+}
+
+# Which Windows, and which programs with their versions and checksums.
+function Save-Versions($file) {
+  $about = Get-ItemProperty 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion'
+  $edge = (Get-ItemProperty 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\App Paths\msedge.exe').'(default)'.Trim('"')
+  $files = "$env:windir\System32\notepad.exe", $edge, "$env:ProgramFiles\Microsoft VS Code\Code.exe",
+    "$env:LOCALAPPDATA\Microsoft\WindowsApps\WindowsTerminal.exe", $Lab, "$PWD\product\winime.exe", "$PWD\product\winimectl.exe"
+  $versions = [ordered]@{
+    windows = "$($about.ProductName) $($about.DisplayVersion), build $($about.CurrentBuild).$($about.UBR)"
+    each_window_has_its_own_source = [Lab.Gaps]::EachWindow()
+    programs = @($files | ForEach-Object { [ordered]@{ file = Split-Path $_ -Leaf; version = (Get-Item $_).VersionInfo.FileVersion; sha256 = (Get-FileHash $_).Hash.ToLower() } })
+  }
+  $versions | ConvertTo-Json -Depth 4 | Set-Content $file -Encoding utf8
+  "$($versions.windows); $(($versions.programs | ForEach-Object { "$($_.file) $($_.version) $($_.sha256.Substring(0, 8))" }) -join ', ')"
 }
 
 # What must be the same before and after: the input sources, the one a new program begins with, the one of the window in
@@ -291,14 +331,15 @@ function Try-Look($app, $way) {
   [Lab.Product]::WatchIndicator(700)
   $shown = @([Lab.Product]::Said)
   Save-Picture "$PWD/$Out/$($app.name)-$($what -replace ' ', '-')-$to.png"
-  for ($n = 0; $n -lt 8; $n++) { $icon = Read-Icon; if ($icon -like "$($names_of[$to])*") { break }; Pause-For 125 }
+  $icon = $null
+  for ($n = 0; $script:has_icon -and $n -lt 8; $n++) { $icon = Read-Icon; if ($icon -ceq $names_of[$to]) { break }; Pause-For 125 }
   $now = (Ask-Program current).text
   Need-Front $app 'after the looks'
   $typed = Type-Into $app (Read-App $app) $false $true
   $wrong = @(
     if ($typed -ne $(if ($to -eq 'us') { 'English' } else { 'Chinese' })) { 'the text' }
     if ("$shown" -cne $(if ($what -eq 'Win and Space') { '' } else { $names_of[$to] })) { 'the indicator' }
-    if ($icon -cne $names_of[$to]) { 'the icon' }
+    if ($script:has_icon -and $icon -cne $names_of[$to]) { 'the icon' }
     if ($now -notlike "*  $($names_of[$to])  *") { 'the command current' }
   )
   $right = $wrong.Count -eq 0
@@ -307,7 +348,7 @@ function Try-Look($app, $way) {
     cell = $script:cell; step = 'result'; program = $app.name; way = $way; from = (Other-Than $to); typed = $typed; right = $right; wrong = $wrong
     shown = $shown; shown_ms = @([Lab.Product]::SaidAt); icon = $icon; said = $said.text; now = $now
   })
-  "$(if ($right) { 'right' } else { "WRONG: $($wrong -join ', ')" }): typed $typed; indicator '$($shown -join "', '")', icon '$icon', current '$now'"
+  "$(if ($right) { 'right' } else { "WRONG: $($wrong -join ', ')" }): typed $typed; indicator '$($shown -join "', '")', $(if ($script:has_icon) { "icon '$icon', " })current '$now'"
 }
 
 # The keys as somebody finds them who comes to the document: what a letter gives now.
@@ -344,6 +385,22 @@ function With-Settings($change, $try) {
   } finally {
     [IO.File]::WriteAllText($settings_file, $kept)
     Pause-For 3000
+  }
+}
+
+$refused = [ordered]@{
+  'right Shift' = @{ kind = 'oneShotModifier'; gesture = 'tap'; keyCode = 60; keyName = 'right-shift'; modifiers = @() }
+  'left Win' = @{ kind = 'oneShotModifier'; gesture = 'tap'; keyCode = 55; keyName = 'left-command'; modifiers = @() }
+  'control+space' = @{ kind = 'keyPress'; keyCode = 49; keyName = 'space'; modifiers = @('control') }
+}
+function Try-Refused($key) {
+  With-Settings { param($file) $file.bindings[0].trigger = [pscustomobject] $refused[$key] } {
+    $line = (Ask-Program status).text -split '\r?\n' | Where-Object { $_ -like "*binding 1 ($key)*" }
+    Need $line 'it says nothing of it'
+    Tap-Once right
+    Tap-In-Vain left
+    Need (-not $script:has_icon -or (Read-Icon) -match '\n') 'the icon does not say that something is off'
+    "$line; the other key works"
   }
 }
 
@@ -441,7 +498,7 @@ function Try-Slow($delay, $leaves) {
     $wanted, $from = if ($leaves) { @(), @() } elseif ($delay -eq 0) { @($old, ''), @(2000) } elseif ($delay -lt 2000) { @($new, ''), @($delay) } else { @($old, $new, ''), @(2000, $delay) }
     Need (($said -join '|') -ceq ($wanted -join '|')) "had $had, the indicator said: $seen"
     for ($n = 0; $n -lt $from.Count; $n++) { Need ($at[$n] -ge $from[$n] - 100 -and $at[$n] -le $from[$n] + 400) "had $had, the indicator said: $seen" }
-    if ($leaves) { "had $had, nothing was shown; icon '$(Read-Icon)'" } else { "had $had, the indicator said: $seen" }
+    if ($leaves) { "had $had, nothing was shown$(if ($script:has_icon) { "; icon '$(Read-Icon)'" })" } else { "had $had, the indicator said: $seen" }
   } finally {
     Get-Process -Id $number -ErrorAction Ignore | Stop-Process -Force
   }
@@ -456,6 +513,7 @@ function Measure-Product {
   $script:caller, $script:program, $script:rows, $script:document, $script:proved = $null, '', @(), $null, $null
   $hosts = 'lab', 'notepad', 'chromium', 'vscode', 'terminal'
   $seldom = if ($Rounds -ge 5) { 3 } else { 1 }
+  Measure-It 'the programs' { Save-Versions "$Out/versions.json" }
   Measure-It 'the program that opens the others' { $script:program = Build-Caller; 'built' }
   $script:snapshot = Take-Snapshot "$Out/before.json"
   Open-Other
@@ -483,7 +541,13 @@ function Measure-Product {
       }
       $names_of.us, $names_of.pinyin -join ', '
     }
-    Measure-It 'its icon' { "$(Show-Icon); $(Pause-For 3000)$(Read-Icon)" }
+    Measure-It 'its rights, and those of the taskbar' {
+      $own, $bar = [Lab.Product]::LevelOf((Get-Process winime).Id), [Lab.Product]::LevelOf((Get-Process explorer | Select-Object -First 1).Id)
+      Need ($own -eq 0x2000) ('it runs at level 0x{0:x}' -f $own)
+      $script:has_icon = $bar -le $own
+      'it runs at level 0x{0:x}, the taskbar at 0x{1:x}: {2}' -f $own, $bar, $(if ($script:has_icon) { 'its icon is looked at' } else { 'no icon for now' })
+    }
+    if ($script:has_icon) { Measure-It 'its icon' { "$(Show-Icon); $(Pause-For 3000)$(Read-Icon)" } }
     Measure-It 'the settings of a first run' { Need (Test-Path $settings_file) 'there is no file'; (Get-Content $settings_file -Raw | ConvertFrom-Json).bindings.trigger.keyName -join ', ' }
     foreach ($name in $hosts) {
       Measure-Ways $name $tap_ways $Rounds { & $go; Try-Keys @args }
@@ -502,28 +566,12 @@ function Measure-Product {
       }
       'each does what the other one did'
     }
-    $refused = [ordered]@{
-      'right Shift' = @{ kind = 'oneShotModifier'; gesture = 'tap'; keyCode = 60; keyName = 'right-shift'; modifiers = @() }
-      'left Win' = @{ kind = 'oneShotModifier'; gesture = 'tap'; keyCode = 55; keyName = 'left-command'; modifiers = @() }
-      'control+space' = @{ kind = 'keyPress'; keyCode = 49; keyName = 'space'; modifiers = @('control') }
-    }
-    foreach ($key in $refused.Keys) {
-      Measure-It "a key it does not take: $key" {
-        With-Settings { param($file) $file.bindings[0].trigger = [pscustomobject] $refused[$key] } {
-          $line = (Ask-Program status).text -split '\r?\n' | Where-Object { $_ -like "*binding 1 ($key)*" }
-          Need $line 'it says nothing of it'
-          Tap-Once right
-          Tap-In-Vain left
-          Need ((Read-Icon) -match '\n') 'the icon does not say that something is off'
-          "$line; the other key works"
-        }
-      }
-    }
+    foreach ($key in $refused.Keys) { Measure-It "a key it does not take: $key" { Try-Refused $key } }
     foreach ($delay in 1000, 3000, 0) { Measure-It "a window that changes after $delay ms" { Try-Slow $delay } }
     Measure-It 'a window that changes after 1000 ms and is left' { Try-Slow 1000 $true }
     $null = Bring $script:elsewhere 'after the slow windows'
     Measure-It 'a window with more rights in front' {
-      $again = Count-Log 'saw nothing for a second'
+      $again = Count-Log 'missed keys for a second'
       # This script has them, and whatever it starts.
       $above = Start-Process notepad -PassThru
       try {
@@ -538,7 +586,7 @@ function Measure-Product {
       Need $has 'it was not in front'
       $null = Bring $script:elsewhere 'after it'
       Tap-Once right
-      "installed again for it: $((Count-Log 'saw nothing for a second') - $again) times; a tap afterwards switches"
+      "installed again for it: $((Count-Log 'missed keys for a second') - $again) times; a tap afterwards switches"
     }
     Measure-It 'a thousand keys and the time they took' {
       Tap-Once left
@@ -558,8 +606,8 @@ function Measure-Product {
       "$([Math]::Round(($process.TotalProcessorTime - $began).TotalMilliseconds)) ms of processor time, $([Math]::Round($process.PrivateMemorySize64 / 1MB, 1)) MB, $($process.HandleCount) handles"
     }
     Measure-It 'the watch over the hook was quiet' {
-      $said = Count-Log 'saw nothing for a second'
-      Need ($said -eq 0) "it said $said times that the hook saw nothing"
+      $said = Count-Log 'missed keys for a second'
+      Need ($said -eq 0) "it said $said times that the hook missed keys"
       'not a single time'
     }
     Measure-It 'the program ends' { Stop-Product }
@@ -598,7 +646,7 @@ function Measure-Product {
         $now = Keys-Seen
         Tap-Once right
         Tap-Once left
-        $lines = Read-Log | Where-Object { $_ -like '*installed again*' -or $_ -like '*saw nothing*' } | Select-Object -Last 2
+        $lines = Read-Log | Where-Object { $_ -like '*installed again*' -or $_ -like '*missed keys*' } | Select-Object -Last 2
         $noticed = if ((Count-Log 'is installed again') -gt $again) { "noticed $took ms after it: $($lines -join '; ')" } else { 'it was not installed again' }
         "$pressed letters pressed, the hook saw $($now - $seen) movements; $noticed; both keys switch"
       }
@@ -616,7 +664,7 @@ function Measure-Product {
         Need $why 'it says nothing of it'
         Tap-In-Vain right
         $null = Send-To $script:elsewhere pinyin
-        $now, $icon = (Ask-Program current).text, (Read-Icon)
+        $now, $icon = (Ask-Program current).text, $(if ($script:has_icon) { Read-Icon })
         Need ("$now $icon" -notlike "*$($names_of.pinyin)*") "it is still called $now, $icon"
         "$why; the key does nothing; current: $now; icon: $(In-One-Line $icon)"
       } finally { $null = Set-Tips @('pinyin') }
@@ -631,6 +679,16 @@ function Measure-Product {
       'both keys switch'
     }
     Measure-It 'the program ends again' { Stop-Product }
+    if (-not $script:has_icon) {
+      Measure-It 'the program, elevated like the taskbar' { "process $(Start-Product $true)" }
+      $script:has_icon = $true
+      Measure-It 'its icon' { "$(Show-Icon); $(Pause-For 3000)$(Read-Icon)" }
+      foreach ($name in 'lab', 'notepad') { Measure-Ways $name $look_ways 1 { & $go; Try-Look @args } 'with the icon: ' }
+      $null = Bring $script:elsewhere 'after the looks'
+      Measure-It 'the icon when something is off' { Try-Refused 'right Shift' }
+      Measure-It 'the icon when a window is left' { Try-Slow 1000 $true }
+      Measure-It 'the elevated program ends' { Stop-Product }
+    }
   } finally {
     Get-Process winime -ErrorAction Ignore | Stop-Process -Force
     Copy-Item $log_file "$Out/log.txt" -ErrorAction Ignore
