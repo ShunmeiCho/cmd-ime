@@ -19,6 +19,8 @@ What the program must do is taken from the decision about its scope, which stand
   - A letter held down before the tap and let go during it does not spoil the tap (F1.5).
   - When Windows stops calling the keyboard hook, no key switches anything until the program has put the hook back: 2 seconds at most, counted from the first key that comes more than 200 ms after the last one the hook got. A tap within those 200 ms does nothing either, and when no key follows it, the loss is found out only when the next one comes; that key does nothing as well.
   - A tap of a Ctrl key that another program keeps for itself does nothing.
+  - When a Ctrl key is let go where the program does not see it, a tap of either Ctrl key can do nothing until 1.1 seconds after that key last went down. Other keys do not make it longer.
+  - When another program keeps a Ctrl key for itself and lets it through later in the same hold, nothing switches. Two cases cannot be told from a tap and switch once: keys were missed in between and with them every repeat, or the repeats stopped for more than 1.1 seconds and went on.
 
 ## F1. A tap of the left Ctrl key selects the US keyboard
 
@@ -145,16 +147,18 @@ The place on the screen is fixed. After every tap and every `winimectl switch`, 
 
 ## Measured on the cloud desktop
 
-By scripts, with keys that are sent, on Windows Server 2025, run 51983740023. It is no part of what is filled in by hand above. How many went which way depends on the moment of the tap and not on the program alone; what counts is that none did anything else.
+By scripts, with keys that are sent, on Windows Server 2025, run 51983740023, and with the program of commit `ff75e1f`. The rules for the keys and for the lost hook have changed since, so none of this stands for the present version until it is measured again. It is no part of what is filled in by hand above. How many went which way depends on the moment of the tap and not on the program alone; what counts is that none did anything else.
 
 | What | Limit | Measured |
 |---|---|---|
 | The hook is gone: from the first key it misses until it is installed again | 2 s | 1.27 to 1.64 s in 36 tries; nothing switched meanwhile, and the first whole tap afterwards did |
 | The input sources change: from the first change in the registry until the program has the new list | none | Wubi added beside Pinyin: 1.06 to 1.60 s; Pinyin removed: 0.63 to 0.87 s; 33 times each |
 | How long Windows has a layout unloaded that is still wanted | none | 15 to 64 ms, beginning 30 to 97 ms after that first change; 108 exchanges of Pinyin for Wubi in one step, runs 51952047075, 51956726381 and 51983759295 |
-| A tap of right Ctrl 0 to 160 ms after that first change, Wubi added | it selects Pinyin or does nothing | 13 times Pinyin; 14 times nothing, because Windows had the layout unloaded for a moment; 3 times nothing, because the key was off already |
-| The same, Pinyin removed | it selects Pinyin while that is still there, or does nothing; Pinyin does not come back | 5 times Pinyin, before Windows took it away; 18 times nothing, because its layout was unloaded; 7 times nothing, because the key was off already |
-| The same 0 to 200 ms after it, Wubi in the place of Pinyin in one step | as with Pinyin removed | 24 times Pinyin; 5 times nothing, because the layout was unloaded; 6 times nothing, because the key was off already; once it cannot be told, because Windows lost some of the letters; the program had the new list after 1.07 to 1.63 s; run 51983759295 |
+| A tap of right Ctrl, planned for 0, 30, 60, 90, 120 and 150 ms after that first change and in fact 0.1 to 159 ms after it, Wubi added; 30 tries | it selects Pinyin or does nothing | 13 times Pinyin; 14 times nothing, because Windows had the layout unloaded for a moment; 3 times nothing, because the key was off already |
+| The same, planned alike and in fact 0.2 to 159 ms after it, Pinyin removed; 30 tries | it selects Pinyin while that is still there, or does nothing; Pinyin does not come back | 5 times Pinyin, before Windows took it away; 18 times nothing, because its layout was unloaded; 7 times nothing, because the key was off already |
+| The same, planned for 0, 60, 90, 120, 150 and 200 ms and in fact 0.3 to 206 ms after it, Wubi in the place of Pinyin in one step; 36 tries | as with Pinyin removed | 24 times Pinyin; 5 times nothing, because the layout was unloaded; 6 times nothing, because the key was off already; once it cannot be told, because Windows lost some of the letters; the program had the new list after 1.07 to 1.63 s; run 51983759295. The start in the US keyboard was not yet proved by typing in these |
+
+How the exchange in one step is tried from now on: on each machine until twelve tries can be told, two for each of the six planned moments, and fifteen tries at most. Every start is proved by typing. A try whose letters are not all there is listed by itself: it is no success, and by itself no proof of a wrong switch. One that went wrong is not made up for by another. A machine with fewer than twelve, or whose input sources were not put back, fails.
 
 ## The decision about the scope, word for word
 
