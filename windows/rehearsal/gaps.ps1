@@ -743,8 +743,10 @@ function Try-Unloaded($way, $delay) {
   $null = Bring $app 'to begin with'
   $null = Send-To $app pinyin
   Begin-With $app us
-  # A word that begins 290 ms or more after the change can lose all its letters, also without the program: 24 of 103 did, and
-  # none of the 200 that began before 285 ms. So after a late tap the letters come sooner. The tap itself stays where it is.
+  # With the letters 80 ms after its release, a tap planned for 150 or 200 ms after the change left nothing but the space in 24 of
+  # 103 tries, one planned for 0 to 120 ms in none of 200. When the letters really went out is known for 51 of these only: at 261
+  # to 283 ms after 120, and at 292 to 346 ms after 150 and 200. What takes the letters is not known. After these two the
+  # letters now come 10 ms after the release, which is another condition and is counted by itself.
   $gap = if ($delay -in 150, 200) { 10 } else { 80 }
   $steps = Get-Script 'tap' right $gap
   $letters = $steps[2..($steps.Count - 1)] | ForEach-Object { , (($_[0] - 60), $_[1]) }
@@ -813,7 +815,10 @@ function Try-Unloaded($way, $delay) {
     $row.changed = Compare-Sources $without_key[$way] $sources
     $row.not_put_back = $not_put_back
     foreach ($one in (Judge-Tap $moment $pressed $sent $typed ([Convert]::ToInt64($has, 16)) $shown).GetEnumerator()) { $row[$one.Key] = $one.Value }
-    $is_same = -not $row.changed -and -not $not_put_back -and $then -eq 'pinyin'
+    # When the keys really went out, and not when they should have.
+    $late = ($pressed - $moment).TotalMilliseconds + $sent[0] - $delay
+    $is_on_time = $late -ge -1 -and $late -lt 30 -and [Math]::Abs($sent[2] - $sent[1] - $gap) -lt 10
+    $is_same = $is_on_time -and -not $row.changed -and -not $not_put_back -and $then -eq 'pinyin'
     $row.right, $row.unclear = ($row.right -and $is_same), ($row.unclear -and $is_same)
     $row.typed += "; $(if ($row.right) { 'right' } elseif ($row.unclear) { 'letters were lost, so nobody can tell' } else { 'WRONG' })"
   }
