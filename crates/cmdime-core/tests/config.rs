@@ -292,6 +292,25 @@ fn settings_differ_by_how_many_bindings_do_not_read_and_by_nothing_else_unknown(
     assert_eq!(settings(r#","bindings":[7]"#), settings(r#","bindings":[{"future":1}]"#));
 }
 
+/// A program that passes the error on prints what the person who edited the file has to read, and nothing of the
+/// file: the part that says something is missing is for the program.
+#[test]
+fn why_a_file_cannot_be_used_prints_as_its_reason_and_nothing_more() {
+    for (file, reason, missing) in [
+        (r#"{"slots":"marker"}"#, "bindings has the wrong shape (is missing)", true),
+        (r#"{"bindings":"marker","inputSources":{}}"#, "bindings has the wrong shape (expected a list, found text)", false),
+        (r#"["marker"]"#, "the top level has the wrong shape (expected an object, found a list)", false),
+        ("", "invalid JSON (the file is empty)", false),
+    ] {
+        let why = store::read(file.as_bytes()).unwrap_err();
+        assert_eq!(why, store::Unreadable { reason: reason.into(), missing });
+        assert_eq!(why.to_string(), reason);
+        let error: Box<dyn std::error::Error> = why.into();
+        assert_eq!(error.to_string(), reason);
+        assert!(error.source().is_none());
+    }
+}
+
 /// The app's own save keeps what the file held, so what comes back is no change from outside.
 #[test]
 fn a_save_that_keeps_what_does_not_read_is_no_change_from_outside() {

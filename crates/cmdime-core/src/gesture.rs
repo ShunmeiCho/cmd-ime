@@ -193,6 +193,17 @@ pub enum TapOutcome {
     DoubleTap(i64),
 }
 
+fn within_tap_limit(down: f64, up: f64) -> bool {
+    if up - down <= MAXIMUM_TAP_HOLD {
+        return true;
+    }
+    // The Windows queue counts whole microseconds. In seconds even 15.8 - 15.0 is just over 0.8.
+    // Recover an exact tie only if both stamps round-trip, so a finer clock still detects a longer hold.
+    let start = (down * 1e6).round();
+    let end = (up * 1e6).round();
+    end - start == MAXIMUM_TAP_HOLD * 1e6 && start / 1e6 == down && end / 1e6 == up
+}
+
 impl TapState {
     pub fn modifier_down(&mut self, key_code: i64, at: f64) {
         if self.active.is_some_and(|a| a != key_code) {
@@ -211,7 +222,7 @@ impl TapState {
     }
 
     pub fn modifier_up(&mut self, key_code: i64, has_double_tap: bool, at: f64) -> TapOutcome {
-        let is_tap = self.active == Some(key_code) && !self.saw_other_key && at - self.pressed_at <= MAXIMUM_TAP_HOLD;
+        let is_tap = self.active == Some(key_code) && !self.saw_other_key && within_tap_limit(self.pressed_at, at);
         self.active = None;
         self.saw_other_key = false;
         let pending = self.pending.take();
