@@ -16,6 +16,9 @@ enum What {
     /// The same, sent with a time of its own.
     KeptWithTime(u32),
     Move,
+    /// The hook is told a time that whoever sent it made up, and Windows notes when it came.
+    ToldWithTime(u16, bool, u32),
+    MoveWithTime(u32),
 }
 use What::*;
 
@@ -54,10 +57,14 @@ impl Windows {
             }
             program.wait((at - now) as f64 / 1e6);
             now = at;
-            let time = self.time_at(at);
+            let noted = self.time_at(at);
+            let time = match *what {
+                ToldWithTime(.., its_own) | MoveWithTime(its_own) => its_own,
+                _ => noted,
+            };
             match *what {
-                Told(key, is_down) => {
-                    last_input = time;
+                Told(key, is_down) | ToldWithTime(key, is_down, _) => {
+                    last_input = noted;
                     if self.is_between && beat_at.is_some() {
                         unseen.look(last_input);
                     }
@@ -71,14 +78,14 @@ impl Windows {
                         beat_at = None;
                     }
                 }
-                Kept => last_input = time,
+                Kept => last_input = noted,
                 KeptWithTime(its_own) => last_input = its_own,
-                Move => {
+                Move | MoveWithTime(_) => {
                     unseen.pointer(time);
                     if self.is_between && beat_at.is_some() {
                         unseen.look(last_input);
                     }
-                    last_input = time;
+                    last_input = noted;
                 }
             }
             while let Some(next) = queue.take() {
@@ -170,6 +177,23 @@ fn what_comes_in_the_same_step_of_the_clock_cannot_be_told_apart() {
     let with_the_mouse = in_order([(0, DOWN), (60, Kept), (100, Kept), (160, UP)].into_iter().chain(moves(1, 200, 8)));
     assert_eq!(at(&with_the_mouse), 1, "while the mouse moves");
     assert_eq!(at(&[(0, DOWN), (60, Kept), (100, Kept), (160, UP)]), 0, "and without the mouse");
+}
+
+#[test]
+fn input_that_brings_a_time_of_its_own_costs_the_tap_and_no_more() {
+    // Whoever sends input can give it a time. Which one Windows notes then is not measured; here it is its own.
+    let between: [(&str, &[(u64, What)]); 3] = [
+        ("the mouse", &[(0, DOWN), (60, MoveWithTime(7)), (120, UP)]),
+        ("a letter let go", &[(0, DOWN), (60, ToldWithTime(LETTER, false, 7)), (120, UP)]),
+        ("the Ctrl key again", &[(0, DOWN), (60, ToldWithTime(RIGHT_CTRL, true, 7)), (120, UP)]),
+    ];
+    for (what, inputs) in between {
+        assert_eq!(at_every_moment(inputs), [0], "{what}");
+        let next = [inputs, &[(1000, DOWN), (1060, UP)]].concat();
+        assert_eq!(at_every_moment(&next), [1], "{what}, and a tap after it");
+    }
+    let whole = [(0, ToldWithTime(RIGHT_CTRL, true, 7)), (60, ToldWithTime(RIGHT_CTRL, false, 9))];
+    assert_eq!(AS_USUAL.switches(64 * STEP, &whole), 1, "a tap that is sent like that still counts");
 }
 
 /// The hook is told of the right Ctrl key. Whether something was missed before it.
