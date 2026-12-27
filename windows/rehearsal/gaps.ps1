@@ -14,7 +14,8 @@
 #            still work once it is back? The three with "exchanged" put Wubi in its place: with the program, with the message alone,
 #            and with Pinyin selected before and nothing but typing.
 #   swallowed  Another program has a hook in front of the one of the program and keeps a letter for itself. Is Ctrl with that letter
-#            a tap then, and does anything else tell of the letter?
+#            a tap then, and does anything else tell of the letter? Before the program starts: which event has the time of the last
+#            input when Ctrl goes up, and does Windows call the letter down?
 #
 # modes.ps1 takes only unloaded- and swallowed. The others gave their answers and do not put the input sources back when they
 # stop halfway, so nobody can start them any more. They are kept for what was measured with them.
@@ -143,7 +144,7 @@ namespace Lab {
     static Thread runner;
     static uint thread;
     static volatile int key;
-    static volatile bool keeps;
+    static volatile bool keeps, keepsReleases;
     static Exception problem;
     // What came of the key and of all the others: to this hook, and to the window.
     public static volatile int Hooked, Swallowed, Raw, RawOthers;
@@ -157,15 +158,23 @@ namespace Lab {
       is_ready.WaitOne();
       if (problem != null) throw problem;
     }
-    public static void Keep(bool now) { keeps = now; Hooked = Swallowed = Raw = RawOthers = 0; }
-    public static void End() { PostThreadMessageW(thread, 0x12, IntPtr.Zero, IntPtr.Zero); runner.Join(); }
+    public static void Keep(bool now) { Keep(now, now); }
+    public static void Keep(bool presses, bool releases) { keeps = presses; keepsReleases = releases; Hooked = Swallowed = Raw = RawOthers = 0; }
+    public static void End() {
+      if (runner == null) return;
+      PostThreadMessageW(thread, 0x12, IntPtr.Zero, IntPtr.Zero);
+      runner.Join();
+      runner = null;
+    }
     public static uint LastTime() { var last = new LastInput { size = 8 }; GetLastInputInfo(ref last); return last.time; }
     public static bool IsDown() { return GetAsyncKeyState(key) < 0; }
 
     static IntPtr OnKey(int code, IntPtr what, IntPtr about) {
       if (code == 0 && Marshal.ReadInt32(about) == key) {
         Hooked++;
-        if (keeps) { Swallowed++; return new IntPtr(1); }
+        bool isDown = (Marshal.ReadInt32(about, 8) & 0x80) == 0, isKept = isDown ? keeps : keepsReleases;
+        Unseen.Add((isKept ? "kept: letter " : "let through: letter ") + (isDown ? "down" : "up"), (uint)Marshal.ReadInt32(about, 12), LastTime());
+        if (isKept) { Swallowed++; return new IntPtr(1); }
       }
       return CallNextHookEx(IntPtr.Zero, code, what, about);
     }
@@ -197,6 +206,133 @@ namespace Lab {
         DispatchMessageW(ref message);
       }
       UnhookWindowsHookEx(hook);
+    }
+  }
+
+  // What a program behind that hook can still tell of a key it is not shown: the time of the last input, and whether Windows
+  // calls the key down. The two hooks here stand where those of the program would. They are put in first and called last. What
+  // is read is kept as it came: when by one clock, what it was, the time Windows gives the event, and the time of the last
+  // input right then. Only the two keys that the script sends are told apart, as Ctrl and the letter. Of everything else that
+  // is pressed or moved there is a number and nothing more, and of the mouse no place.
+  public static class Unseen {
+    delegate IntPtr Callback(int code, IntPtr what, IntPtr about);
+    [StructLayout(LayoutKind.Sequential)] struct Message { public IntPtr window; public uint message; public IntPtr what, about; public uint time; public int x, y; }
+    [DllImport("user32.dll", SetLastError = true)] static extern IntPtr SetWindowsHookExW(int kind, Callback callback, IntPtr module, uint thread);
+    [DllImport("user32.dll")] static extern bool UnhookWindowsHookEx(IntPtr hook);
+    [DllImport("user32.dll")] static extern IntPtr CallNextHookEx(IntPtr hook, int code, IntPtr what, IntPtr about);
+    [DllImport("user32.dll")] static extern int GetMessageW(out Message message, IntPtr window, uint first, uint last);
+    [DllImport("user32.dll")] static extern bool PostThreadMessageW(uint thread, uint message, IntPtr what, IntPtr about);
+    [DllImport("kernel32.dll")] static extern uint GetCurrentThreadId();
+    [DllImport("kernel32.dll", CharSet = CharSet.Unicode)] static extern IntPtr GetModuleHandleW(string name);
+    [DllImport("user32.dll")] static extern void mouse_event(uint what, int x, int y, uint data, IntPtr extra);
+
+    static readonly Stopwatch clock = Stopwatch.StartNew();
+    static readonly List<object[]> rows = new List<object[]>();
+    static Callback onKey, onMouse;
+    static Thread runner, reader, mover;
+    static uint thread;
+    static int ctrl, letter;
+    static volatile bool looks, moves;
+    static Exception problem;
+    public static volatile int Others, Readings;
+    public static double Longest;
+
+    public static void Add(string what, uint time, uint last) {
+      if (!looks) return;
+      lock (rows) rows.Add(new object[] { clock.ElapsedTicks * 1000000 / Stopwatch.Frequency, what, time, last });
+    }
+
+    public static void Begin(int ctrlKey, int letterKey) {
+      ctrl = ctrlKey;
+      letter = letterKey;
+      problem = null;
+      var isReady = new ManualResetEvent(false);
+      runner = new Thread(() => Run(isReady));
+      runner.Start();
+      isReady.WaitOne();
+      if (problem != null) throw problem;
+    }
+    public static void End() {
+      if (runner == null) return;
+      PostThreadMessageW(thread, 0x12, IntPtr.Zero, IntPtr.Zero);
+      runner.Join();
+      runner = null;
+    }
+
+    // Looks about once a millisecond until Stop. The mouse goes one step to and fro meanwhile when it is to move.
+    public static void Start(bool withMouse) {
+      lock (rows) rows.Clear();
+      Others = Readings = 0;
+      Longest = 0;
+      moves = withMouse;
+      looks = true;
+      reader = new Thread(Look);
+      reader.Start();
+      mover = new Thread(() => { for (int step = 1; moves; step = -step) { mouse_event(1, step, 0, 0, IntPtr.Zero); Thread.Sleep(8); } });
+      mover.Start();
+    }
+    public static object[][] Stop() {
+      moves = false;
+      mover.Join();
+      looks = false;
+      reader.Join();
+      lock (rows) return rows.ToArray();
+    }
+    static void Look() {
+      uint? last = null;
+      bool? down = null;
+      double before = clock.Elapsed.TotalMilliseconds;
+      while (looks) {
+        uint now = Kept.LastTime();
+        bool isDown = Kept.IsDown();
+        if (now != last) Add("read: last input", 0, now);
+        if (isDown != down) Add(isDown ? "read: letter is down" : "read: letter is not down", 0, now);
+        last = now;
+        down = isDown;
+        Readings++;
+        double at = clock.Elapsed.TotalMilliseconds;
+        if (Readings > 1) Longest = Math.Max(Longest, at - before);
+        before = at;
+        while (clock.Elapsed.TotalMilliseconds < at + 1) Thread.SpinWait(50);
+      }
+    }
+
+    static IntPtr OnKey(int code, IntPtr what, IntPtr about) {
+      if (code == 0) {
+        uint last = Kept.LastTime();
+        int key = Marshal.ReadInt32(about), how = Marshal.ReadInt32(about, 8);
+        bool isDown = (how & 0x80) == 0;
+        if ((how & 0x10) == 0 || key != ctrl && key != letter) Others++;
+        else Add("seen: " + (key == ctrl ? "Ctrl " : "letter ") + (isDown ? "down" : "up"), (uint)Marshal.ReadInt32(about, 12), last);
+        // Comes back to this thread once Windows has the answer of this hook.
+        if (key == ctrl && !isDown) PostThreadMessageW(thread, 0x8000, IntPtr.Zero, IntPtr.Zero);
+      }
+      return CallNextHookEx(IntPtr.Zero, code, what, about);
+    }
+    static IntPtr OnMouse(int code, IntPtr what, IntPtr about) {
+      if (code == 0) {
+        if ((Marshal.ReadInt32(about, 12) & 1) == 0) Others++;
+        else Add("seen: mouse", (uint)Marshal.ReadInt32(about, 16), Kept.LastTime());
+      }
+      return CallNextHookEx(IntPtr.Zero, code, what, about);
+    }
+    static void Run(ManualResetEvent isReady) {
+      IntPtr keys = IntPtr.Zero, mouse = IntPtr.Zero;
+      thread = GetCurrentThreadId();
+      onKey = OnKey;
+      onMouse = OnMouse;
+      keys = SetWindowsHookExW(13, onKey, GetModuleHandleW(null), 0);
+      if (keys == IntPtr.Zero) problem = new Win32Exception();
+      else {
+        mouse = SetWindowsHookExW(14, onMouse, GetModuleHandleW(null), 0);
+        if (mouse == IntPtr.Zero) { problem = new Win32Exception(); UnhookWindowsHookEx(keys); }
+      }
+      isReady.Set();
+      if (problem != null) return;
+      Message message;
+      while (GetMessageW(out message, IntPtr.Zero, 0, 0) > 0) if (message.message == 0x8000) Add("after: Ctrl up", 0, Kept.LastTime());
+      UnhookWindowsHookEx(keys);
+      UnhookWindowsHookEx(mouse);
     }
   }
 }
@@ -934,6 +1070,58 @@ function Try-Alone($keeps) {
   "20 times down and up: the hook in front had $($row.hooked) and kept $($row.swallowed), the window without a hook $($row.raw), the program $($row.program_saw); the time of the last input changed $later times, Windows called K down $down times"
 }
 
+# What a program that does not get the letter could still find out: the order of the keys, whether the press and whether the
+# release of the letter is kept, and whether the mouse moves meanwhile. The last two are the taps it must not be wrong about.
+$unseen_cases = [ordered]@{
+  'both kept, K up first' = 'Ctrl and C', $true, $true, $false
+  'both kept, Ctrl up first' = 'Ctrl let go before C', $true, $true, $false
+  'only the press kept' = 'Ctrl and C', $true, $false, $false
+  'only the release kept' = 'Ctrl and C', $false, $true, $false
+  'nothing kept' = 'Ctrl and C', $false, $false, $false
+  'a tap' = 'tap', $false, $false, $false
+  'a tap while the mouse moves' = 'tap', $false, $false, $true
+}
+function Try-Unseen($case) {
+  $order, $presses, $releases, $moves = $unseen_cases[$case]
+  $steps = Get-Script $order right -1 | ForEach-Object { , ($_[0], $(if ($_[1][0] -eq 0x43) { 0x4b, 0x25, $_[1][2] } else { $_[1] })) }
+  Need-Front $script:elsewhere 'the keys'
+  [Lab.Kept]::Keep($presses, $releases)
+  [Lab.Unseen]::Start($moves)
+  try {
+    Pause-For 50
+    Play $steps
+    Pause-For 100
+  } finally {
+    $seen = [Lab.Unseen]::Stop()
+    $others = [Lab.Unseen]::Others
+    [Lab.Kept]::Keep($false)
+    # Without a release that Windows gets the letter would stay down for every program.
+    if ($releases) { Play (, (0, (0x4b, 0x25, 2))) $anywhere; Pause-For 50 }
+  }
+  $stays = [Lab.Kept]::IsDown()
+  Record ([ordered]@{
+    cell = $script:cell; step = 'unseen'; case = $case; rows = $seen; readings = [Lab.Unseen]::Readings
+    longest_ms = [Math]::Round([Lab.Unseen]::Longest, 1); others = $others; letter_stays_down = $stays
+  })
+  Need ($others -eq 0) "something else was pressed or moved $others times"
+  Need (-not $stays) 'K stays down'
+  "$(@($seen | Where-Object { $_[1] -like 'seen: *' }).Count) movements seen, $(@($seen | Where-Object { $_[1] -like 'kept: *' }).Count) kept; $([Lab.Unseen]::Readings) looks, at most $([Math]::Round([Lab.Unseen]::Longest, 1)) ms apart"
+}
+# Without the program, so that nothing answers to the taps. What the numbers say is counted from the rows and not here.
+function Measure-Unseen {
+  $lost = $script:failed
+  try {
+    Measure-It 'a look from behind another hook' { [Lab.Unseen]::Begin(0xa3, 0x4b); [Lab.Kept]::Begin(0x4b); 'the hook that keeps K is called first' }
+    foreach ($case in $unseen_cases.Keys) {
+      if ($script:failed -eq $lost) { Measure-It "unseen, $case, to begin with" { $null = Bring $script:elsewhere 'to begin with'; Begin-With $script:elsewhere us; 'in front, with the US keyboard' } }
+      for ($round = 1; $round -le 30 -and $script:failed -eq $lost; $round++) { Measure-It "unseen, $case, $round" { Try-Unseen $case } }
+    }
+  } finally {
+    [Lab.Kept]::End()
+    [Lab.Unseen]::End()
+  }
+}
+
 function Measure-Swallowed {
   $script:caller, $script:writer, $script:program, $script:rows, $script:document = $null, $null, '', @(), $null
   $script:folder = "$PWD\product"
@@ -942,6 +1130,7 @@ function Measure-Swallowed {
   Open-Other
   try {
     Begin-Entry
+    Measure-Unseen
     Measure-It 'the program starts' { "process $(Start-Product), $((Get-FileHash "$script:folder\winime.exe").Hash.ToLower())" }
     Measure-It 'another hook in front of it' { [Lab.Kept]::Begin(0x4b); 'installed after it' }
     foreach ($keeps in $false, $true) { Measure-It "K alone, $(if ($keeps) { 'kept' } else { 'let through' })" { Try-Alone $keeps } }
