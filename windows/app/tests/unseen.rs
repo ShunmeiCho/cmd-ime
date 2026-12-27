@@ -4,13 +4,15 @@ mod common;
 use common::*;
 use winime::keys::{Held, Key};
 use winime::queue::{Next, Queue, Seen};
-use winime::unseen::{self, Unseen};
+use winime::unseen::{self, Spoilt, Unseen};
 use winime::worker::Input;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum What {
     /// The hook is told.
     Told(u16, bool),
+    /// The hook is told, and a program sent it. Everything else here is pressed by hand.
+    Sent(u16, bool),
     /// Another program keeps it. Which key it is, and whether it goes down or up, nobody learns.
     Kept,
     /// The same, sent with a time of its own.
@@ -59,11 +61,12 @@ impl Windows {
         self.play(start, inputs).0
     }
 
-    /// And how often it was looked. The timer goes on for a minute.
-    fn play(&self, start: u64, inputs: &[(u64, What)]) -> (usize, usize) {
+    /// And how often it was looked, and how often the two halves of a hold did not belong together. The timer goes on for a
+    /// minute.
+    fn play(&self, start: u64, inputs: &[(u64, What)]) -> (usize, usize, usize) {
         let (queue, mut unseen, mut program) = (Queue::new(), Unseen::new(), Program::new());
         let mut last_input = self.time_at(0);
-        let (mut beat_at, mut now, mut looks) = (None, 0, 0);
+        let (mut beat_at, mut now, mut looks, mut halved) = (None, 0, 0, 0);
         // Whether the hook takes a Ctrl key for down. Only what it is told changes that.
         let mut is_followed = false;
         for (at, what) in inputs {
@@ -84,14 +87,15 @@ impl Windows {
             };
             let told = if *what == DownKeptAfter { DOWN } else { *what };
             match told {
-                Told(key, is_down) | ToldWithTime(key, is_down, _) => {
+                Told(key, is_down) | Sent(key, is_down) | ToldWithTime(key, is_down, _) => {
                     last_input = noted;
                     if self.is_between && beat_at.is_some() {
                         unseen.look(last_input);
                     }
                     let Seen::Key { key, before, .. } = program.happens(key, is_down) else { unreachable!() };
-                    let happened_at = 1_000_000 + at;
-                    unseen.key(&queue, unseen::Told { key, is_down, before, time, happened_at, is_followed });
+                    let (happened_at, is_sent) = (1_000_000 + at, matches!(told, Sent(..)));
+                    let told = unseen::Told { key, is_down, before, time, happened_at, is_followed, is_sent };
+                    halved += usize::from(unseen.key(&queue, told) == Some(Spoilt::Halved));
                     if *what == DownKeptAfter {
                         program.hold(&[]);
                     }
@@ -141,7 +145,7 @@ impl Windows {
             looks += usize::from(unseen.is_wanted(1_000_000 + beat));
             beat_at = Some(beat + STEP);
         }
-        (program.wait(1.0).asked().len(), looks)
+        (program.wait(1.0).asked().len(), looks, halved)
     }
 }
 
@@ -243,7 +247,7 @@ fn nobody_looks_any_more_when_no_tap_can_come_of_it() {
         ("something was missed", &[(0, DOWN), (60, Missed), (500, DOWN), (533, DOWN), (5_000, UP)], 4),
     ];
     for (what, inputs, limit) in holds {
-        let (_, looks) = AS_USUAL.play(64 * STEP, inputs);
+        let (_, looks, _) = AS_USUAL.play(64 * STEP, inputs);
         assert!((limit / 2..=limit).contains(&looks), "{what}: {looks} looks");
     }
     // A key that is kept near the end of the longest tap is still found.
@@ -296,7 +300,8 @@ fn input_that_brings_a_time_of_its_own_costs_the_tap_and_no_more() {
 /// The hook is told of the right Ctrl key. Whether something was missed before it.
 fn ctrl(unseen: &mut Unseen, is_down: bool, time: u32) -> bool {
     let (key, before) = (Key::of(RIGHT_CTRL), Held::ask(|key| !is_down && key == RIGHT_CTRL));
-    unseen.key(&Queue::new(), unseen::Told { key, is_down, before, time, happened_at: 0, is_followed: !is_down })
+    let (happened_at, is_followed, is_sent) = (0, !is_down, false);
+    unseen.key(&Queue::new(), unseen::Told { key, is_down, before, time, happened_at, is_followed, is_sent }).is_some()
 }
 
 #[test]
@@ -343,7 +348,8 @@ fn a_press_after_something_was_missed_begins_anew() {
     // Windows calls none of these held, so a program after this one keeps them, or their releases went by unseen.
     let press = |unseen: &mut Unseen, at, is_followed| {
         let (key, before, time) = (Key::of(RIGHT_CTRL), Held::default(), (at / 1_000) as u32);
-        unseen.key(&Queue::new(), unseen::Told { key, is_down: true, before, time, happened_at: at, is_followed });
+        let (is_down, happened_at, is_sent) = (true, at, false);
+        unseen.key(&Queue::new(), unseen::Told { key, is_down, before, time, happened_at, is_followed, is_sent });
         unseen.begin();
         unseen.is_wanted(at + 16_000)
     };
@@ -366,9 +372,77 @@ fn the_worker_hears_that_something_was_missed_before_it_gets_the_release() {
     unseen.look(1031);
     let release = Seen::Key { key: Key::of(RIGHT_CTRL), is_down: false, before: Held::ask(|key| key == RIGHT_CTRL) };
     let Seen::Key { key, is_down, before } = release else { unreachable!() };
-    let told = unseen::Told { key, is_down, before, time: 1093, happened_at: 5, is_followed: true };
-    assert!(unseen.key(&queue, told));
+    let (time, happened_at, is_followed, is_sent) = (1093, 5, true, false);
+    let told = unseen::Told { key, is_down, before, time, happened_at, is_followed, is_sent };
+    assert_eq!(unseen.key(&queue, told), Some(Spoilt::Unseen));
     assert_eq!([(); 3].map(|()| queue.take()), [Some(Next::Missed), Some(Next::Seen(release, 5)), None]);
+}
+
+/// How often these switch, and how often the halves of a hold do not belong together, wherever the clock stands.
+fn halves(inputs: &[(u64, What)]) -> (Vec<usize>, Vec<usize>) {
+    let played = (0..16).map(|at| AS_USUAL.play(64 * STEP + at * 1000, inputs));
+    let (mut switched, mut halved): (Vec<_>, Vec<_>) = played.map(|(switched, _, halved)| (switched, halved)).unzip();
+    switched.dedup();
+    halved.dedup();
+    (switched, halved)
+}
+
+const SENT_DOWN: What = Sent(RIGHT_CTRL, true);
+const SENT_UP: What = Sent(RIGHT_CTRL, false);
+
+#[test]
+fn a_hold_that_a_hand_and_a_program_have_halves_of_is_no_tap() {
+    let cells = [(DOWN, UP, true), (SENT_DOWN, SENT_UP, true), (DOWN, SENT_UP, false), (SENT_DOWN, UP, false)];
+    for (down, up, is_tap) in cells {
+        let wanted = (vec![usize::from(is_tap)], vec![usize::from(!is_tap)]);
+        assert_eq!(halves(&[(0, down), (60, up)]), wanted, "{down:?} {up:?}");
+        // Held long enough to be repeated, by whom ever: the press that began it is the one that counts.
+        for repeat in [DOWN, SENT_DOWN] {
+            let hold = [(0, down), (500, repeat), (533, repeat), (600, up)];
+            assert_eq!(halves(&hold), wanted, "{down:?} {repeat:?} {up:?}");
+        }
+        // And nothing is left of it for the next tap, nor for one of the other key.
+        for next in [[DOWN, UP], [SENT_DOWN, SENT_UP], [Told(LEFT_CTRL, true), Told(LEFT_CTRL, false)]] {
+            let both = [(0, down), (60, up), (1000, next[0]), (1060, next[1])];
+            assert_eq!(halves(&both), (vec![1 + wanted.0[0]], wanted.1.clone()), "{down:?} {up:?} {next:?}");
+        }
+    }
+    // Only what would have been a tap is counted.
+    let no_taps: [&[(u64, What)]; 6] = [
+        &[(0, DOWN), (60, Told(LETTER, true)), (120, SENT_UP)],
+        &[(0, DOWN), (60, Click), (120, SENT_UP)],
+        &[(0, DOWN), (2_000, SENT_UP)],
+        &[(0, SENT_UP), (60, SENT_UP)],
+        &[(0, DownKeptAfter), (60, SENT_UP)],
+        &[(0, Told(LEFT_SHIFT, true)), (60, DOWN), (120, SENT_UP)],
+    ];
+    for inputs in no_taps {
+        assert_eq!(halves(inputs), (vec![0], vec![0]), "{inputs:?}");
+    }
+}
+
+#[test]
+fn a_program_that_sends_other_keys_in_the_place_of_a_kept_one_does_not_switch() {
+    // It lets go of the Ctrl key for them and presses it again, while the hand still holds it.
+    let instead = [(61, SENT_UP), (62, Sent(ARROW, true)), (63, Sent(ARROW, false))];
+    let again = (64, SENT_DOWN);
+    let with = |more: &[(u64, What)]| in_order([(0, DOWN)].into_iter().chain(instead).chain(more.iter().copied()));
+    let (seen, let_go) = (Told(LETTER, true), Told(LETTER, false));
+    let stories = [
+        ("the hand lets go of the letter first", with(&[(60, Kept), again, (110, Kept), (160, UP)])),
+        ("the hand lets go of Ctrl first", with(&[(60, Kept), again, (110, UP), (160, Kept)])),
+        ("the Ctrl key goes on being repeated", with(&[(60, Kept), again, (560, DOWN), (593, DOWN), (640, UP)])),
+        ("the program does not press it again", with(&[(60, Kept), (110, Kept), (160, UP)])),
+        ("this hook is told of the letter", with(&[(60, seen), again, (110, let_go), (160, UP)])),
+        ("and the hand lets go of Ctrl first", with(&[(60, seen), again, (110, UP), (160, let_go)])),
+    ];
+    for (what, inputs) in stories {
+        let (switched, halved) = halves(&inputs);
+        assert_eq!(switched, [0], "{what}");
+        assert!(halved.iter().all(|count| *count <= 2), "{what}: {halved:?}");
+        let next = [&inputs[..], &[(1_500, DOWN), (1_560, UP)]].concat();
+        assert_eq!(halves(&next).0, [1], "{what}, and a tap after it");
+    }
 }
 
 #[test]
@@ -387,8 +461,9 @@ fn a_tap_does_not_end_while_another_thread_says_that_something_was_missed() {
             time: 1000,
             happened_at: 5,
             is_followed: false,
+            is_sent: false,
         };
-        assert!(!unseen.key(&queue, told));
+        assert_eq!(unseen.key(&queue, told), None);
         assert!(matches!(queue.take(), Some(Next::Seen(..))));
     }
 }
@@ -412,8 +487,8 @@ fn one_ctrl_key_does_not_end_the_look_while_the_other_is_down() {
     let mut key = |unseen: &mut Unseen, virtual_key, is_down, time| {
         let (key, before) = (Key::of(virtual_key), held);
         held = before.after(key, is_down);
-        let is_followed = before.has_ctrl();
-        unseen.key(&queue, unseen::Told { key, is_down, before, time, happened_at: 0, is_followed })
+        let (happened_at, is_followed, is_sent) = (0, before.has_ctrl(), false);
+        unseen.key(&queue, unseen::Told { key, is_down, before, time, happened_at, is_followed, is_sent }).is_some()
     };
     key(&mut unseen, RIGHT_CTRL, true, 1000);
     unseen.begin();

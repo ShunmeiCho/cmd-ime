@@ -13,16 +13,16 @@ use windows::Win32::System::Threading::{
 };
 use windows::Win32::UI::Input::KeyboardAndMouse::{GetLastInputInfo, LASTINPUTINFO};
 use windows::Win32::UI::WindowsAndMessaging::{
-    CallNextHookEx, GetMessageW, HC_ACTION, HHOOK, HOOKPROC, KBDLLHOOKSTRUCT, KillTimer, LLKHF_UP, MSG, MSLLHOOKSTRUCT,
-    PM_NOREMOVE, PeekMessageW, PostThreadMessageW, SetTimer, SetWindowsHookExW, UnhookWindowsHookEx, WH_KEYBOARD_LL,
-    WH_MOUSE_LL, WINDOWS_HOOK_ID, WM_APP, WM_LBUTTONDOWN, WM_MBUTTONDOWN, WM_MOUSEHWHEEL, WM_MOUSEWHEEL,
-    WM_RBUTTONDOWN, WM_TIMER, WM_XBUTTONDOWN,
+    CallNextHookEx, GetMessageW, HC_ACTION, HHOOK, HOOKPROC, KBDLLHOOKSTRUCT, KillTimer, LLKHF_INJECTED, LLKHF_UP, MSG,
+    MSLLHOOKSTRUCT, PM_NOREMOVE, PeekMessageW, PostThreadMessageW, SetTimer, SetWindowsHookExW, UnhookWindowsHookEx,
+    WH_KEYBOARD_LL, WH_MOUSE_LL, WINDOWS_HOOK_ID, WM_APP, WM_LBUTTONDOWN, WM_MBUTTONDOWN, WM_MOUSEHWHEEL,
+    WM_MOUSEWHEEL, WM_RBUTTONDOWN, WM_TIMER, WM_XBUTTONDOWN,
 };
 
 use super::{Wake, desktop, micros};
 use crate::keys::{Key, LEFT_CTRL, RIGHT_CTRL};
 use crate::queue::{Pace, Queue, Seen};
-use crate::unseen::{Told, Unseen};
+use crate::unseen::{Spoilt, Told, Unseen};
 
 pub static QUEUE: Queue = Queue::new();
 static PACE: Pace = Pace::new();
@@ -46,6 +46,8 @@ static CTRL: AtomicBool = AtomicBool::new(false);
 /// How often the time of the last input was looked at, and how often a Ctrl key came up after input that no hook was told of.
 static LOOKS: AtomicU64 = AtomicU64::new(0);
 static NOT_TOLD: AtomicU64 = AtomicU64::new(0);
+/// How often one came up that would have ended a tap, had a hand and a program not had one half of it each.
+static HALVED: AtomicU64 = AtomicU64::new(0);
 
 thread_local! {
     /// Only this thread is told of input, and only this one looks.
@@ -143,7 +145,8 @@ pub fn status() -> String {
     let off: String = problems().into_iter().map(|problem| format!("off: {problem}\n")).collect();
     format!(
         "{off}hook: {}, {} times, {} keys seen; the last {count} callbacks took at most {} us, 99% of them at most {} us\n\
-         keys that another program keeps: {} looks while Ctrl was down, {} times Ctrl did not count because of one\n",
+         keys that another program keeps: {} looks while Ctrl was down, {} times Ctrl did not count because of one\n\
+         Ctrl pressed by hand and let go of by a program, or the other way round: {} times it did not count because of that\n",
         if is_installed() { "installed" } else { "NOT INSTALLED" },
         installed(),
         keys_seen(),
@@ -151,6 +154,7 @@ pub fn status() -> String {
         at(99),
         LOOKS.load(Ordering::Relaxed),
         NOT_TOLD.load(Ordering::Relaxed),
+        HALVED.load(Ordering::Relaxed),
     )
 }
 
@@ -230,9 +234,15 @@ unsafe extern "system" fn on_key(code: i32, what: WPARAM, about: LPARAM) -> LRES
         let before = desktop::held();
         let happened_at = happened_at(event.time);
         let is_followed = CTRL.load(Ordering::Acquire);
-        let told = Told { key, is_down, before, time: event.time, happened_at, is_followed };
-        if with_unseen(|unseen| unseen.key(&QUEUE, told)) {
-            NOT_TOLD.fetch_add(1, Ordering::Relaxed);
+        // Also set for what a program with fewer rights sent.
+        let is_sent = event.flags.contains(LLKHF_INJECTED);
+        let told = Told { key, is_down, before, time: event.time, happened_at, is_followed, is_sent };
+        if let Some(spoilt) = with_unseen(|unseen| unseen.key(&QUEUE, told)) {
+            let count = match spoilt {
+                Spoilt::Unseen => &NOT_TOLD,
+                Spoilt::Halved => &HALVED,
+            };
+            count.fetch_add(1, Ordering::Relaxed);
         }
         wake();
         KEYS.fetch_add(1, Ordering::Relaxed);

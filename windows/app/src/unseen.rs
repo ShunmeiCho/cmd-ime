@@ -33,6 +33,17 @@ pub struct Told {
     pub happened_at: u64,
     /// Whether this program takes a Ctrl key to be down. Any thread may say that it does not any more.
     pub is_followed: bool,
+    /// Whether a program sent it, with whatever rights that has. Everything else counts as pressed by hand.
+    pub is_sent: bool,
+}
+
+/// Why the release of a Ctrl key ends no tap although nothing else says so.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Spoilt {
+    /// Input came that no hook was told of.
+    Unseen,
+    /// A hand pressed it and a program let go of it, or the other way round, and nothing but that is against a tap.
+    Halved,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -42,6 +53,9 @@ pub struct Unseen {
     ctrl: CtrlKeys,
     /// Until when what was pressed last can be a tap, by the clock of the program.
     until: u64,
+    /// Whether a program pressed the Ctrl key that a tap can come of, by the press that began the hold. The repeats of a key
+    /// that a program let go of and pressed again come from the keyboard, so they do not count.
+    is_sent: bool,
     /// Nothing was looked at yet since then.
     is_first: bool,
     seen: [u32; SEEN],
@@ -56,6 +70,7 @@ impl Unseen {
             is_on: false,
             ctrl: CtrlKeys::NONE,
             until: 0,
+            is_sent: false,
             is_first: false,
             seen: [0; SEEN],
             next: 0,
@@ -110,9 +125,11 @@ impl Unseen {
     }
 
     /// The hook was told of a key, which goes to the worker. When a Ctrl key comes up and something is left that nobody was
-    /// told of, the worker hears first that something was missed. Whether that was so.
-    pub fn key(&mut self, queue: &Queue, told: Told) -> bool {
-        let Told { key, is_down, before, time, happened_at, is_followed } = told;
+    /// told of, the worker hears first that something was missed. It hears the same when one half of a hold comes from a hand
+    /// and the other from a program: one that keeps a key and sends others in its place lets go of Ctrl for them and presses
+    /// it again, and neither the hold before that nor the one after it is a tap. What of this was so.
+    pub fn key(&mut self, queue: &Queue, told: Told) -> Option<Spoilt> {
+        let Told { key, is_down, before, time, happened_at, is_followed, is_sent } = told;
         let is_release = !is_down && matches!(key, Key::Modifier(LEFT_CTRL | RIGHT_CTRL));
         if !is_followed {
             // What was begun may have ended elsewhere, and this thread has not come to that yet. To the worker a press begins
@@ -131,6 +148,7 @@ impl Unseen {
                     // With another modifier held it is no tap from the start.
                     let is_alone = before == Held::default();
                     self.until = if is_alone { happened_at.saturating_add(LONGEST) } else { 0 };
+                    self.is_sent = is_sent;
                     // Nothing that came before it is part of this hold, not even the release of the one before that nobody
                     // told.
                     self.open = [None; OPEN];
@@ -139,16 +157,18 @@ impl Unseen {
             _ if is_down => self.until = 0,
             _ => {}
         }
+        let is_halved = is_release && is_allowed && happened_at <= self.until && self.is_sent != is_sent;
         // Windows calls the hooks for one key after the other, so whatever came before this one is through with them.
-        let is_missed = is_release && self.open.iter().any(Option::is_some);
-        if is_missed {
+        let is_unseen = is_release && self.open.iter().any(Option::is_some);
+        let spoilt = if is_unseen { Some(Spoilt::Unseen) } else { is_halved.then_some(Spoilt::Halved) };
+        if spoilt.is_some() {
             queue.miss();
         }
         queue.put(Seen::Key { key, is_down, before }, happened_at);
         if is_release && !before.after(key, is_down).has_ctrl() {
             self.end();
         }
-        is_missed
+        spoilt
     }
 
     fn note(&mut self, time: u32) {
