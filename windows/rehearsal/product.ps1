@@ -11,6 +11,9 @@
 # Beside lab.exe there have to be winime.exe and winimectl.exe in the folder product. They are the ones that would be
 # released. The folder product/stall has a build whose own callback can be made to sleep and whose hook can be taken away.
 # It is only used for what happens when Windows passes the hook over or removes it.
+#
+# Before all that each of the four other programs is opened and closed once, without a key. That is no try: it is written to
+# prepare.jsonl alone, and what is missing among the tries is missing whether it went well or not.
 
 Add-Type -TypeDefinition @'
 using System;
@@ -1187,6 +1190,85 @@ function Restore-Entry {
   "$mode, and $script:entry is selected"
 }
 
+# ---- the four programs, each opened and closed once before anything is tried
+
+# Programs of these four kinds that have a window, by name and number. What they show is not looked at.
+function Get-Others { @(Get-Process notepad, msedge, Code, WindowsTerminal -ErrorAction Ignore | Where-Object MainWindowHandle -ne ([IntPtr]::Zero) | ForEach-Object { "$($_.ProcessName) $($_.Id)" } | Sort-Object) }
+# What was started for one test document has its mark among its words. Nobody else is asked for theirs.
+function Get-Marked($mark) { @(Get-CimInstance Win32_Process -Filter "CommandLine LIKE '%$mark%'" | Select-Object @{ n = 'id'; e = { [int] $_.ProcessId } }, @{ n = 'name'; e = { $_.Name } }) }
+# What is not as it was before anything was opened.
+function Find-Changes($now, $others) {
+  foreach ($key in $now.Keys) {
+    $old, $new = ($script:snapshot[$key] -join '; '), ($now[$key] -join '; ')
+    if ($old -cne $new) { "$key was '$old' and is '$new'" }
+  }
+  $is = Get-Others
+  if (($others -join ', ') -cne ($is -join ', ')) { "the programs that were there were '$($others -join ', ')' and are '$($is -join ', ')'" }
+}
+
+# The window has to belong to a program that was started for it, and its document has to stay empty for a second. Gives the
+# number of characters, and never what they are.
+function Test-Opened($app, $mark, $folder, $began) {
+  Need ($app.mark -ceq $mark -and $app.folder -eq $folder) 'it is not the document that was to be opened'
+  Need ([Diagnostics.Process]::GetProcessById($app.process).StartTime -ge $began) 'its window belongs to a program that was there before'
+  $length, $same = $null, 0
+  for ($n = 0; $n -lt 40 -and $same -lt 4; $n++) {
+    $text = Read-App $app
+    # The title alone does not say that the program behind the field runs.
+    $is_there = $app.name -ne 'terminal' -or (Split-Path $Lab -Leaf) -in (Get-Marked $mark).name
+    $length = if ($null -ne $text) { $text.Length }
+    $same = if ($length -eq 0 -and $is_there -and [Lab.Native]::TitleOf($app.top).Contains($mark)) { $same + 1 } else { 0 }
+    Pause-For 250
+  }
+  Need ($same -ge 4) $(if ($null -eq $length) { 'its text cannot be read' } elseif ($length) { "it is not empty but has $length characters" } else { 'it does not show the test document' })
+  $length
+}
+# Ends what was started for the document and nothing else, and says what is still there after ten seconds.
+function Remove-Opened($app, $mark, $folder, $began) {
+  if ($app) { Stop-Tree $app.process $began }
+  for ($n = $gone = 0; $n -lt 40 -and $gone -lt 4; $n++) {
+    $marked = Get-Marked $mark
+    $marked | ForEach-Object { Stop-Tree $_.id $began }
+    if (-not $marked) { Remove-Item $folder -Recurse -Force -ErrorAction Ignore }
+    $left = @(
+      if ([Lab.Native]::Find($mark) -ne [IntPtr]::Zero) { 'its window' }
+      $marked | ForEach-Object { "$($_.name) $($_.id)" }
+      if (Test-Path $folder) { 'its folder' }
+    )
+    $gone = if ($left) { 0 } else { $gone + 1 }
+    Pause-For 250
+  }
+  Need ($gone -ge 4) "still there: $($left -join ', ')"
+}
+function Prepare-Program($name) {
+  $mark, $others = "cmdime-a-w$PID-$script:opened-", (Get-Others)
+  $folder = "$([IO.Path]::GetTempPath().TrimEnd('\'))\cmdime-apps\$mark"
+  $began, $app, $length, $opened_ms = [DateTime]::Now, $null, $null, $null
+  $wrong = [Collections.Generic.List[string]]::new()
+  try {
+    $app = Open-App $name
+    $opened_ms = [Math]::Round(([DateTime]::Now - $began).TotalMilliseconds)
+    $length = Test-Opened $app $mark $folder $began
+  } catch { $wrong.Add("$_") } finally {
+    try { Remove-Opened $app $mark $folder $began } catch { $wrong.Add("$_") }
+    for ($n = 0; $n -lt 40 -and (Get-FrontLayout) -ne $script:snapshot.current; $n++) { Pause-For 250 }
+    try { Find-Changes (Take-Snapshot "$Out/prepare-$name.json") $others | ForEach-Object { $wrong.Add($_) } } catch { $wrong.Add("$_") }
+    Record @{ cell = $script:cell; step = 'prepared'; program = $name; mark = $mark; opened_ms = $opened_ms; characters = $length; others = $others; wrong = @($wrong) }
+  }
+  if ($wrong) { throw ($wrong -join ' / ') }
+  "opened after $opened_ms ms, empty, and closed again; everything is as it was"
+}
+# The first start of a program on a new machine can take longer than a document is waited for. It is had here, once for each,
+# with nothing pressed, selected or brought to the front. That is no try and says nothing about first starts: it stands in a file
+# of its own, and a program that does not open, is not empty or does not go away ends everything, without another start.
+function Measure-Preparation {
+  $journal, $lost = "$Out/prepare.jsonl", $script:failed
+  foreach ($name in 'notepad', 'chromium', 'vscode', 'terminal') {
+    Measure-It "prepare $name" { Prepare-Program $name }
+    if ($script:failed -ne $lost) { throw "nothing is tried, because $name could not be prepared" }
+  }
+}
+
 function Measure-Product {
   $script:folder = "$PWD\product"
   $script:caller, $script:program, $script:rows, $script:document, $script:is_broken = $null, '', @(), $null, $false
@@ -1195,6 +1277,7 @@ function Measure-Product {
   Measure-It 'the programs' { Save-Versions "$Out/versions.json" }
   Measure-It 'the program that opens the others' { $script:program = Build-Caller; 'built' }
   Keep-Entry
+  Measure-Preparation
   Open-Other
   try {
     Begin-Entry
