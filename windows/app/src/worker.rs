@@ -120,6 +120,8 @@ pub struct Worker {
     request: Option<Request>,
     /// The window for which something was last shown.
     shown: Option<Window>,
+    /// How often a window was asked for a layout.
+    asked: u64,
 }
 
 impl Default for Worker {
@@ -133,6 +135,7 @@ impl Default for Worker {
             plan: Plan::default(),
             request: None,
             shown: None,
+            asked: 0,
         }
     }
 }
@@ -226,6 +229,7 @@ impl Worker {
         let is_there = desktop.has(target.layout);
         let front = desktop.front().filter(|_| is_there);
         let asked = front.map(|window| desktop.ask(window, target.layout).map(|()| window));
+        self.asked += u64::from(asked.is_some());
         self.end("another switch came after it", out);
         let problem = match asked {
             Some(Ok(window)) => {
@@ -340,6 +344,6 @@ impl Worker {
         for problem in &self.plan.problems {
             text += &format!("off: {problem}\n");
         }
-        text
+        text + &format!("windows were asked for a layout {} times\n", self.asked)
     }
 }

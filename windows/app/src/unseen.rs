@@ -6,7 +6,9 @@
 //! other as they are, and never by which is later: two inputs in one step cannot be told apart, and a time from before that
 //! comes back is nothing new.
 
-use crate::keys::{Held, Key, LEFT_CTRL, RIGHT_CTRL};
+use cmdime_core::gesture::MAXIMUM_TAP_HOLD;
+
+use crate::keys::{CtrlKeys, Held, Key, LEFT_CTRL, RIGHT_CTRL};
 use crate::queue::{Queue, Seen};
 
 /// Of so many inputs the times are kept. Windows notes a movement of the mouse only when the hooks are through with it, so
@@ -14,11 +16,17 @@ use crate::queue::{Queue, Seen};
 const SEEN: usize = 8;
 /// So many times that nobody was told of are kept apart. A key can be noted before its own hook is called, but only one.
 const OPEN: usize = 4;
+/// Held for longer than that, in microseconds, Ctrl is no tap whatever else happened. A little more than the core allows,
+/// because the last look comes some time after the key that it is for.
+const LONGEST: u64 = (MAXIMUM_TAP_HOLD * 1e6) as u64 + 50_000;
 
 #[derive(Clone, Copy, Debug)]
 pub struct Unseen {
     /// Whether a Ctrl key is down and the hook for the mouse in place.
     is_on: bool,
+    ctrl: CtrlKeys,
+    /// Until when what was pressed last can be a tap, by the clock of the program.
+    until: u64,
     /// Nothing was looked at yet since then.
     is_first: bool,
     seen: [u32; SEEN],
@@ -29,7 +37,15 @@ pub struct Unseen {
 impl Unseen {
     #[expect(clippy::new_without_default, reason = "it is made once, as a static")]
     pub const fn new() -> Unseen {
-        Unseen { is_on: false, is_first: false, seen: [0; SEEN], next: 0, open: [None; OPEN] }
+        Unseen {
+            is_on: false,
+            ctrl: CtrlKeys::NONE,
+            until: 0,
+            is_first: false,
+            seen: [0; SEEN],
+            next: 0,
+            open: [None; OPEN],
+        }
     }
 
     /// A Ctrl key is down, and from now on the hooks are told of the mouse as well.
@@ -42,6 +58,13 @@ impl Unseen {
     pub fn end(&mut self) {
         self.is_on = false;
         self.open = [None; OPEN];
+        self.ctrl.missed();
+    }
+
+    /// Whether to look now. Not for as long as Ctrl is down, but only for as long as a tap can come of it: the release may go to
+    /// a window with more rights, or to a program that keeps it, and then nobody tells that Ctrl is up.
+    pub fn is_wanted(&self, now: u64) -> bool {
+        self.is_on && now <= self.until
     }
 
     /// What Windows says of the last input now. Never asked in a callback: there it is the time of that very key already.
@@ -71,6 +94,18 @@ impl Unseen {
     /// told of, the worker hears first that something was missed. Whether that was so.
     pub fn key(&mut self, queue: &Queue, key: Key, is_down: bool, before: Held, time: u32, happened_at: u64) -> bool {
         self.note(time);
+        // The worker asks the same, and what it does not take for a tap needs no look.
+        let is_allowed = self.ctrl.allow(key, is_down, before, happened_at as f64 / 1e6);
+        match key {
+            _ if is_down && !is_allowed => self.until = 0,
+            Key::Modifier(code @ (LEFT_CTRL | RIGHT_CTRL)) if is_down && !before.has(code) => {
+                self.until = happened_at.saturating_add(LONGEST);
+                // Nothing that came before it is part of this hold, not even the release of the one before that nobody told.
+                self.open = [None; OPEN];
+            }
+            Key::Another if is_down => self.until = 0,
+            _ => {}
+        }
         let is_release = !is_down && matches!(key, Key::Modifier(LEFT_CTRL | RIGHT_CTRL));
         // Windows calls the hooks for one key after the other, so whatever came before this one is through with them.
         let is_missed = is_release && self.open.iter().any(Option::is_some);

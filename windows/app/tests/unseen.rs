@@ -15,6 +15,10 @@ enum What {
     Kept,
     /// The same, sent with a time of its own.
     KeptWithTime(u32),
+    /// Right Ctrl comes up in a window with more rights, or the hook is left out.
+    ReleaseKept,
+    /// The hook is told that right Ctrl goes down, and a program after it keeps that, so Windows never calls it held.
+    DownKeptAfter,
     Move,
     /// The hook is told a time that whoever sent it made up, and Windows notes when it came.
     ToldWithTime(u16, bool, u32),
@@ -46,13 +50,23 @@ impl Windows {
 
     /// How often these switch, each given with its time in milliseconds after the start.
     fn switches(&self, start: u64, inputs: &[(u64, What)]) -> usize {
+        self.play(start, inputs).0
+    }
+
+    /// And how often it was looked. The timer goes on for a minute.
+    fn play(&self, start: u64, inputs: &[(u64, What)]) -> (usize, usize) {
         let (queue, mut unseen, mut program) = (Queue::new(), Unseen::new(), Program::new());
         let mut last_input = self.time_at(0);
-        let (mut beat_at, mut now) = (None, 0);
+        let (mut beat_at, mut now, mut looks) = (None, 0, 0);
+        // Whether the hook takes a Ctrl key for down. Only what it is told changes that.
+        let mut is_followed = false;
         for (at, what) in inputs {
             let at = start + at * 1000;
             while let Some(beat) = beat_at.filter(|beat| *beat <= at) {
-                unseen.look(last_input);
+                if unseen.is_wanted(1_000_000 + beat) {
+                    unseen.look(last_input);
+                    looks += 1;
+                }
                 beat_at = Some(beat + STEP);
             }
             program.wait((at - now) as f64 / 1e6);
@@ -62,7 +76,8 @@ impl Windows {
                 ToldWithTime(.., its_own) | MoveWithTime(its_own) => its_own,
                 _ => noted,
             };
-            match *what {
+            let told = if *what == DownKeptAfter { DOWN } else { *what };
+            match told {
                 Told(key, is_down) | ToldWithTime(key, is_down, _) => {
                     last_input = noted;
                     if self.is_between && beat_at.is_some() {
@@ -70,16 +85,25 @@ impl Windows {
                     }
                     let Seen::Key { key, before, .. } = program.happens(key, is_down) else { unreachable!() };
                     unseen.key(&queue, key, is_down, before, time, 1_000_000 + at);
+                    if *what == DownKeptAfter {
+                        program.hold(&[]);
+                    }
                     let has_ctrl = before.after(key, is_down).has_ctrl();
-                    if has_ctrl && !before.has_ctrl() {
-                        unseen.begin();
-                        beat_at = Some(at + self.first_beat);
-                    } else if !has_ctrl {
-                        beat_at = None;
+                    if has_ctrl != is_followed && matches!(key, Key::Modifier(59 | 62)) {
+                        is_followed = has_ctrl;
+                        beat_at = has_ctrl.then_some(at + self.first_beat);
+                        if has_ctrl {
+                            unseen.begin();
+                        }
                     }
                 }
                 Kept => last_input = noted,
+                ReleaseKept => {
+                    last_input = noted;
+                    program.happens(RIGHT_CTRL, false);
+                }
                 KeptWithTime(its_own) => last_input = its_own,
+                DownKeptAfter => unreachable!(),
                 Move | MoveWithTime(_) => {
                     unseen.pointer(time);
                     if self.is_between && beat_at.is_some() {
@@ -95,7 +119,11 @@ impl Windows {
                 });
             }
         }
-        program.wait(1.0).asked().len()
+        while let Some(beat) = beat_at.filter(|beat| *beat <= now + 60_000_000) {
+            looks += usize::from(unseen.is_wanted(1_000_000 + beat));
+            beat_at = Some(beat + STEP);
+        }
+        (program.wait(1.0).asked().len(), looks)
     }
 }
 
@@ -166,6 +194,48 @@ fn a_tap_counts_whatever_else_the_hooks_were_told_of() {
     for (what, inputs) in taps {
         assert_eq!(at_every_moment(&inputs), [1], "{what}");
     }
+}
+
+/// Its name, what happens, and how often it may be looked at most.
+type Hold<'a> = (&'a str, &'a [(u64, What)], usize);
+
+#[test]
+fn nobody_looks_any_more_when_no_tap_can_come_of_it() {
+    // 0.8 seconds and a little more, in steps of about 16 ms, and no more in the minute after that.
+    let most = 55;
+    let repeats: Vec<_> = [0].into_iter().chain((500..9_000).step_by(33)).map(|at| (at, DownKeptAfter)).collect();
+    let holds: [Hold; 9] = [
+        ("a tap", &[(0, DOWN), (60, UP)], 4),
+        ("held for ten seconds", &[(0, DOWN), (10_000, UP)], most),
+        ("its release goes to another window", &[(0, DOWN), (200, ReleaseKept)], most),
+        ("Windows repeats it", &[(0, DOWN), (500, DOWN), (533, DOWN), (5_000, DOWN), (9_000, UP)], most),
+        ("another key goes down with it", &[(0, DOWN), (60, Told(LETTER, true)), (5_000, UP)], 4),
+        ("and a second Ctrl key", &[(0, DOWN), (60, Told(LETTER, true)), (5_000, Told(LEFT_CTRL, true))], 4 + most),
+        ("one that is let go does not end it", &[(0, DOWN), (60, Told(LETTER, false)), (700, UP)], most),
+        ("a program after this one keeps it", &repeats, most),
+        ("the other Ctrl key goes down with it", &[(0, DOWN), (60, Told(LEFT_CTRL, true)), (5_000, UP)], 4),
+    ];
+    for (what, inputs, limit) in holds {
+        let (_, looks) = AS_USUAL.play(64 * STEP, inputs);
+        assert!((limit / 2..=limit).contains(&looks), "{what}: {looks} looks");
+    }
+    // A key that is kept near the end of the longest tap is still found.
+    for at in (20..=760).step_by(20) {
+        assert_eq!(AS_USUAL.switches(64 * STEP, &[(0, DOWN), (at, Kept), (799, UP)]), 0, "{at}");
+    }
+}
+
+#[test]
+fn a_tap_of_one_ctrl_key_is_looked_at_although_nobody_told_that_the_other_came_up() {
+    let story = |kept: &[(u64, What)]| {
+        let tap = [(5_000, Told(LEFT_CTRL, true)), (5_160, Told(LEFT_CTRL, false))];
+        AS_USUAL.switches(
+            64 * STEP,
+            &in_order([(0, DOWN), (200, ReleaseKept)].into_iter().chain(tap).chain(kept.iter().copied())),
+        )
+    };
+    assert_eq!(story(&[]), 1);
+    assert_eq!(story(&[(5_060, Kept), (5_100, Kept)]), 0);
 }
 
 #[test]
@@ -239,6 +309,23 @@ fn nothing_is_looked_for_once_ctrl_is_up() {
     unseen.end();
     unseen.look(3600);
     assert!(!ctrl(&mut unseen, false, 4000), "nor of one that was given up");
+}
+
+#[test]
+fn a_press_after_something_was_missed_begins_anew() {
+    // Windows calls none of these held, so a program after this one keeps them, or their releases went by unseen.
+    let press = |unseen: &mut Unseen, at| {
+        unseen.key(&Queue::new(), Key::of(RIGHT_CTRL), true, Held::default(), (at / 1_000) as u32, at);
+        unseen.begin();
+        unseen.is_wanted(at + 16_000)
+    };
+    let mut unseen = Unseen::new();
+    assert_eq!([press(&mut unseen, 1_000_000), press(&mut unseen, 1_500_000)], [true, false], "a repeat");
+    let mut unseen = Unseen::new();
+    press(&mut unseen, 1_000_000);
+    unseen.end();
+    assert!(!unseen.is_wanted(1_032_000));
+    assert!(press(&mut unseen, 1_500_000), "for the worker it may be a tap, too");
 }
 
 #[test]

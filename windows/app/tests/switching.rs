@@ -205,3 +205,33 @@ fn the_sources_are_listed_again_once_after_every_switch() {
     program.windows_take(None).tap(RIGHT_CTRL).wait(0.1).bring(EDITOR);
     assert_eq!(program.lists_sources(), 3);
 }
+
+#[test]
+fn the_status_says_how_often_a_window_was_asked() {
+    let asked = |program: &mut Program| {
+        program.send(Input::Status { caller: 9 });
+        let status = program.answers().pop().unwrap().2;
+        let line = status.lines().find(|line| line.starts_with("windows were asked for a layout")).unwrap().to_owned();
+        line.split(' ').nth(6).unwrap().parse::<usize>().unwrap()
+    };
+    let mut program = Program::new();
+    assert_eq!(asked(&mut program), 0);
+    program.tap(RIGHT_CTRL).wait(1.0);
+    assert_eq!(asked(&mut program), 1);
+
+    // Not a tap, no window, no layout, and then no such source at all: nothing is asked for.
+    program.press(RIGHT_CTRL).wait(1.0).release(RIGHT_CTRL).wait(1.0);
+    program.press(RIGHT_CTRL).send(Input::Missed).release(RIGHT_CTRL).wait(1.0);
+    program.bring_quietly(None);
+    program.tap(RIGHT_CTRL).wait(1.0);
+    program.bring(NOTEPAD);
+    program.windows_unload(&[CHINESE]);
+    program.tap(RIGHT_CTRL).wait(1.0);
+    program.send(Input::Sources(Ok(sources()[..1].to_vec()))).tap(RIGHT_CTRL).wait(1.0);
+    assert_eq!((asked(&mut program), program.asked().len()), (1, 1));
+
+    // A window that says no was asked all the same, and so was one that a command is for.
+    program.windows_refuse("access denied");
+    program.tap(LEFT_CTRL).wait(1.0).send(Input::Switch { slot: "english".into(), caller: 1 }).wait(1.0);
+    assert_eq!((asked(&mut program), program.asked().len()), (3, 3));
+}

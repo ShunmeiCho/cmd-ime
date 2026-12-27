@@ -32,7 +32,7 @@ use super::indicator::Indicator;
 use super::profiles::{Profiles, tag_of};
 use super::registry::Watch;
 use super::tray::{self, Choice, Tray};
-use super::{ToWorker, Wake, close, desktop, files, hook, pipe, seconds, wide, work};
+use super::{ToWorker, Wake, close, desktop, files, hook, pipe, wide, work};
 use crate::plan::Plan;
 use crate::sources::{self, Layout, Listing};
 use crate::watchdog::Watchdog;
@@ -90,8 +90,6 @@ struct Interface {
     file: Option<Result<Vec<u8>, String>>,
     looks: u64,
     watchdog: Watchdog,
-    /// When Windows last reported a key without the hook, in the milliseconds that it is running.
-    raw_key: u64,
     front: Option<Window>,
     /// A window with more rights is in front. Its keys are not for this program.
     is_blind: bool,
@@ -155,7 +153,6 @@ pub fn run() -> windows::core::Result<()> {
         file: None,
         looks: 0,
         watchdog: Watchdog::default(),
-        raw_key: 0,
         front: None,
         is_blind: false,
         hears_of_locks: false,
@@ -253,9 +250,13 @@ impl Interface {
         self.looks += 1;
         // A notice may have been lost while something else was going on.
         self.take_news();
-        let front = desktop::front();
+        let (at, front, then) = (running_for(), desktop::front(), running_for());
         if front != self.front {
             self.front_changed(front);
+        }
+        // When the clock went on meanwhile, nobody knows on which side of that the window was found.
+        if at == then {
+            self.watchdog.was_there(at, self.is_blind);
         }
         if self.methods.as_ref().is_some_and(Watch::has_changed) {
             self.heard_at = self.looks;
@@ -296,11 +297,8 @@ impl Interface {
 
     /// Compares what the hook saw with what came.
     fn watch_over_the_hook(&mut self) {
-        if self.is_blind {
-            self.watchdog.excuse(running_for());
-        }
         // A hook that could not be installed is tried again by its own thread.
-        let is_lost = hook::is_installed() && self.watchdog.look(seconds(), hook::last_seen(), self.raw_key);
+        let is_lost = hook::is_installed() && self.watchdog.look(running_for(), hook::last_seen());
         if is_lost && hook::install_again() {
             files::log("the hook has missed keys for a second");
         }
@@ -335,12 +333,12 @@ impl Interface {
     /// A window has come to the front, and may have left again by now: every one of them ends what was begun for the one
     /// before.
     fn front_changed(&mut self, front: Option<Window>) {
-        // What is missing by now was typed before, and has nothing to do with the rights of this window.
-        self.watch_over_the_hook();
         self.front = front;
         let was_blind = std::mem::replace(&mut self.is_blind, front.is_some_and(has_more_rights));
         self.to_worker.send(Input::Front(front));
-        if was_blind && !self.is_blind {
+        // What goes up and down in a window with more rights is not seen here, neither the release of a key from before it
+        // came nor the press of one that is still down when it leaves.
+        if was_blind || self.is_blind {
             hook::missed();
         }
         // Whoever has just added an input source did it in another window.
@@ -364,12 +362,21 @@ fn running_for() -> u64 {
     unsafe { GetTickCount64() }
 }
 
-unsafe extern "system" fn on_event(_: HWINEVENTHOOK, event: u32, window: HWND, _: i32, _: i32, _: u32, _: u32) {
+/// The same for something that says when it happened with the lower half of that number.
+fn running_at(time: u32) -> u64 {
+    let now = running_for();
+    now.saturating_sub((now as u32).wrapping_sub(time).into())
+}
+
+unsafe extern "system" fn on_event(_: HWINEVENTHOOK, event: u32, window: HWND, _: i32, _: i32, _: u32, time: u32) {
     if event == EVENT_SYSTEM_DESKTOPSWITCH {
         // The screen that asks for more rights comes or goes. Keys let go there are not seen here.
         hook::missed();
     } else {
-        with(|interface| interface.front_changed(Some(Window(window.0 as isize))));
+        with(|interface| {
+            interface.front_changed(Some(Window(window.0 as isize)));
+            interface.watchdog.came(running_at(time), interface.is_blind);
+        });
     }
 }
 
@@ -378,10 +385,9 @@ unsafe extern "system" fn on_message(window: HWND, message: u32, what: WPARAM, a
         NEWS => with(Interface::take_news),
         WM_TIMER => with(Interface::look),
         WM_INPUT => {
-            let now = running_for();
-            // It has the lower half of that number, as it was then. SAFETY: takes nothing and returns a number.
-            let age = (now as u32).wrapping_sub(unsafe { GetMessageTime() } as u32);
-            with(|interface| interface.raw_key = now.saturating_sub(age.into()));
+            // SAFETY: takes nothing and returns a number.
+            let at = running_at(unsafe { GetMessageTime() } as u32);
+            with(|interface| interface.watchdog.key(at));
             // SAFETY: the parameters go on as they came. Windows frees the event there.
             return unsafe { DefWindowProcW(window, message, what, about) };
         }
@@ -433,9 +439,13 @@ fn open_menu(window: HWND) {
     }
 }
 
-/// Whether a window runs above this program, which then gets none of its keys. One that cannot be asked counts as well.
+/// Whether a window runs above this program, which then gets none of its keys. One that cannot be asked counts as well, but
+/// not one that is gone by now.
 fn has_more_rights(window: Window) -> bool {
     let (_, process) = desktop::owner_of(desktop::handle(window));
+    if process == 0 {
+        return false;
+    }
     // SAFETY: the handles are closed after use; the one of this process needs no closing.
     unsafe {
         let Ok(handle) = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, process) else { return true };

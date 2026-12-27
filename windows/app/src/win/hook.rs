@@ -229,6 +229,11 @@ unsafe extern "system" fn on_key(code: i32, what: WPARAM, about: LPARAM) -> LRES
         let (key, is_down) = (Key::of(event.vkCode as u16), !event.flags.contains(LLKHF_UP));
         let before = desktop::held();
         let happened_at = happened_at(event.time);
+        if !CTRL.load(Ordering::Acquire) {
+            // What was begun may have ended elsewhere, and this thread has not come to that yet. To the worker the key begins
+            // anew, so it has to be looked at as well.
+            with_unseen(Unseen::end);
+        }
         if with_unseen(|unseen| unseen.key(&QUEUE, key, is_down, before, event.time, happened_at)) {
             NOT_TOLD.fetch_add(1, Ordering::Relaxed);
         }
@@ -328,9 +333,11 @@ fn run(module: HINSTANCE) {
             #[cfg(feature = "stall")]
             TAKE_AWAY => _ = remove(&mut hooks.keyboard.clone()),
             WM_TIMER if hooks.beat == Some(message.wParam.0) => {
-                LOOKS.fetch_add(1, Ordering::Relaxed);
-                if let Some(time) = last_input() {
-                    with_unseen(|unseen| unseen.look(time));
+                if with_unseen(|unseen| unseen.is_wanted(micros())) {
+                    LOOKS.fetch_add(1, Ordering::Relaxed);
+                    if let Some(time) = last_input() {
+                        with_unseen(|unseen| unseen.look(time));
+                    }
                 }
             }
             WM_TIMER => {

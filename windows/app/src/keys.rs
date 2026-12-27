@@ -103,12 +103,14 @@ struct Down {
 /// The two Ctrl keys, as long as they went down and were not seen to come up. Windows says of every key what is held, but
 /// not of one that a program after this one keeps for itself: that one is repeated like a new press every time, and the
 /// program may stop keeping it halfway. No repeat may begin a tap, or what came before it would be forgotten.
-#[derive(Debug, Default)]
+#[derive(Clone, Copy, Debug, Default)]
 pub struct CtrlKeys {
     down: [Option<Down>; 2],
 }
 
 impl CtrlKeys {
+    pub const NONE: CtrlKeys = CtrlKeys { down: [None; 2] };
+
     /// Whether this can belong to a tap. If not, nothing that has begun can either.
     pub fn allow(&mut self, key: Key, is_down: bool, before: Held, at: f64) -> bool {
         // The whole microseconds that the queue had. Between two times in seconds the same pause comes out longer or shorter
