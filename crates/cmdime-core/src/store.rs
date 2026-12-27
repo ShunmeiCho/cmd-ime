@@ -6,6 +6,7 @@ use crate::model::{Binding, CURRENT_VERSION, Config, KeptLauncher, KeyTrigger, S
 use crate::rules::{AppRule, ProgramRule, WebsiteRule};
 use crate::text;
 use serde_json::Value;
+use std::fmt;
 
 fn value_of(bytes: &[u8]) -> ReadResult<Value> {
     json::parse(&json::text_of(bytes)?)
@@ -20,6 +21,14 @@ pub struct Unreadable {
     /// Something that has to be there is not, rather than being of another kind.
     pub missing: bool,
 }
+
+impl fmt::Display for Unreadable {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(&self.reason)
+    }
+}
+
+impl std::error::Error for Unreadable {}
 
 /// A file as it is, before any migration, with the number of bindings it holds that this build
 /// cannot read, or why it cannot be used.
