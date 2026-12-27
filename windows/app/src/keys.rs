@@ -89,12 +89,13 @@ fn bit(code: i64) -> u8 {
 
 /// The settings of Windows offer about 250 ms to a second before a key that is held is repeated. The real delay depends on the
 /// keyboard, and the filter keys allow a much longer one, so these two are chosen close to that and are no bounds.
-const NO_REPEAT_BEFORE: f64 = 0.2;
-const NO_REPEAT_AFTER: f64 = 1.1;
+/// In microseconds.
+const NO_REPEAT_BEFORE: u64 = 200_000;
+const NO_REPEAT_AFTER: u64 = 1_100_000;
 
 #[derive(Clone, Copy, Debug)]
 struct Down {
-    at: f64,
+    at: u64,
     /// It went down again without coming up, and Windows did not call it held: another program keeps it for itself.
     is_kept: bool,
 }
@@ -110,9 +111,13 @@ pub struct CtrlKeys {
 impl CtrlKeys {
     /// Whether this can belong to a tap. If not, nothing that has begun can either.
     pub fn allow(&mut self, key: Key, is_down: bool, before: Held, at: f64) -> bool {
+        // The whole microseconds that the queue had. Between two times in seconds the same pause comes out longer or shorter
+        // the later it is, and would end up on either side of a limit.
+        let at = (at * 1e6).round() as u64;
+        let since = |down: Down| at.saturating_sub(down.at);
         // One that was not repeated for longer than that is taken to have been let go where the hook does not see it. That
         // is only asked when a key comes, and at that very age it still counts as down.
-        self.down = self.down.map(|down| down.filter(|down| at - down.at <= NO_REPEAT_AFTER));
+        self.down = self.down.map(|down| down.filter(|down| since(*down) <= NO_REPEAT_AFTER));
         let (side, code) = match key {
             Key::Modifier(LEFT_CTRL) => (0, LEFT_CTRL),
             Key::Modifier(RIGHT_CTRL) => (1, RIGHT_CTRL),
@@ -125,7 +130,7 @@ impl CtrlKeys {
             return is_held;
         }
         self.down[side] = if is_held { known } else { Some(Down { at, is_kept: known.is_some() }) };
-        let is_repeat = known.is_some_and(|down| !is_held || at - down.at < NO_REPEAT_BEFORE);
+        let is_repeat = known.is_some_and(|down| !is_held || since(down) < NO_REPEAT_BEFORE);
         !is_repeat && self.down[1 - side].is_none()
     }
 

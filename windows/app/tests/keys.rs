@@ -337,6 +337,46 @@ fn a_key_in_between_does_not_make_a_repeat_a_new_press() {
     }
 }
 
+/// How often a switch is asked for when Ctrl goes down, a second press comes so many microseconds later, and that one is
+/// let go. The times go through the queue, as those of the hook thread do. `held` is what Windows calls held in between.
+fn asks_after(start: u64, apart: u64, [first, second]: [u16; 2], held: &[u16]) -> usize {
+    let (mut program, queue) = (Program::new(), Queue::new());
+    for (at, key, is_down) in
+        [(start, first, true), (start + apart, second, true), (start + apart + 60_000, second, false)]
+    {
+        queue.put(program.happens(key, is_down), at);
+        hand_over(|| None, &queue, |input| _ = program.send(input));
+        if at == start {
+            program.hold(held);
+        }
+    }
+    program.wait(0.1).asked().len()
+}
+
+#[test]
+fn how_long_a_press_counts_does_not_depend_on_when_the_program_started() {
+    // From the first second to the last one that the queue has room for.
+    for start in [1, 3, 15, 600, 3600, 86_400, 281_474_000].map(|seconds| seconds * 1_000_000 + 4) {
+        for (first, second) in [LEFT_CTRL, RIGHT_CTRL].into_iter().flat_map(|key| [(key, LEFT_CTRL), (key, RIGHT_CTRL)])
+        {
+            for (apart, asked) in [(1_099_999, 0), (1_100_000, 0), (1_100_001, 1)] {
+                let case = (start, apart, first, second);
+                assert_eq!(asks_after(start, apart, [first, second], &[]), asked, "let go unseen: {case:x?}");
+            }
+        }
+        for key in [LEFT_CTRL, RIGHT_CTRL] {
+            for (apart, asked) in [(199_999, 0), (200_000, 1), (200_001, 1)] {
+                assert_eq!(
+                    asks_after(start, apart, [key, key], &[key]),
+                    asked,
+                    "still held: {:x?}",
+                    (start, apart, key)
+                );
+            }
+        }
+    }
+}
+
 #[test]
 fn a_ctrl_key_with_another_modifier_that_is_kept_is_no_tap() {
     for ctrl in [LEFT_CTRL, RIGHT_CTRL] {
