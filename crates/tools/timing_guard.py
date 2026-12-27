@@ -48,6 +48,8 @@ def foreign_builds(own_pid=None):
     """Build processes that are neither `own_pid` nor descend from it."""
     own_pid = own_pid or os.getpid()
     table = _process_table()
+    if own_pid not in table:
+        raise RuntimeError("ps does not list this process, so what it leaves out may be a build")
     found = []
     for pid, (_, name) in table.items():
         if name not in BUILD_NAMES:

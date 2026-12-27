@@ -90,7 +90,8 @@ pub type Sides = BTreeMap<Modifier, Side>;
 pub struct KeyTrigger {
     pub kind: TriggerKind,
     pub gesture: Gesture,
-    /// The platform's own key code: a virtual key code on macOS, a virtual key on Windows.
+    /// The macOS virtual key code of the key, on every platform: they share the file, and one whose system numbers its
+    /// keys otherwise translates.
     pub key_code: i64,
     pub key_name: String,
     /// Sorted when made here, kept as written when read from a file.
@@ -138,7 +139,7 @@ impl KeyTrigger {
         self
     }
 
-    fn valid_sides(sides: Sides, kind: TriggerKind, modifiers: &[Modifier]) -> Sides {
+    pub fn valid_sides(sides: Sides, kind: TriggerKind, modifiers: &[Modifier]) -> Sides {
         sides.into_iter().filter(|(m, _)| kind == TriggerKind::KeyPress && modifiers.contains(m) && !m.is_latching()).collect()
     }
 
@@ -332,9 +333,27 @@ impl Json for Binding {
     }
 }
 
+/// A system whose input sources the settings name. One file serves them all, and as no id of one means anything to
+/// another, each has a field of its own there for the ids a slot prefers.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Platform {
+    Mac,
+    Windows,
+}
+
+impl Platform {
+    fn preferred_ids_field(self) -> &'static str {
+        match self {
+            Platform::Mac => "preferredIDs",
+            Platform::Windows => "windowsPreferredIDs",
+        }
+    }
+}
+
 /// How a slot finds its input source.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct SourcePreference {
+    /// Those of the platform the settings were read for. Another one's are in `extra`, under their own name.
     pub preferred_ids: Vec<String>,
     pub language_prefixes: Vec<String>,
     pub name_contains: Vec<String>,
@@ -349,26 +368,47 @@ impl SourcePreference {
     }
 }
 
-impl Json for SourcePreference {
-    fn read(value: &Value) -> ReadResult<Self> {
+impl SourcePreference {
+    /// The ids of another platform are not looked into: what they may be is for that one to say, and here they are kept
+    /// like any field this build does not know.
+    fn read_for(platform: Platform, value: &Value) -> ReadResult<Self> {
         let f = Fields::of(value)?;
+        let ids = platform.preferred_ids_field();
         Ok(SourcePreference {
-            preferred_ids: f.or("preferredIDs", Vec::new())?,
+            preferred_ids: f.or(ids, Vec::new())?,
             language_prefixes: f.or("languagePrefixes", Vec::new())?,
             name_contains: f.or("nameContains", Vec::new())?,
             fallback_language: f.maybe("fallbackLanguage")?,
-            extra: f.rest(&["preferredIDs", "languagePrefixes", "nameContains", "fallbackLanguage"]),
+            extra: f.rest(&[ids, "languagePrefixes", "nameContains", "fallbackLanguage"]),
         })
     }
 
-    fn write(&self) -> Value {
+    fn write_for(&self, platform: Platform) -> Value {
         Writer::default()
-            .put("preferredIDs", &self.preferred_ids)
+            .put(platform.preferred_ids_field(), &self.preferred_ids)
             .put("languagePrefixes", &self.language_prefixes)
             .put("nameContains", &self.name_contains)
             .put_some("fallbackLanguage", &self.fallback_language)
             .extra(&self.extra)
             .done()
+    }
+}
+
+fn read_sources(platform: Platform, stored: &Value) -> ReadResult<BTreeMap<String, SourcePreference>> {
+    let read = |(slot, stored): (&String, &Value)| {
+        let preference = SourcePreference::read_for(platform, stored).map_err(|e| e.within(slot))?;
+        Ok((slot.clone(), preference))
+    };
+    Fields::of(stored)?.0.iter().map(read).collect()
+}
+
+impl Json for SourcePreference {
+    fn read(value: &Value) -> ReadResult<Self> {
+        Self::read_for(Platform::Mac, value)
+    }
+
+    fn write(&self) -> Value {
+        self.write_for(Platform::Mac)
     }
 }
 
@@ -602,8 +642,18 @@ pub struct Kept {
     pub app_rules: Unreadable,
     pub website_rules: Unreadable,
     pub program_rules: Unreadable,
-    /// The launcher's setting as written, when this build cannot read it or it has fields of its own.
-    pub launcher: Option<Extra>,
+    pub launcher: KeptLauncher,
+}
+
+/// What the file says of the launcher's setting beyond this build's understanding.
+#[derive(Debug, Clone, Default)]
+pub enum KeptLauncher {
+    #[default]
+    Nothing,
+    /// It reads, and has fields of its own.
+    Fields(Extra),
+    /// It does not read, and this is all of it.
+    Unread(Value),
 }
 
 /// None of it makes other settings, but for how many bindings do not read: the app tells the user of those.
@@ -709,9 +759,22 @@ impl Config {
         result
     }
 
-    /// Reads the settings without migrating them. A binding or rule this build does not know is set
-    /// aside in kept; anything else of the wrong shape fails the whole file.
+    /// Reads the settings of a file without migrating them, and says how many bindings did not read.
+    /// Every slot a binding switches to is in the list afterwards.
     pub fn read_counting(value: &Value) -> ReadResult<(Config, usize)> {
+        Self::read_counting_for(Platform::Mac, value)
+    }
+
+    pub(crate) fn read_counting_for(platform: Platform, value: &Value) -> ReadResult<(Config, usize)> {
+        let mut config = Self::read_as_given(platform, value)?;
+        config.slots = normalized_slots(config.slots, &config.bindings);
+        let unread = config.kept.bindings.0.len();
+        Ok((config, unread))
+    }
+
+    /// A binding or rule this build does not know is set aside in kept; anything else of the wrong
+    /// shape fails the whole of it.
+    fn read_as_given(platform: Platform, value: &Value) -> ReadResult<Config> {
         let f = Fields::of(value)?;
         let version = f.or("version", 1)?;
         let stored_size: Option<f64> = f.maybe("switchIndicatorSizeFactor")?;
@@ -732,29 +795,24 @@ impl Config {
             Unreadable::split::<WebsiteRule>(f.raw("websiteRules")).map_err(|e| e.within("websiteRules"))?;
         let (program_rules, unread_program_rules) =
             Unreadable::split::<ProgramRule>(f.raw("programRules")).map_err(|e| e.within("programRules"))?;
-        let Some(stored_bindings) = f.raw("bindings") else { return Err(ReadError::new("is missing").within("bindings")) };
+        let Some(stored_bindings) = f.raw("bindings") else { return Err(ReadError::missing("bindings")) };
         let (bindings, unread_bindings) = Unreadable::split::<Binding>(Some(stored_bindings)).map_err(|e| e.within("bindings"))?;
-        let unread_count = unread_bindings.0.len();
         let slots = f.maybe("slots")?.unwrap_or_else(Slot::legacy_defaults);
         let (launcher_default, launcher) = match f.raw("launcherDefault") {
-            None => (LauncherDefault::English, None),
+            None => (LauncherDefault::English, KeptLauncher::Nothing),
             Some(stored) => match LauncherDefault::read(stored) {
                 Ok(setting) => {
                     let extra = Fields::of(stored).map(|f| f.rest(&["kind", "slot"])).unwrap_or_default();
-                    (setting, (!extra.is_empty()).then_some(extra))
+                    (setting, if extra.is_empty() { KeptLauncher::Nothing } else { KeptLauncher::Fields(extra) })
                 }
-                Err(_) => {
-                    let mut raw = Object::new();
-                    raw.insert("launcherDefault".into(), stored.clone());
-                    (LauncherDefault::English, Some(Extra(raw)))
-                }
+                Err(_) => (LauncherDefault::English, KeptLauncher::Unread(stored.clone())),
             },
         };
-        let config = Config {
+        Ok(Config {
             version,
             has_completed_setup: f.or("hasCompletedSetup", true)?,
             last_seen_whats_new: f.maybe("lastSeenWhatsNewVersion")?,
-            slots: normalized_slots(slots, &bindings),
+            slots,
             shows_indicator: f.or("showSwitchIndicator", true)?,
             indicator_size,
             indicator_colour_style: f.or("switchIndicatorColorStyle", ColourStyle::Role)?,
@@ -775,7 +833,10 @@ impl Config {
             shows_caps_lock: f.or("showCapsLockIndicator", false)?,
             auto_space: f.or("autoSpaceBetweenChineseAndEnglish", false)?,
             bindings,
-            input_sources: f.need("inputSources")?,
+            input_sources: match f.raw("inputSources") {
+                Some(stored) => read_sources(platform, stored).map_err(|e| e.within("inputSources"))?,
+                None => return Err(ReadError::missing("inputSources")),
+            },
             kept: Kept {
                 fields: f.rest(&KNOWN_FIELDS),
                 bindings: unread_bindings,
@@ -784,8 +845,14 @@ impl Config {
                 program_rules: unread_program_rules,
                 launcher,
             },
-        };
-        Ok((config, unread_count))
+        })
+    }
+
+    /// Without the entries and values this build cannot read, for a platform whose own types have no
+    /// place for them. They are still in the file, and saving with the file at hand keeps them.
+    pub fn known_only(self) -> Config {
+        let nothing = Config { bindings: Vec::new(), ..Config::default() };
+        self.with_unknown_of(nothing)
     }
 }
 
@@ -817,15 +884,22 @@ pub fn normalized_slots(slots: Vec<Slot>, bindings: &[Binding]) -> Vec<Slot> {
 }
 
 impl Json for Config {
+    /// Settings from the program itself, which come as they are.
     fn read(value: &Value) -> ReadResult<Self> {
-        Self::read_counting(value).map(|(config, _)| config)
+        Self::read_as_given(Platform::Mac, value)
     }
 
     fn write(&self) -> Value {
+        self.write_for(Platform::Mac)
+    }
+}
+
+impl Config {
+    pub(crate) fn write_for(&self, platform: Platform) -> Value {
         let launcher = match (&self.launcher_default, &self.kept.launcher) {
             // Unreadable and never set to anything else here: as it was written.
-            (LauncherDefault::English, Some(kept)) if kept.0.contains_key("launcherDefault") => kept.0.get("launcherDefault").cloned(),
-            (setting, Some(kept)) if !kept.0.contains_key("launcherDefault") => {
+            (LauncherDefault::English, KeptLauncher::Unread(kept)) => Some(kept.clone()),
+            (setting, KeptLauncher::Fields(kept)) => {
                 let mut object = setting.write().as_object().cloned().unwrap_or_default();
                 kept.add_to(&mut object);
                 Some(Value::Object(object))
@@ -834,7 +908,8 @@ impl Json for Config {
             (LauncherDefault::English, _) => None,
             (setting, _) => Some(setting.write()),
         };
-        Writer::default()
+        let source = |(slot, preference): (&String, &SourcePreference)| (slot.clone(), preference.write_for(platform));
+        let mut file = Writer::default()
             .put("version", &self.version)
             .put("hasCompletedSetup", &self.has_completed_setup)
             .put_some("lastSeenWhatsNewVersion", &self.last_seen_whats_new)
@@ -865,10 +940,9 @@ impl Json for Config {
             .put("restoreAfterPasswordField", &self.restores_after_password)
             .put("showCapsLockIndicator", &self.shows_caps_lock)
             .put_if(self.auto_space, "autoSpaceBetweenChineseAndEnglish", &true)
-            .put("bindings", &self.kept.bindings.merge(&self.bindings))
-            .put("inputSources", &self.input_sources)
-            .extra(&self.kept.fields)
-            .done()
+            .put("bindings", &self.kept.bindings.merge(&self.bindings));
+        file.0.insert("inputSources".to_owned(), self.input_sources.iter().map(source).collect());
+        file.extra(&self.kept.fields).done()
     }
 }
 

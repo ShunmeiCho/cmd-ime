@@ -19,6 +19,12 @@ public struct CoreError: Error, Equatable {
 
 /// The core by function name. Everything but a key press goes through here; for keys see Arbiter.
 public enum Core {
+    /// What the library in this program was built from. `script/check_linked_core.sh` reads the same from the file.
+    public static let build: String = {
+        let build = cmdime_core_build()
+        return String(decoding: UnsafeBufferPointer(start: build.data, count: build.count), as: UTF8.self)
+    }()
+
     /// Calls name with input as JSON, and with a file's bytes for the calls that read one.
     public static func call<Input: Encodable, Output: Decodable>(
         _ name: String,
@@ -26,7 +32,21 @@ public enum Core {
         file: Data? = nil,
         as output: Output.Type = Output.self
     ) throws -> Output {
-        let answer = answer(to: name, input: try JSONEncoder().encode(input), file: file)
+        try call(name, json: try JSONEncoder().encode(input), file: file)
+    }
+
+    /// The same with the input as JSON already.
+    public static func call<Output: Decodable>(
+        _ name: String,
+        json input: Data,
+        file: Data? = nil,
+        as output: Output.Type = Output.self
+    ) throws -> Output {
+        try read(answer(to: name, input: input, file: file))
+    }
+
+    /// The result in an answer as the core gave it.
+    public static func read<Output: Decodable>(_ answer: Data, as output: Output.Type = Output.self) throws -> Output {
         do {
             return try JSONDecoder().decode(Answer<Output>.self, from: answer).value
         } catch let failure as Failure {

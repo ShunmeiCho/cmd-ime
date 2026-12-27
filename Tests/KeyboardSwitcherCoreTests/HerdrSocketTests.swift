@@ -27,7 +27,8 @@ struct HerdrSocketTests {
             guard connection >= 0 else { return }
             defer { close(connection) }
             var noSignal: Int32 = 1
-            setsockopt(connection, SOL_SOCKET, SO_NOSIGPIPE, &noSignal, socklen_t(MemoryLayout<Int32>.size))
+            // Refused once the other end has closed: a write would then end the whole test process.
+            guard setsockopt(connection, SOL_SOCKET, SO_NOSIGPIPE, &noSignal, socklen_t(MemoryLayout<Int32>.size)) == 0 else { return }
             var request = [UInt8](repeating: 0, count: 128)
             _ = Darwin.read(connection, &request, request.count)
             for byte in Array(reply.utf8) {

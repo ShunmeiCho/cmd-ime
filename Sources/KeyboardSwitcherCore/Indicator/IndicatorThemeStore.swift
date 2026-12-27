@@ -35,8 +35,10 @@ public struct IndicatorThemeStore {
     static let copySuffix = " Copy"
 
     public let directory: URL
+    private let configStore: ConfigStore
 
     public init(configStore: ConfigStore) {
+        self.configStore = configStore
         directory = configStore.themesDirectoryURL
     }
 
@@ -86,18 +88,28 @@ public struct IndicatorThemeStore {
         return destination
     }
 
-    /// Validates before anything is copied; an id that is already taken gets a suffix.
-    public func importing(from source: URL, existing: [IndicatorTheme]) throws(IndicatorThemeStoreError) -> IndicatorTheme {
-        guard FileManager.default.fileExists(atPath: source.path) else { throw .notFound(source.lastPathComponent) }
+    /// Saves a theme that is selected next. Once no settings are saved any more the selection would not be either,
+    /// and a file nobody uses would stay behind.
+    @discardableResult
+    public func savingToSelect(_ theme: IndicatorTheme) throws -> URL {
+        try configStore.refuseOnceTheCoreFailed()
+        return try saving(theme)
+    }
+
+    /// Validates before anything is copied; an id that is already taken gets a suffix. The theme is selected next.
+    public func importing(from source: URL, existing: [IndicatorTheme]) throws -> IndicatorTheme {
+        guard FileManager.default.fileExists(atPath: source.path) else {
+            throw IndicatorThemeStoreError.notFound(source.lastPathComponent)
+        }
         var theme: IndicatorTheme
         switch Self.reading(source) {
         case let .success(decoded): theme = decoded
-        case let .failure(issue): throw .invalid(issue)
+        case let .failure(issue): throw IndicatorThemeStoreError.invalid(issue)
         }
         if existing.contains(where: { $0.id == theme.id }) {
             theme.id = Self.freeID(base: theme.id, existing: existing)
         }
-        try saving(theme)
+        try savingToSelect(theme)
         return theme
     }
 

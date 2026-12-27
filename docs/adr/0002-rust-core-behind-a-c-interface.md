@@ -29,3 +29,21 @@ Rejected:
 - One crate for everything: the C interface and its unsafe code would come along to Windows, which has no use for them.
 - A crate per area (gestures, settings, rules): they share the settings types and are always released together, so the borders would add public interface and nothing else.
 - Keeping the decisions in Swift and sharing recorded cases between two implementations: no bridge at all, but every change to a gesture would be made twice.
+
+## Event tap thread and language
+
+The tap is made and answered in Swift, on a thread and a run loop of its own; every key it gets goes to the arbiter in the core through the C interface. ADR 0003 has the details.
+
+Rejected:
+
+- The tap in Rust: it would need bindings to Core Graphics and Core Foundation for a few calls that Swift has already, and the switch it leads to goes back to Swift on the main thread anyway.
+- The tap on the main run loop, as before: whatever holds the main thread holds every key.
+
+## Ordering during a stall
+
+A letter typed right after a trigger waits for the switch, but only for a moment: when the main thread is held up for longer, the letter goes to the source still selected and the switch follows. ADR 0003 gives the limits and the reasons.
+
+Rejected:
+
+- Waiting however long it takes: a held-up main thread would hold typing again.
+- Not waiting: letters would now and then overtake the switch with nothing held up.

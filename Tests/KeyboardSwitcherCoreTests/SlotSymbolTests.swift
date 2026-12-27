@@ -114,8 +114,10 @@ final class SlotSymbolTests: XCTestCase {
         XCTAssertNil(try JSONDecoder().decode(SwitchSlot.self, from: plain).symbol)
         XCTAssertFalse(String(decoding: try JSONEncoder().encode(SwitchSlot.legacyDefaults[0]), as: UTF8.self).contains("symbol"))
 
-        let invalid = Data(##"{"id":"english","name":"English","tintHex":"#4D8CFF","symbol":"ABCD"}"##.utf8)
-        XCTAssertNil(try JSONDecoder().decode(SwitchSlot.self, from: invalid).symbol)
+        let invalid = Data(##"{"slots":[{"id":"english","symbol":"ABCD"}],"bindings":[],"inputSources":{}}"##.utf8)
+        let config = try JSONDecoder().decode(SwitcherConfig.self, from: invalid)
+        XCTAssertEqual(config.slots.map(\.id), [.english])
+        XCTAssertNil(config.slots[0].symbol)
 
         let slot = SwitchSlot(id: .english, name: "English", tintHex: "#4D8CFF", symbol: "En")
         XCTAssertEqual(try JSONDecoder().decode(SwitchSlot.self, from: JSONEncoder().encode(slot)), slot)

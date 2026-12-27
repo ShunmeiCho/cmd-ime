@@ -386,6 +386,24 @@ fn t1_how_long_a_key_was_held_does_not_grow_by_the_delay() {
 }
 
 #[test]
+fn t1_a_release_at_the_hold_limit_counts_at_any_point_on_the_clock() {
+    let bindings = [switch(tap(LEFT_COMMAND_KEY), "english")];
+    let releases = |down: f64, up: f64| {
+        let steps = [flags(LEFT_COMMAND_KEY, LEFT_COMMAND, down), flags(LEFT_COMMAND_KEY, 0, up)];
+        fired(&bindings, &steps)[1].len()
+    };
+    for start in [1_000_000_u64, 3_000_005, 15_000_000, 3_600_000_000, (1 << 48) - 2_000_000] {
+        for gap in [799_999, 800_000, 800_001] {
+            let taps = releases(start as f64 / 1e6, (start + gap) as f64 / 1e6);
+            assert_eq!(taps, usize::from(gap <= 800_000), "start {start}, held {gap} microseconds");
+        }
+    }
+    // A finer clock can tell that either end of the press was a little further out.
+    assert_eq!(releases(15.0, 15.800_000_001), 0);
+    assert_eq!(releases(14.999_999_999, 15.8), 0);
+}
+
+#[test]
 fn t1_two_taps_too_far_apart_are_two_single_taps_however_they_are_handled() {
     let steps = [
         flags(LEFT_COMMAND_KEY, LEFT_COMMAND, 1.0),

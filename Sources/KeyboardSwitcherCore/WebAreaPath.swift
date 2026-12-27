@@ -15,4 +15,10 @@ public enum WebAreaPath {
         guard reachedTop else { return nil }
         return rolesFromFocus.lastIndex(of: webAreaRole)
     }
+
+    /// Whether the walk shows that focus is in the browser's own controls: it went all the way up, every
+    /// element said what it is (an empty role is one that did not), and none was a web area.
+    public static func isOutsidePage(rolesFromFocus: [String], reachedTop: Bool) -> Bool {
+        reachedTop && !rolesFromFocus.contains(webAreaRole) && !rolesFromFocus.contains("")
+    }
 }

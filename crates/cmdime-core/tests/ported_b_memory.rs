@@ -22,7 +22,7 @@ const ABC: &str = "com.apple.keylayout.ABC";
 const PINYIN: &str = "com.apple.inputmethod.SCIM.ITABC";
 const KOTOERI: &str = "com.apple.inputmethod.Kotoeri.RomajiTyping.Japanese";
 
-const QUIET: Moment = Moment { is_own_switch_pending: false, is_restore_pending: false, is_secure_input: false };
+const QUIET: Moment = Moment { is_own_switch_pending: false, is_restore_pending: false, is_secure_input: false, trigger_pressed_at: None };
 const OWN_PENDING: Moment = Moment { is_own_switch_pending: true, ..QUIET };
 const RESTORE_PENDING: Moment = Moment { is_own_switch_pending: true, is_restore_pending: true, ..QUIET };
 const SECURE: Moment = Moment { is_secure_input: true, ..QUIET };
@@ -78,7 +78,7 @@ fn terminal_at(pid: i64) -> Option<Surface> {
 }
 
 fn to(app: &str) -> Activation {
-    Activation { app: app.into(), is_regular: true, actual: None, surface: None }
+    Activation { app: app.into(), is_regular: true, actual: None, surface: None, panel_changed_after: None }
 }
 
 fn to_browser(app: &str, pid: i64) -> Activation {
@@ -338,7 +338,7 @@ mod app_memory_tracker_tests {
 
     #[test]
     fn pending_restore_is_put_back_for_secure_and_own_apps() {
-        let secure_and_pending = Moment { is_own_switch_pending: true, is_restore_pending: true, is_secure_input: true };
+        let secure_and_pending = Moment { is_secure_input: true, ..RESTORE_PENDING };
         let mut tracker = remembering(WECHAT);
         tracker.source_changed(KOTOERI, QUIET, 0.0);
         tracker.app_activated(&to(TERMINAL), Some(KOTOERI), QUIET, &no_slots);

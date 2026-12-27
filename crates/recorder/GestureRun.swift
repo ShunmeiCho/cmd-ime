@@ -43,12 +43,20 @@ private final class Flag: @unchecked Sendable {
 final class GestureRun {
     static let outcomes = ["fire.tap", "fire.double", "fire.flush", "fire.chord", "fire.peek", "epoch.none", "epoch.old",
                            "fate.swallow", "fate.spaceFirst", "capsLock", "settle", "startsEpoch", "keepsEpoch"]
+    /// What a dropWaitingTap step found: a waiting tap it dropped, one outside its window, or none.
+    static let dropOutcomes = ["drop.dropped", "drop.kept", "drop.none"]
     /// A live flush timer must have this much left before a step, and a step must take less than the
     /// difference, or the timer could fire inside a step that did not mean to wait.
     private static let margin = 0.06
     private static let longestStep = 0.04
 
-    private struct Stall: Error {}
+    private struct Stall: Error {
+        let reason: String
+    }
+    /// Why plays were tried again, over the whole recording, for the tally.
+    nonisolated(unsafe) static var stalls: [String: Int] = [:]
+    static let stallReasons = ["timer due at a step", "step ran long before its fires were read", "step ran long",
+                               "timer started late"]
     private struct TooNear: Error {}
     private struct Before {
         let trigger: UUID
@@ -75,7 +83,10 @@ final class GestureRun {
     private var clock: TimeInterval = 0
     private var globalHandler: ((NSEvent) -> Void)?
     private var localHandler: ((NSEvent) -> NSEvent?)?
-    private var switches: [(role: String, triggered: Bool)] = []
+    /// pressedAt: the monitor's pendingTriggerAt while the switch reports, the press that asked for it.
+    private var switches: [(role: String, triggered: Bool, pressedAt: TimeInterval?)] = []
+    /// The clock when onTriggerPress was called during the step being taken.
+    private var press: TimeInterval?
     private var peeks = 0
     private var capsReports: [Bool] = []
     private var posted: [CGEvent] = []
@@ -98,8 +109,11 @@ final class GestureRun {
                 return try run.play()
             } catch is TooNear {
                 return nil
-            } catch {
+            } catch let stall as Stall {
+                stalls[stall.reason, default: 0] += 1
                 continue
+            } catch {
+                preconditionFailure("a play failed: \(error)")
             }
         }
         preconditionFailure("the machine stalled six times running; record again when it is quieter")
@@ -131,7 +145,15 @@ final class GestureRun {
     }
 
     private func listen() {
-        monitor.onSwitch = { [weak self] role, _ in self?.switches.append((role.rawValue, false)) }
+        monitor.onSwitch = { [weak self] role, _ in
+            guard let self else { return }
+            self.switches.append((role.rawValue, false, self.monitor.pendingTriggerAt))
+        }
+        monitor.onTriggerPress = { [weak self] in
+            guard let self else { return }
+            precondition(self.press == nil, "one step pressed two triggers")
+            self.press = self.clock
+        }
         monitor.onTriggeredSwitch = { [weak self] role, _, _ in
             guard let self, let last = self.switches.last, last.role == role.rawValue else {
                 preconditionFailure("a triggered switch came without its switch")
@@ -184,13 +206,14 @@ final class GestureRun {
     // MARK: Steps
 
     private func take(_ step: Step) throws {
-        if let anchor, anchor.timer.fireDate.timeIntervalSinceNow < Self.margin { throw Stall() }
+        if let anchor, anchor.timer.fireDate.timeIntervalSinceNow < Self.margin { throw Stall(reason: "timer due at a step") }
         let started = Date()
         let hadAnchor = anchor != nil
         clock = Double(step.at) / 1000
         let before = snapshot()
         let wasPending = monitor.isSwitchPending
         posted = []
+        press = nil
         if held != nil {
             guard case .down = step.act else {
                 preconditionFailure("only a key that fires nothing may follow a step that holds the main queue")
@@ -220,6 +243,10 @@ final class GestureRun {
         let used = candidate(kind, before) ?? before.trigger
         if requested { monitor.triggerEvidenceEpoch = used }
         let index = append(stepJSON(step, startsEpoch: startsEpoch), fate: fate)
+        if let press {
+            answers[index]["press"] = .double(press)
+            self.press = nil
+        }
         let owner = Owner(index: index, kind: kind, before: before, used: used, probed: requested)
         if step.holdsDrain {
             precondition(held == nil && requested, "a held step must start a switch")
@@ -227,6 +254,11 @@ final class GestureRun {
             injectSpace()
         } else {
             drain()
+            // A step that took this long may have let the flush timer fire inside it; what fired would then
+            // be put down to the step.
+            if hadAnchor, Date().timeIntervalSince(started) > Self.longestStep {
+                throw Stall(reason: "step ran long before its fires were read")
+            }
             let reported = !switches.isEmpty
             if let earlier = held {
                 precondition(!requested && fate != "swallow", "a second switch would supersede the held one")
@@ -237,7 +269,7 @@ final class GestureRun {
             }
             if requested || reported { injectSpace() }
         }
-        if hadAnchor, Date().timeIntervalSince(started) > Self.longestStep { throw Stall() }
+        if hadAnchor, Date().timeIntervalSince(started) > Self.longestStep { throw Stall(reason: "step ran long") }
         try follow(at: step.at)
     }
 
@@ -251,6 +283,7 @@ final class GestureRun {
             RunLoop.main.run(mode: .default, before: Date(timeIntervalSinceNow: 0.002))
         }
         drain()
+        precondition(press == nil, "a flushed tap is dated by its release, not pressed again")
         count("settle")
         let index = append(obj(["step": "settle"]), fate: nil)
         let reported = !switches.isEmpty
@@ -285,6 +318,10 @@ final class GestureRun {
             guard let proxy = OpaquePointer(bitPattern: 1) else { preconditionFailure("no proxy") }
             let back = monitor.handleEvent(proxy: proxy, type: byUser ? .tapDisabledByUserInput : .tapDisabledByTimeout, event: event)
             precondition(back?.takeUnretainedValue() === event, "a tap-disabled event is not passed on")
+        case let .dropWaitingTap(madeSince, before):
+            let wasWaiting = monitor.pendingSingleTapTimer != nil
+            monitor.dropWaitingTap(madeSince: Double(madeSince) / 1000, before: Double(before) / 1000)
+            count(!wasWaiting ? "drop.none" : monitor.pendingSingleTapTimer == nil ? "drop.dropped" : "drop.kept")
         case .update, .releaseRead:
             preconditionFailure("handled by take")
         }
@@ -356,7 +393,7 @@ final class GestureRun {
         if let anchor, anchor.timer === timer { return }
         let remaining = timer.fireDate.timeIntervalSinceNow
         let window = remaining > 0.285 ? 350 : 220
-        if remaining < Double(window) / 1000 - 0.03 { throw Stall() }
+        if remaining < Double(window) / 1000 - 0.03 { throw Stall(reason: "timer started late") }
         anchor = (timer, time, window)
     }
 
@@ -405,10 +442,10 @@ final class GestureRun {
             let expectedEpoch = expected(owner.kind, config.bindings[number], owner.before)
             precondition((expectedEpoch == owner.used) == change.triggered,
                          "the evidence epoch is not the one the old build's state says")
-            fired.append(fire(number, epoch: change.triggered ? owner.used : nil, owner))
+            fired.append(fire(number, epoch: change.triggered ? owner.used : nil, pressedAt: change.pressedAt, owner))
         }
         if peeks > 0 {
-            fired.append(fire(peekIndex(), epoch: nil, owner))
+            fired.append(fire(peekIndex(), epoch: nil, pressedAt: nil, owner))
         }
         answers[owner.index]["fired"] = .array(fired)
         if let isOn = capsReports.first {
@@ -421,26 +458,27 @@ final class GestureRun {
         capsReports = []
     }
 
-    private func fire(_ number: Int, epoch: UUID?, _ owner: Owner) -> J {
+    private func fire(_ number: Int, epoch: UUID?, pressedAt: TimeInterval?, _ owner: Owner) -> J {
         let binding = config.bindings[number]
         switch owner.kind {
         case .settle: count("fire.flush")
         case .modifier: count(binding.trigger.gesture == .doubleTap ? "fire.double" : "fire.tap")
         case .key: count("fire.chord")
-        case .other: preconditionFailure("only key events and the end of a wait fire")
+        case .other: preconditionFailure("only key events and the end of a wait fire (answer \(owner.index))")
         }
         if binding.action.type == .showIndicator {
-            // The old build shows the indicator without saying which epoch asked for it.
+            // The old build shows the indicator without saying which epoch asked for it, or when.
             count("fire.peek")
             return obj(["binding": .int(number)])
         }
+        guard let pressedAt else { preconditionFailure("a trigger's switch came without the time of its press") }
         guard let epoch else {
             count("epoch.none")
-            return obj(["binding": .int(number)])
+            return obj(["binding": .int(number), "pressedAt": .double(pressedAt)])
         }
         guard let value = epochs[epoch] else { preconditionFailure("an epoch the recorder never saw") }
         if epoch != owner.before.trigger { count("epoch.old") }
-        return obj(["binding": .int(number), "epoch": .int(value)])
+        return obj(["binding": .int(number), "epoch": .int(value), "pressedAt": .double(pressedAt)])
     }
 
     private func bindingIndex(role: String) -> Int {
@@ -521,6 +559,9 @@ final class GestureRun {
             return obj(["step": "stop"])
         case .tapReenabled:
             return obj(["step": "tapReenabled"])
+        case let .dropWaitingTap(madeSince, before):
+            return obj(["step": "dropWaitingTap", "madeSince": .double(Double(madeSince) / 1000),
+                        "before": .double(Double(before) / 1000)])
         case .update:
             return obj(["step": "bindings", "bindings": J.encoded(config.bindings), "startsEpoch": .bool(startsEpoch ?? false)])
         case .releaseRead:

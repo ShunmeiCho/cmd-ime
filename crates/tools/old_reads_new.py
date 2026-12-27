@@ -8,9 +8,9 @@ config-actual.json comes from `cargo test -p cmdime-core --locked --test config`
 CMD_IME_EVIDENCE_DIR set; every sample with status "ok" carries the text the core wrote. Each such
 text goes, byte for byte, into two files of their own (DIR/<n>-<sample>/old/config.json and
 .../new/config.json, nothing else in either folder). Each keyboardctl runs `--config <its file> show`.
-One `record {...}` line per sample; the script fails (exit 1) when either run exits non-zero, a file
-changes or gains a neighbour, a stderr says the config was unreadable, or the two `show` outputs
-differ. A warning about an unknown binding is expected from an older build and is only recorded.
+One `record {...}` line per sample; the script fails (exit 1) when there is no such sample, either run
+exits non-zero, prints no settings, a file changes or gains a neighbour, a stderr says the config was unreadable,
+or the two `show` outputs differ. A warning about an unknown binding is expected from an older build and is only recorded.
 """
 
 from __future__ import annotations
@@ -69,6 +69,11 @@ def show(ctl: str, folder: str, written: bytes) -> dict[str, Any]:
     }
 
 
+def has_settings(run: dict[str, Any]) -> bool:
+    """The settings are an object with something in it. Two answers of any other kind are equal and say nothing."""
+    return isinstance(run["show"], dict) and bool(run["show"])
+
+
 def problems(written_sha: str, old: dict[str, Any], new: dict[str, Any]) -> list[str]:
     found = []
     for side, run in (("old", old), ("new", new)):
@@ -80,15 +85,17 @@ def problems(written_sha: str, old: dict[str, Any], new: dict[str, Any]) -> list
             found.append("%s extra files %s" % (side, run["extra"]))
         if UNREADABLE in run["stderr"]:
             found.append("%s stderr says the config was unreadable" % side)
-        if run["show"] is None:
-            found.append("%s show printed no JSON: %r" % (side, run["stdout"][:200]))
-    if old["show"] is not None and new["show"] is not None and old["show"] != new["show"]:
+        if not has_settings(run):
+            found.append("%s show printed no settings: %r" % (side, run["stdout"][:200]))
+    if has_settings(old) and has_settings(new):
         keys = sorted(set(old["show"]) | set(new["show"]))
-        differing = [k for k in keys if old["show"].get(k) != new["show"].get(k)]
-        for key in differing:
-            found.append("show differs at %s: old %s new %s" % (
-                key, json.dumps(old["show"].get(key), ensure_ascii=False), json.dumps(new["show"].get(key), ensure_ascii=False)
-            ))
+        for key in keys:
+            sides = [
+                json.dumps(run["show"][key], ensure_ascii=False, sort_keys=True) if key in run["show"] else "nothing"
+                for run in (old, new)
+            ]
+            if sides[0] != sides[1]:
+                found.append("show differs at %s: old %s new %s" % (key, *sides))
     return found
 
 
@@ -123,9 +130,10 @@ def main() -> int:
     line("samples with status ok: %d of %d" % (len(samples), len(actual)))
 
     failed: list[str] = []
-    count_ok = args.expect is None or len(samples) == args.expect
+    # Nothing read is nothing checked, whatever number was expected.
+    count_ok = len(samples) > 0 and args.expect in (None, len(samples))
     if not count_ok:
-        line("mismatch count: expected %d samples with status ok, found %d" % (args.expect, len(samples)))
+        line("mismatch count: expected %s samples with status ok, found %d" % (args.expect or "some", len(samples)))
     for index, (name, written) in enumerate(samples, start=1):
         data = written.encode("utf-8")
         base = os.path.join(work, folder_name(index, name))

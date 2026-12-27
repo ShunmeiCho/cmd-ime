@@ -6,7 +6,7 @@
 
 mod decimal;
 
-use cmdime_core::json::{self, Json};
+use cmdime_core::json::Json;
 use cmdime_core::model::Config;
 use cmdime_core::store;
 use serde_json::{Map, Value, json};
@@ -59,9 +59,9 @@ fn value(name: &str) -> Value {
 }
 
 /// What reading a sample and writing it back gives: the settings and the text of the file.
-fn written(name: &str) -> json::ReadResult<(Value, String)> {
+fn written(name: &str) -> Result<(Value, String), String> {
     let file = bytes(name);
-    let (config, _) = store::read(&file)?;
+    let (config, _) = store::read(&file).map_err(|why| why.reason)?;
     Ok((config.write(), store::save(&config, Some(&file)).0))
 }
 
@@ -292,6 +292,25 @@ fn settings_differ_by_how_many_bindings_do_not_read_and_by_nothing_else_unknown(
     assert_eq!(settings(r#","bindings":[7]"#), settings(r#","bindings":[{"future":1}]"#));
 }
 
+/// A program that passes the error on prints what the person who edited the file has to read, and nothing of the
+/// file: the part that says something is missing is for the program.
+#[test]
+fn why_a_file_cannot_be_used_prints_as_its_reason_and_nothing_more() {
+    for (file, reason, missing) in [
+        (r#"{"slots":"marker"}"#, "bindings has the wrong shape (is missing)", true),
+        (r#"{"bindings":"marker","inputSources":{}}"#, "bindings has the wrong shape (expected a list, found text)", false),
+        (r#"["marker"]"#, "the top level has the wrong shape (expected an object, found a list)", false),
+        ("", "invalid JSON (the file is empty)", false),
+    ] {
+        let why = store::read(file.as_bytes()).unwrap_err();
+        assert_eq!(why, store::Unreadable { reason: reason.into(), missing });
+        assert_eq!(why.to_string(), reason);
+        let error: Box<dyn std::error::Error> = why.into();
+        assert_eq!(error.to_string(), reason);
+        assert!(error.source().is_none());
+    }
+}
+
 /// The app's own save keeps what the file held, so what comes back is no change from outside.
 #[test]
 fn a_save_that_keeps_what_does_not_read_is_no_change_from_outside() {
@@ -328,6 +347,21 @@ fn numbers_compare_to_the_last_digit() {
         ("9007199254740992", "9007199254740993.0"),
     ] {
         assert!(!same(a, b), "{a} {b}");
+    }
+}
+
+/// The place of the point is a sum, and in 64 bits the sum of these comes out the other way round.
+#[test]
+fn numbers_compare_whatever_the_exponent() {
+    let same = |a: &str, b: &str| same(&serde_json::from_str(a).unwrap(), &serde_json::from_str(b).unwrap());
+    let (most, least) = (i64::MAX, i64::MIN);
+    assert!(same(&format!("10e{}", most - 1), &format!("1e{most}")));
+    assert!(!same(&format!("1e{most}"), &format!("0.1e{least}")));
+    assert!(!same(&format!("12e{most}"), &format!("0.12e{}", least + 1)));
+    let far = format!("1e{}", i128::MAX);
+    let further = format!("1e{}0", i128::MAX);
+    for beyond in [&far, &further] {
+        assert!(std::panic::catch_unwind(|| same(beyond, beyond)).is_err(), "{beyond}");
     }
 }
 

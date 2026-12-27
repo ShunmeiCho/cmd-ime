@@ -30,7 +30,7 @@ pub fn is_auxiliary(source: &InputSource) -> bool {
     let id = text::lower(&source.id);
     let name = text::lower(&source.name);
     id == DICTATION
-        || ["palette", "pressandhold", "dictation"].iter().any(|part| id.contains(part))
+        || ["palette", "pressandhold", "dictation"].iter().any(|part| text::contains(&id, part))
         || ["palette", "emoji", "symbols", "dictation"].iter().any(|part| text::contains(&name, part))
 }
 
@@ -46,7 +46,7 @@ pub fn selectable(sources: &[InputSource]) -> Vec<&InputSource> {
 pub fn one_per_id(sources: Vec<InputSource>) -> Vec<InputSource> {
     let mut result: Vec<InputSource> = Vec::new();
     for source in sources {
-        if !result.iter().any(|s| s.id == source.id) {
+        if !result.iter().any(|s| text::same(&s.id, &source.id)) {
             result.push(source);
         }
     }
@@ -55,11 +55,12 @@ pub fn one_per_id(sources: Vec<InputSource>) -> Vec<InputSource> {
 
 /// Selectable sources that were not there before, in the current order.
 pub fn new_selectable<'a>(previous: &[InputSource], current: &'a [InputSource]) -> Vec<&'a InputSource> {
-    selectable(current).into_iter().filter(|s| !previous.iter().any(|p| p.id == s.id)).collect()
+    selectable(current).into_iter().filter(|s| !previous.iter().any(|p| text::same(&p.id, &s.id))).collect()
 }
 
-fn normalized_language(language: &str) -> String {
-    text::lower(language).replace('_', "-")
+/// Whether a source's language starts with this prefix, given in lower case.
+fn speaks(language: &str, prefix: &str) -> bool {
+    text::starts_with(&text::lower(language).replace('_', "-"), prefix)
 }
 
 pub fn find<'a>(slot: &SlotId, sources: &'a [InputSource], config: &Config) -> Match<'a> {
@@ -86,10 +87,7 @@ pub fn find_preferred<'a>(preference: &SourcePreference, sources: &'a [InputSour
     // The first source that matches any prefix wins, whatever the order of the prefixes.
     let prefixes: Vec<String> = preference.language_prefixes.iter().map(|p| text::lower(p)).collect();
     for source in eligible() {
-        let matched = source.languages.iter().find_map(|l| {
-            let language = normalized_language(l);
-            prefixes.iter().find(|p| language.starts_with(p.as_str()))
-        });
+        let matched = source.languages.iter().find_map(|l| prefixes.iter().find(|p| speaks(l, p)));
         if let Some(prefix) = matched {
             return found(source, MatchTier::LanguagePrefix, prefix);
         }
@@ -139,7 +137,7 @@ fn fits(source: &InputSource, preference: &SourcePreference) -> bool {
     let name = text::lower(&source.name);
     preference.language_prefixes.iter().any(|p| {
         let prefix = text::lower(p);
-        source.languages.iter().any(|l| normalized_language(l).starts_with(&prefix))
+        source.languages.iter().any(|l| speaks(l, &prefix))
     }) || preference.name_contains.iter().any(|n| text::contains(&name, &text::lower(n)))
 }
 
@@ -155,7 +153,7 @@ impl Config {
             }
             let own = preference.clone();
             preference.preferred_ids.retain(|id| {
-                let Some(source) = eligible.iter().find(|s| s.id == *id) else { return true };
+                let Some(source) = eligible.iter().find(|s| text::same(&s.id, id)) else { return true };
                 fits(source, &own) || !slots.iter().any(|other| other != slot && fits(source, &self.preference(other)))
             });
             self.input_sources.insert(slot.0.clone(), preference);

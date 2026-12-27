@@ -9,10 +9,13 @@ Requirements:
 - macOS on Apple Silicon (releases are arm64 only)
 - Xcode command line tools
 - Swift toolchain bundled with Xcode
+- Rust 1.90 or later from <https://rustup.rs>, for the core under `crates/`
+  (see [crates/BUILDING.md](crates/BUILDING.md))
 
 Run the focused checks before opening a pull request:
 
 ```sh
+script/build_rust_core.sh
 swift test
 bash -n script/*.sh
 ruby -c Casks/cmd-ime.rb

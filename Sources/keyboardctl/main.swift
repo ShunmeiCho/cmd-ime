@@ -13,6 +13,7 @@ enum CLIError: Error, LocalizedError {
     case unknownSlot(String, available: [String])
     case invalidArgument(String)
     case unsupportedPlatform
+    case ownFileUnknown
 
     var errorDescription: String? {
         switch self {
@@ -28,13 +29,21 @@ enum CLIError: Error, LocalizedError {
             message
         case .unsupportedPlatform:
             "keyboardctl currently supports macOS only."
+        case .ownFileUnknown:
+            "keyboardctl did not find its own file, which the shell hook has to name. Nothing was changed."
         }
     }
+}
+
+/// What a command has done by now. An internal error can come after that, and the line about it must not say otherwise.
+final class CommandEffect {
+    var sentence = "Nothing was changed."
 }
 
 struct CLI {
     var args: [String]
     var configURL: URL
+    let effect = CommandEffect()
 
     init(args: [String]) {
         var remaining = args
@@ -75,6 +84,16 @@ struct CLI {
             try diagnose(json: args.contains("--json"))
         case "lab":
             try runLab()
+        #if DEBUG && os(macOS)
+        // What the lab does to select a source, for a test: without a draft, a key or Accessibility.
+        case "lab-child":
+            let source = try argument(at: 1, name: "input source id")
+            do {
+                try MacLabStage(clientBundleID: "").select(source)
+            } catch let stop as LabStop {
+                LabRunner.end(on: stop, client: "")
+            }
+        #endif
         case "listen":
             try listen()
         case "slots":
@@ -197,9 +216,12 @@ struct CLI {
             fputs(InputSourceInfo.verificationMessage(requested: source, current: current) + "\n", stderr)
             exit(1)
         }
+        effect.sentence = Self.sourceWasSelected
         print("Selected \(source.localizedName) for \(role.rawValue)")
     }
     #endif
+
+    private static let sourceWasSelected = "The input source was selected before that."
 
     private func diagnose(json: Bool) throws {
         #if os(macOS)
@@ -221,10 +243,12 @@ struct CLI {
     private func listen() throws {
         #if os(macOS)
         let config = try loadConfig()
-        let monitor = EventTapMonitor(config: config)
+        let switcher = InputSourceSwitcher(config: config, postKana: EventTapMonitor.postKanaKeyEvent)
+        switcher.onMessage = { print($0) }
+        let monitor = EventTapMonitor(switcher: switcher)
         monitor.onMessage = { print($0) }
         try monitor.start()
-        RunLoop.main.run()
+        withExtendedLifetime(monitor) { RunLoop.main.run() }
         #else
         throw CLIError.unsupportedPlatform
         #endif
@@ -245,16 +269,10 @@ struct CLI {
             return
         }
         let role = try requireSlot(target, in: config).id
-        let displaced = config.bindings.compactMap { binding -> InputRole? in
-            guard binding.trigger == trigger, binding.action.type == .switchInputSource,
-                  let previous = binding.action.role, previous != role else { return nil }
-            return previous
-        }
+        let displaced = config.slotsLeftWithoutTrigger(byBinding: trigger, to: role)
         config.upsertSwitchBinding(trigger: trigger, role: role)
         try save(config, to: store)
-        for previous in Set(displaced).sorted(by: { $0.rawValue < $1.rawValue }) where !config.bindings.contains(where: {
-            $0.enabled && $0.action.type == .switchInputSource && $0.action.role == previous
-        }) {
+        for previous in displaced {
             fputs("note: \(trigger.displayName) was bound to \(previous.rawValue); it now has no trigger\n", stderr)
         }
         print("Bound \(trigger.displayName) to \(role.rawValue)")
@@ -313,6 +331,7 @@ struct CLI {
 
     private func exportSettings() throws {
         let destination = URL(fileURLWithPath: try argument(at: 1, name: "new-folder"))
+        effect.sentence = "The export may not be complete."
         let plan = try settingsTransfer.export(to: destination)
         print("Exported settings to \(destination.path)")
         print(Self.contentsLine(plan))
@@ -325,6 +344,7 @@ struct CLI {
         let configBefore = try? Data(contentsOf: transfer.store.url)
         let resourcesBefore = Self.resourceSnapshot(for: plan, in: transfer)
         let result = try transfer.importSettings(from: folder)
+        effect.sentence = "The settings were imported before that."
         print("Imported settings from \(folder.path)")
         print(Self.contentsLine(result.plan))
         if let backup = result.backupURL {
@@ -371,19 +391,15 @@ struct CLI {
     }
 
     func save(_ config: SwitcherConfig, to store: ConfigStore) throws {
-        if let backupURL = try store.save(config) {
+        let backupURL = try store.save(config)
+        effect.sentence = "The settings were saved before that."
+        if let backupURL {
             fputs("note: config upgraded to version \(config.version) (customizable slots); backup: \(backupURL.path); slot ids english/chinese/japanese unchanged. Run \"keyboardctl slots\".\n", stderr)
         }
     }
 
     private func triggerDescription(for slot: SwitchSlot, in config: SwitcherConfig) -> String {
-        let triggers = config.bindings.filter {
-            $0.enabled && $0.action.type == .switchInputSource && $0.action.role == slot.id
-        }.map { $0.trigger.displayName }
-            + [config.toggleBinding].compactMap { binding in
-                guard let binding, binding.action.roles?.contains(slot.id) == true else { return nil }
-                return "toggle \(binding.trigger.displayName)"
-            }
+        let triggers = config.triggerTexts(of: slot.id)
         return triggers.isEmpty ? "No trigger" : triggers.joined(separator: ", ")
     }
 
@@ -516,22 +532,23 @@ struct CLI {
     /// Types into TextEdit through each slot's own trigger and reads the text back.
     private func runLab() throws {
         #if os(macOS)
-        let attempts = value(after: "--attempts").flatMap(Int.init) ?? 2
-        let settle = value(after: "--settle").flatMap(Int.init) ?? 400
-        var runner = LabRunner(config: try loadConfig(), attempts: max(1, attempts), settleMs: max(100, settle))
-        runner.restMs = value(after: "--rest").flatMap(Int.init) ?? 0
-        runner.forcesDirect = args.contains("--direct")
-        runner.skipsBaseline = args.contains("--no-baseline")
-        runner.reselectMs = value(after: "--reselect").flatMap(Int.init) ?? 0
-        runner.refocuses = args.contains("--refocus")
-        runner.warmupKeyCode = value(after: "--warmup").flatMap(Int.init) ?? 0
-        runner.warmupModifierKeyCode = value(after: "--warmup-mod").flatMap(Int.init) ?? 0
-        runner.leavesLatinMode = args.contains("--latin-first")
-        if let client = value(after: "--client") { runner.clientBundleID = client }
-        if let away = value(after: "--away") { runner.awayBundleID = away }
-        if let slots = value(after: "--slots") {
-            runner.onlySlots = Set(slots.split(separator: ",").map(String.init))
-        }
+        func number(after flag: String) -> Int? { value(after: flag).flatMap(Int.init) }
+        var options = LabOptions()
+        options.attempts = max(1, number(after: "--attempts") ?? 2)
+        options.settleMs = max(100, number(after: "--settle") ?? 400)
+        options.restMs = number(after: "--rest") ?? 0
+        options.forcesDirect = args.contains("--direct")
+        options.skipsBaseline = args.contains("--no-baseline")
+        options.reselectMs = number(after: "--reselect") ?? 0
+        options.refocuses = args.contains("--refocus")
+        options.warmupKeyCode = number(after: "--warmup") ?? 0
+        options.warmupModifierKeyCode = number(after: "--warmup-mod") ?? 0
+        options.leavesLatinMode = args.contains("--latin-first")
+        if let client = value(after: "--client") { options.clientBundleID = client }
+        options.awayBundleID = value(after: "--away")
+        let slots = value(after: "--slots").map { Set($0.split(separator: ",").map(String.init)) } ?? []
+        let runner = LabRunner(config: try loadConfig(), onlySlots: slots, options: options)
+        effect.sentence = "What the lab measured does not count."
         try runner.run(json: args.contains("--json"))
         #else
         throw CLIError.unsupportedPlatform
@@ -648,6 +665,7 @@ struct CLI {
         } catch {
             fail("macOS refused to select \"\(id)\": \(error.localizedDescription)", code: 2)
         }
+        effect.sentence = Self.sourceWasSelected
 
         guard waitMilliseconds != 0 else {
             report(target: target, previous: previous, changed: true, confirmed: false, strategy: strategy, json: json)
@@ -743,7 +761,8 @@ struct CLI {
               keyboardctl slot remove <slot>
               keyboardctl show
               keyboardctl switch <slot>
-              keyboardctl lab [--slots a,b] [--attempts N] [--settle MS] [--rest MS] [--latin-first] [--client BUNDLE-ID] [--away BUNDLE-ID] [--json]\n              keyboardctl source [--json]
+              keyboardctl lab [--slots a,b] [--attempts N] [--settle MS] [--rest MS] [--latin-first] [--client BUNDLE-ID] [--away BUNDLE-ID] [--json]
+              keyboardctl source [--json]
               keyboardctl source <input-source-id> [<wait-ms>] [--quiet] [--json]
               keyboardctl diagnose [--json]
               keyboardctl listen
@@ -768,6 +787,30 @@ struct CLI {
               keyboardctl export <new-folder>
               keyboardctl import <folder>
 
+            keyboardctl lab --json prints one JSON object a line. Its kind says what the line is, and all lines of a kind
+            have the same keys (null for what there is none of). Each slot gives its attempts, then itself; the run is last.
+            kind "attempt":
+              slot, name, source     the slot and the input source it stands for
+              attempt, tries         counted from 1; how often it was carried out, a void one being repeated
+              route                  app: the running CmdIME made the switch; direct: the lab selected the source
+              trigger, gesture       the trigger in the settings; the physical keys sent, such as left-option+j
+              start                  the input source the attempt started from
+              start_is_target        true when that is the slot's own source
+              verdict, reason        pass, fail, unjudged, not_through_app or void; why it is not a pass
+              matched                whether the text is right for the slot, whoever made the switch
+              expected_text          the text itself when it matched, else an example of what is right
+              typed_text             what the client held at the end
+              reported, client, macos
+            kind "slot":
+              slot, name, sourceID, trigger
+              verdicts, notes        one of each per attempt
+              run                    the attempts as one word: . pass, x fail, ? unjudged, ~ not through the app, - void
+              attempts, failures     judged attempts only, as are the next two
+              longestFailureStreak, longestPassStreak, shape
+            kind "run":
+              client, macOS, attemptsPerSlot
+              passed, judged         slots that passed, of the slots that count
+
             Examples (slot IDs depend on detected sources; run keyboardctl slots):
               keyboardctl init
               keyboardctl bind left-command english
@@ -784,9 +827,13 @@ struct CLI {
     }
 }
 
+let command = CLI(args: Array(CommandLine.arguments.dropFirst()))
 do {
-    try CLI(args: Array(CommandLine.arguments.dropFirst())).run()
+    try command.run()
+    if let fault = CoreFault.first { throw fault }
 } catch {
-    fputs("error: \(error.localizedDescription)\n", stderr)
+    // After a fault of the core whatever else went wrong may come from that. The fault's own words are for the app.
+    let internalError = CoreFault.first.map { "CmdIME ran into an internal error (\($0.cause)). \(command.effect.sentence)" }
+    fputs("error: \(internalError ?? error.localizedDescription)\n", stderr)
     exit(1)
 }
