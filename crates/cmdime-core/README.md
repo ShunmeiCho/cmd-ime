@@ -64,10 +64,15 @@ For gestures:
   endless counts as not known.
 - `is_own` on the keys it posts itself, from a mark on the event. Without it, a key remapped to a trigger sets
   that trigger off.
+- One press for a modifier that is held. Windows repeats a held modifier like any other key, and there the
+  platform leaves the repeats out: `is_repeat` is not looked at for a modifier, and a second press of one that is
+  down is taken for a new one whose release went by unseen. The time it is held would start again with each, and
+  letting go would count as a tap however long it was held.
 - One timer. When it goes off, call `wait_over` with the time, then read `deadline` again: a timer that is
   late is given a little longer, so that the events queued behind it count.
 - `interrupted` whenever events may have gone by unseen: the system turned the listener off, the machine woke
-  up or the screen was unlocked. `pointer_used` for clicks and scrolling, while `watches_pointer` is true.
+  up or the screen was unlocked. `pointer_used` for clicks and scrolling, until the time that
+  `watches_pointer_until(now)` gives; when it gives none, they change nothing.
 - When a verdict has `pressed_at`, a look right then at whether a launcher panel has the keyboard
   (`LauncherPresence::record_look`). A panel that closes calls `drop_waiting_tap` with the two times between
   which it was open.
@@ -87,7 +92,8 @@ For sources, apps and rules:
 - While `awaits_secure_input_end` holds, a look every so often at whether the password field is still in focus,
   and `secure_input_ended` when it is not. While `is_holding` is true, a limit on the wait for the first read,
   then `hold_expired`.
-- Reading and writing the settings file, with the backup `store::save` asks for.
+- Reading and writing the settings file, with the backup `store::save` asks for. On Windows through
+  `store::read_for`, `save_for` and `reload_for`: see The settings file.
 
 An accent counts the same whether it is part of the letter or a mark after it: in the names of slots, programs and
 Herdr machines, in domains, in the part of a name a slot looks for, in the start of a source id in a recipe, and in
@@ -105,6 +111,16 @@ entry in memory stands for. First come the entries that say the same, then those
 app, the domain, the name), each time in the order they stand, and no entry of the file serves twice. An entry that
 finds none is new and carries nothing unknown; one that is gone from the file but not from memory comes back without
 it. Without a file, or with one that cannot be read, the settings are written as they are in memory.
+
+One file serves macOS and Windows. The keys are macOS key codes on both. The id of an input source means nothing to
+the other system, so each has a field for the ones a slot prefers in the slot's entry of `inputSources`:
+`preferredIDs` for macOS, `windowsPreferredIDs` for Windows. `store::read_for`, `save_for` and `reload_for` take
+the `model::Platform`, and `read`, `save` and `reload` are the same for macOS, as `open` and `import` are. In
+memory `preferred_ids` is the list of the platform named. A list that is not there, null or empty is an empty one,
+and the other platform's never stands in for it. That one is not looked into: it is kept by the rule above like a
+field this version does not know, whatever it holds, and a change of it alone is no change to `reload_for`. Nothing
+in memory says which platform the settings were read for, so they go back with the same one. `languagePrefixes`,
+`nameContains` and `fallbackLanguage` are shared.
 
 So a program holds only what it knows, which is what the calls that open or reload the file give it with `knownOnly`,
 and leaves the rest to the file.

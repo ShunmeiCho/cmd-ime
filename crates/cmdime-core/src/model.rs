@@ -90,7 +90,8 @@ pub type Sides = BTreeMap<Modifier, Side>;
 pub struct KeyTrigger {
     pub kind: TriggerKind,
     pub gesture: Gesture,
-    /// The platform's own key code: a virtual key code on macOS, a virtual key on Windows.
+    /// The macOS virtual key code of the key, on every platform: they share the file, and one whose system numbers its
+    /// keys otherwise translates.
     pub key_code: i64,
     pub key_name: String,
     /// Sorted when made here, kept as written when read from a file.
