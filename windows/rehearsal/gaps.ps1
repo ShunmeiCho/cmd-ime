@@ -13,9 +13,10 @@
 #   unloaded-  Pinyin is taken out of the list, and Windows unloads the layout. What does a request for it do then, and does Pinyin
 #            still work once it is back? The three with "exchanged" put Wubi in its place: with the program, with the message alone,
 #            and with Pinyin selected before and nothing but typing.
-#   swallowed  Another program has a hook in front of the one of the program and keeps a letter for itself. Is Ctrl with that letter
-#            a tap then, and does anything else tell of the letter? Before the program starts: which event has the time of the last
-#            input when Ctrl goes up, and does Windows call the letter down?
+#   swallowed  Another program has a hook in front of the one of the program and keeps a letter for itself. Ctrl with that letter
+#            must not switch, and a tap must, whether the mouse moves or not. The letter kept while the mouse moves is only
+#            counted. Before the program starts: which event has the time of the last input when Ctrl goes up, and does Windows
+#            call the letter down?
 #
 # modes.ps1 takes only unloaded- and swallowed. The others gave their answers and do not put the input sources back when they
 # stop halfway, so nobody can start them any more. They are kept for what was measured with them.
@@ -234,7 +235,7 @@ namespace Lab {
     static int ctrl, letter;
     static volatile bool looks, moves;
     static Exception problem;
-    public static volatile int Others, Readings;
+    public static volatile int Others, Readings, Moved;
     public static double Longest;
 
     public static void Add(string what, uint time, uint last) {
@@ -259,21 +260,30 @@ namespace Lab {
       runner = null;
     }
 
-    // Looks about once a millisecond until Stop. The mouse goes one step to and fro meanwhile when it is to move.
+    // The mouse goes one step to and fro until it is told to stop.
+    public static void Move(bool now) {
+      moves = false;
+      if (mover != null) mover.Join();
+      mover = null;
+      if (!now) return;
+      moves = true;
+      Moved = 0;
+      mover = new Thread(() => { for (int step = 1; moves; step = -step) { mouse_event(1, step, 0, 0, IntPtr.Zero); Moved++; Thread.Sleep(8); } });
+      mover.Start();
+    }
+
+    // Looks about once a millisecond until Stop.
     public static void Start(bool withMouse) {
       lock (rows) rows.Clear();
       Others = Readings = 0;
       Longest = 0;
-      moves = withMouse;
       looks = true;
       reader = new Thread(Look);
       reader.Start();
-      mover = new Thread(() => { for (int step = 1; moves; step = -step) { mouse_event(1, step, 0, 0, IntPtr.Zero); Thread.Sleep(8); } });
-      mover.Start();
+      Move(withMouse);
     }
     public static object[][] Stop() {
-      moves = false;
-      mover.Join();
+      Move(false);
       looks = false;
       reader.Join();
       lock (rows) return rows.ToArray();
@@ -1018,28 +1028,81 @@ function Measure-Unloaded {
 
 # ---- swallowed
 
-# Ctrl and K, where the hook in front of the one of the program keeps K. Typed from the US keyboard, so Chinese says that it switched.
-function Try-Swallowed($order, $keeps) {
+# The keys, whether the hook in front of the one of the program keeps K, whether the mouse moves, how often on every machine,
+# and what has to be typed afterwards. Where that is not said, it is only counted.
+$swallowed_ways = [ordered]@{
+  'K let through, Ctrl and K' = 'Ctrl and C', $false, $false, 5, 'us'
+  'K let through, Ctrl let go before K' = 'Ctrl let go before C', $false, $false, 5, 'us'
+  'K kept, Ctrl and K' = 'Ctrl and C', $true, $false, 15, 'us'
+  'K kept, Ctrl let go before K' = 'Ctrl let go before C', $true, $false, 15, 'us'
+  'K kept while the mouse moves, Ctrl and K' = 'Ctrl and C', $true, $true, 15, $null
+  'K kept while the mouse moves, Ctrl let go before K' = 'Ctrl let go before C', $true, $true, 15, $null
+  'a tap' = 'tap', $false, $false, 30, 'pinyin'
+  'a tap while the mouse moves' = 'tap', $false, $true, 30, 'pinyin'
+  'a tap, Ctrl is repeated' = 'long tap', $false, $false, 5, 'pinyin'
+}
+$held_for = 40, 80, 160, 320, 500
+
+# What the program says of the keys it saw, of its looks for others, and of how often it found one.
+function See-Program {
+  $said = (Ask-Program status).text
+  if ($said -notmatch '(\d+) keys seen[\s\S]*?(\d+) looks while Ctrl was down, (\d+) times Ctrl did not count') { throw 'it does not say what it saw' }
+  [pscustomobject]@{ keys = [int] $Matches[1]; looks = [int] $Matches[2]; found = [int] $Matches[3] }
+}
+
+# One of those ways, typed from the US keyboard, so Chinese says that it switched.
+function Try-Swallowed($what, $number) {
+  $order, $keeps, $moves, $null, $wanted = $what
   $app = $script:watched = $script:elsewhere
   $null = Bring $app 'to begin with'
   Begin-With $app us
   $before = Read-App $app
-  $steps = Get-Script $order right 80 | ForEach-Object { , ($_[0], $(if ($_[1][0] -eq 0x43) { 0x4b, 0x25, $_[1][2] } else { $_[1] })) }
+  $steps = Get-Script ($order -replace '^long ') right 80 | ForEach-Object { , ($_[0], $(if ($_[1][0] -eq 0x43) { 0x4b, 0x25, $_[1][2] } else { $_[1] })) }
+  $hold = switch ($order) { 'tap' { $held_for[$number % $held_for.Count] } 'long tap' { 600 } }
+  if ($hold) {
+    $first, $rest = $steps
+    $steps = @(, $first) + @(if ($order -eq 'long tap') { 500, 533, 566 | ForEach-Object { , ($_, $first[1]) } }) + @($rest | ForEach-Object { , (($_[0] - 60 + $hold), $_[1]) })
+  }
   $has_program = $null -ne (Get-Process winime -ErrorAction Ignore)
-  $seen = if ($has_program) { Keys-Seen }
+  $saw = if ($has_program) { See-Program }
   Need-Front $app 'the keys'
   [Lab.Kept]::Keep($keeps)
-  Play $steps
+  [Lab.Unseen]::Move($moves)
+  try {
+    if ($moves) { Pause-For 50 }
+    Play $steps
+  } finally { [Lab.Unseen]::Move($false) }
   $typed = Type-Keys $app @() $before { $args[0] -cin $types_as.us, $types_as.pinyin }
   $has = '0x{0:x8}' -f [Lab.Native]::LayoutOf($app.top)
-  # Two for Ctrl, two for K and two for each of the six keys of the probe.
-  $program_saw = if ($has_program) { (Keys-Seen) - $seen }
-  $saw = "the program saw $program_saw of 16; the hook in front had K $([Lab.Kept]::Hooked) times and kept $([Lab.Kept]::Swallowed); without a hook K came $([Lab.Kept]::Raw) times, other keys $([Lab.Kept]::RawOthers)"
-  Keep-Row ([ordered]@{
+  $sees = if ($has_program) { See-Program }
+  $row = [ordered]@{
     cell = $script:cell; step = 'result'; program = 'lab'; way = $script:way; typed = $typed; layout = $has; switched = $typed -ceq $types_as.pinyin
-    hooked = [Lab.Kept]::Hooked; swallowed = [Lab.Kept]::Swallowed; raw = [Lab.Kept]::Raw; raw_others = [Lab.Kept]::RawOthers; program_saw = $program_saw; sent = [Lab.Product]::Sent
-  })
-  "'$typed' ($has); $saw"
+    hooked = [Lab.Kept]::Hooked; swallowed = [Lab.Kept]::Swallowed; raw = [Lab.Kept]::Raw; raw_others = [Lab.Kept]::RawOthers; held_for = $hold
+    moved = $(if ($moves) { [Lab.Unseen]::Moved } else { 0 }); steps = $steps.Count; sent = [Lab.Product]::Sent
+  }
+  if ($has_program) { $row += [ordered]@{ program_saw = $sees.keys - $saw.keys; looked = $sees.looks - $saw.looks; found = $sees.found - $saw.found; looks = $sees.looks } }
+  Keep-Row $row
+  Need ($typed -cin $(if ($wanted) { $types_as[$wanted] } else { $types_as.us, $types_as.pinyin })) "it typed '$typed' ($has), found $($row.found)"
+  "'$typed' ($has); the program saw $($row.program_saw) of $($row.steps), looked $($row.looked) times and found $($row.found); the hook in front had K $($row.hooked) times and kept $($row.swallowed); the mouse moved $($row.moved) times"
+}
+
+# It may only look while Ctrl is down.
+function Try-Looks {
+  $app = $script:watched = $script:elsewhere
+  $null = Bring $app 'the looks'
+  Need-Front $app 'the looks'
+  $looks = @((See-Program).looks)
+  Pause-For 2000
+  $looks += (See-Program).looks
+  Play ((0, (0xa3, 0x1d, 1)), (600, (0xa3, 0x1d, 3)))
+  Pause-For 200
+  $looks += (See-Program).looks
+  Pause-For 2000
+  $looks += (See-Program).looks
+  Record @{ cell = $script:cell; step = 'looks'; looks = $looks }
+  Need ($looks[0] -eq $looks[1] -and $looks[2] -eq $looks[3]) "it looks while no Ctrl key is down: $looks"
+  Need ($looks[2] - $looks[1] -ge 10) "it looked only $($looks[2] - $looks[1]) times in 600 ms with Ctrl down"
+  "$($looks[2] - $looks[1]) looks in 600 ms with Ctrl down, none in 2 s before and after it"
 }
 
 # K alone. What changes for a program that has no hook, or whose hook is behind?
@@ -1138,21 +1201,19 @@ function Measure-Swallowed {
     $installed = { (Ask-Program status).text -match 'hook: installed, (\d+) times' | Out-Null; $Matches[1] }
     Measure-It 'how often its hook was installed' { & $installed }
     Measure-It 'the other hook in front again' { [Lab.Kept]::End(); [Lab.Kept]::Begin(0x4b); 'installed after it' }
-    for ($round = 1; $round -le 5; $round++) {
-      foreach ($order in 'Ctrl and C', 'Ctrl let go before C') {
-        $script:way = "K let through, $($order -replace 'C$', 'K')"
-        Measure-It "$script:way, $round" { Try-Swallowed $order $false }
+    Measure-It 'when it looks, to begin with' { Try-Looks }
+    # Mixed, so that a tap also comes right after a letter that was kept.
+    for ($round = 1; $round -le 30; $round++) {
+      foreach ($way in $swallowed_ways.Keys) {
+        $number = $round * $swallowed_ways[$way][3] / 30
+        $script:way = $way
+        if ($number -eq [Math]::Floor($number)) { Measure-It "$way, $number" { Try-Swallowed $swallowed_ways[$way] $number } }
       }
     }
-    for ($round = 1; $round -le 15; $round++) {
-      foreach ($order in 'Ctrl and C', 'Ctrl let go before C') {
-        $script:way = "K kept, $($order -replace 'C$', 'K')"
-        Measure-It "$script:way, $round" { Try-Swallowed $order $true }
-      }
-    }
+    Measure-It 'when it looks, by the end' { Try-Looks }
     Measure-It 'how often its hook was installed by the end' { & $installed }
     Measure-It 'the program ends' { Stop-Product }
-    for ($round = 1; $round -le 5; $round++) { $script:way = 'without the program, K kept'; Measure-It "$script:way, $round" { Try-Swallowed 'Ctrl and C' $true } }
+    for ($round = 1; $round -le 5; $round++) { $script:way = 'without the program, K kept'; Measure-It "$script:way, $round" { Try-Swallowed $swallowed_ways['K kept, Ctrl and K'] $round } }
   } finally {
     if ([Lab.Kept]::Hooked -ne $null) { try { [Lab.Kept]::End() } catch { "$_" } }
     Get-Process winime -ErrorAction Ignore | Stop-Process -Force
