@@ -7,6 +7,7 @@ pub mod queue;
 pub mod settings;
 pub mod shared;
 pub mod sources;
+pub mod unseen;
 pub mod watchdog;
 #[cfg(windows)]
 pub mod win;

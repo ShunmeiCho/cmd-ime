@@ -19,6 +19,8 @@ What the program must do is taken from the decision about its scope, which stand
   - A letter held down before the tap and let go during it does not spoil the tap (F1.5).
   - When Windows stops calling the keyboard hook, no key switches anything until the program has put the hook back: 2 seconds at most, counted from the first key that comes more than 200 ms after the last one the hook got. A tap within those 200 ms does nothing either, and when no key follows it, the loss is found out only when the next one comes; that key does nothing as well.
   - A tap of a Ctrl key that another program keeps for itself does nothing.
+  - Ctrl pressed together with a key that another program keeps for itself does not switch. It still can when that key comes within about 25 ms of Ctrl going down or up, and mostly does while the mouse moves.
+  - A tap does nothing when Windows takes in other input meanwhile that the program is not told of. Touch and a pen may be such, and so is a click or a movement of the mouse that another program keeps. The tap has to be made again. With a real keyboard and mouse none of this was measured.
   - When a Ctrl key is let go where the program does not see it, a tap of either Ctrl key can do nothing when it comes no more than 1.1 seconds after that key last went down. Other keys do not make it longer.
   - When another program keeps a Ctrl key for itself and lets it through later in the same hold, nothing switches. Two cases cannot be told from a tap and switch once: keys were missed in between and with them every repeat, or a repeat came more than 1.1 seconds after the one before, which a long delay in the filter keys can do.
 

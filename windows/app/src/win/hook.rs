@@ -2,6 +2,7 @@
 //! this thread allocates, writes or calls the core, or waits for another thread: what it has to say it leaves in
 //! numbers, and the interface thread puts them into words.
 
+use std::cell::Cell;
 use std::sync::atomic::{AtomicBool, AtomicI32, AtomicIsize, AtomicU32, AtomicU64, AtomicUsize, Ordering};
 use std::time::Duration;
 
@@ -10,16 +11,18 @@ use windows::Win32::System::SystemInformation::{GetTickCount, GetTickCount64};
 use windows::Win32::System::Threading::{
     GetCurrentThread, GetCurrentThreadId, SetThreadPriority, THREAD_PRIORITY_TIME_CRITICAL,
 };
+use windows::Win32::UI::Input::KeyboardAndMouse::{GetLastInputInfo, LASTINPUTINFO};
 use windows::Win32::UI::WindowsAndMessaging::{
-    CallNextHookEx, GetMessageW, HC_ACTION, HHOOK, HOOKPROC, KBDLLHOOKSTRUCT, KillTimer, LLKHF_UP, MSG, PM_NOREMOVE,
-    PeekMessageW, PostThreadMessageW, SetTimer, SetWindowsHookExW, UnhookWindowsHookEx, WH_KEYBOARD_LL, WH_MOUSE_LL,
-    WINDOWS_HOOK_ID, WM_APP, WM_LBUTTONDOWN, WM_MBUTTONDOWN, WM_MOUSEHWHEEL, WM_MOUSEWHEEL, WM_RBUTTONDOWN, WM_TIMER,
-    WM_XBUTTONDOWN,
+    CallNextHookEx, GetMessageW, HC_ACTION, HHOOK, HOOKPROC, KBDLLHOOKSTRUCT, KillTimer, LLKHF_UP, MSG, MSLLHOOKSTRUCT,
+    PM_NOREMOVE, PeekMessageW, PostThreadMessageW, SetTimer, SetWindowsHookExW, UnhookWindowsHookEx, WH_KEYBOARD_LL,
+    WH_MOUSE_LL, WINDOWS_HOOK_ID, WM_APP, WM_LBUTTONDOWN, WM_MBUTTONDOWN, WM_MOUSEHWHEEL, WM_MOUSEWHEEL,
+    WM_RBUTTONDOWN, WM_TIMER, WM_XBUTTONDOWN,
 };
 
 use super::{Wake, desktop, micros};
 use crate::keys::{Key, LEFT_CTRL, RIGHT_CTRL};
 use crate::queue::{Pace, Queue, Seen};
+use crate::unseen::Unseen;
 
 pub static QUEUE: Queue = Queue::new();
 static PACE: Pace = Pace::new();
@@ -40,14 +43,23 @@ static MOUSE_ERROR: AtomicI32 = AtomicI32::new(0);
 static IS_ASKED: AtomicBool = AtomicBool::new(false);
 /// Whether a Ctrl key went down and is held, so that a tap may have begun. Clicks matter only then.
 static CTRL: AtomicBool = AtomicBool::new(false);
+/// How often the time of the last input was looked at, and how often a Ctrl key came up after input that no hook was told of.
+static LOOKS: AtomicU64 = AtomicU64::new(0);
+static NOT_TOLD: AtomicU64 = AtomicU64::new(0);
+
+thread_local! {
+    /// Only this thread is told of input, and only this one looks.
+    static UNSEEN: Cell<Unseen> = const { Cell::new(Unseen::new()) };
+}
 
 const FOLLOW_CTRL: u32 = WM_APP;
 const AGAIN: u32 = WM_APP + 1;
 #[cfg(feature = "stall")]
 const TAKE_AWAY: u32 = WM_APP + 2;
 
-/// How often this thread runs at the least while a Ctrl key is down, in milliseconds.
-const BEAT: u32 = 50;
+/// How often this thread runs at the least while a Ctrl key is down, and looks for input that no hook was told of, in
+/// milliseconds. Windows takes nothing shorter, and as it is set up it comes about every 16.
+const BEAT: u32 = 10;
 
 /// When the callback was last called, or the hook installed, in the milliseconds that Windows is running.
 pub fn last_seen() -> u64 {
@@ -130,12 +142,15 @@ pub fn status() -> String {
     let at = |share: usize| times.get((count * share).div_ceil(100).saturating_sub(1)).copied().unwrap_or(0);
     let off: String = problems().into_iter().map(|problem| format!("off: {problem}\n")).collect();
     format!(
-        "{off}hook: {}, {} times, {} keys seen; the last {count} callbacks took at most {} us, 99% of them at most {} us\n",
+        "{off}hook: {}, {} times, {} keys seen; the last {count} callbacks took at most {} us, 99% of them at most {} us\n\
+         keys that another program keeps: {} looks while Ctrl was down, {} times Ctrl did not count because of one\n",
         if is_installed() { "installed" } else { "NOT INSTALLED" },
         installed(),
         keys_seen(),
         at(100),
         at(99),
+        LOOKS.load(Ordering::Relaxed),
+        NOT_TOLD.load(Ordering::Relaxed),
     )
 }
 
@@ -174,6 +189,21 @@ fn post(message: u32) {
     let _ = unsafe { PostThreadMessageW(THREAD.load(Ordering::Relaxed), message, WPARAM(0), LPARAM(0)) };
 }
 
+/// What it does with this calls nothing of Windows, so no other callback can come in between.
+fn with_unseen<T>(what: impl FnOnce(&mut Unseen) -> T) -> T {
+    let mut unseen = UNSEEN.get();
+    let answer = what(&mut unseen);
+    UNSEEN.set(unseen);
+    answer
+}
+
+/// When the last input came, by the clock that the events carry. None when Windows does not say.
+fn last_input() -> Option<u32> {
+    let mut last = LASTINPUTINFO { cbSize: size_of::<LASTINPUTINFO>() as u32, dwTime: 0 };
+    // SAFETY: it is valid for writes and says how large it is.
+    unsafe { GetLastInputInfo(&mut last) }.as_bool().then_some(last.dwTime)
+}
+
 /// When an event happened, from the time it carries, in microseconds.
 fn happened_at(message_time: u32) -> u64 {
     // The time the event carries counts in steps of up to 16 ms. An age that cannot be right counts as zero, and time
@@ -198,7 +228,10 @@ unsafe extern "system" fn on_key(code: i32, what: WPARAM, about: LPARAM) -> LRES
         stall::sleep();
         let (key, is_down) = (Key::of(event.vkCode as u16), !event.flags.contains(LLKHF_UP));
         let before = desktop::held();
-        QUEUE.put(Seen::Key { key, is_down, before }, happened_at(event.time));
+        let happened_at = happened_at(event.time);
+        if with_unseen(|unseen| unseen.key(&QUEUE, key, is_down, before, event.time, happened_at)) {
+            NOT_TOLD.fetch_add(1, Ordering::Relaxed);
+        }
         wake();
         KEYS.fetch_add(1, Ordering::Relaxed);
         seen_now();
@@ -226,6 +259,9 @@ unsafe extern "system" fn on_key(code: i32, what: WPARAM, about: LPARAM) -> LRES
 unsafe extern "system" fn on_pointer(code: i32, what: WPARAM, about: LPARAM) -> LRESULT {
     runs();
     if code == HC_ACTION as i32 {
+        // SAFETY: with this code the parameter points to the event for as long as the callback runs.
+        let event = unsafe { &*(about.0 as *const MSLLHOOKSTRUCT) };
+        with_unseen(|unseen| unseen.pointer(event.time));
         let seen = match what.0 as u32 {
             WM_LBUTTONDOWN | WM_RBUTTONDOWN | WM_MBUTTONDOWN | WM_XBUTTONDOWN => Some(Seen::Click),
             WM_MOUSEWHEEL | WM_MOUSEHWHEEL => Some(Seen::Scroll),
@@ -291,7 +327,12 @@ fn run(module: HINSTANCE) {
             // The program goes on as if it still had the hook, as it does when Windows takes it away.
             #[cfg(feature = "stall")]
             TAKE_AWAY => _ = remove(&mut hooks.keyboard.clone()),
-            WM_TIMER if hooks.beat == Some(message.wParam.0) => {}
+            WM_TIMER if hooks.beat == Some(message.wParam.0) => {
+                LOOKS.fetch_add(1, Ordering::Relaxed);
+                if let Some(time) = last_input() {
+                    with_unseen(|unseen| unseen.look(time));
+                }
+            }
             WM_TIMER => {
                 // SAFETY: the number of the timer is the one the message came with.
                 let _ = unsafe { KillTimer(None, message.wParam.0) };
@@ -327,11 +368,12 @@ impl Hooks {
         }
     }
 
-    /// Clicks are only looked at while Ctrl is down, and so are pauses of this thread.
+    /// Clicks are only looked at while Ctrl is down, and so are pauses of this thread and input that no hook was told of.
     fn follow_ctrl(&mut self) {
         // Nothing says that a hook from an earlier press is still there.
         remove(&mut self.mouse);
         if !CTRL.load(Ordering::Relaxed) {
+            with_unseen(Unseen::end);
             // SAFETY: a timer of this thread.
             self.beat.take().map(|beat| unsafe { KillTimer(None, beat) });
             return;
@@ -348,6 +390,8 @@ impl Hooks {
             missed();
         }
         self.mouse = hook.ok();
+        // From here on every movement of the mouse is told, or it would look like a key.
+        with_unseen(Unseen::begin);
     }
 
     fn set(&self, kind: WINDOWS_HOOK_ID, callback: HOOKPROC) -> windows::core::Result<HHOOK> {

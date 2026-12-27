@@ -1,0 +1,249 @@
+//! Keys that another program keeps for itself before the hook of this one is told.
+mod common;
+
+use common::*;
+use winime::keys::{Held, Key};
+use winime::queue::{Next, Queue, Seen};
+use winime::unseen::Unseen;
+use winime::worker::Input;
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum What {
+    /// The hook is told.
+    Told(u16, bool),
+    /// Another program keeps it. Which key it is, and whether it goes down or up, nobody learns.
+    Kept,
+    /// The same, sent with a time of its own.
+    KeptWithTime(u32),
+    Move,
+}
+use What::*;
+
+const DOWN: What = Told(RIGHT_CTRL, true);
+const UP: What = Told(RIGHT_CTRL, false);
+/// The clock that Windows gives times by goes on in steps, in microseconds.
+const STEP: u64 = 15_625;
+
+/// What Windows does with input: it tells the hooks, notes when the last input came, and calls the timer.
+#[derive(Clone, Copy)]
+struct Windows {
+    started: u32,
+    /// How long after a Ctrl key the timer comes first, in microseconds. After that it comes once in every step.
+    first_beat: u64,
+    /// Whether it also comes in the middle, when a key is noted and its hook is still to be called, or the other way round.
+    is_between: bool,
+}
+
+const AS_USUAL: Windows = Windows { started: 500_000, first_beat: 16_000, is_between: false };
+
+impl Windows {
+    fn time_at(&self, at: u64) -> u32 {
+        self.started.wrapping_add((at / STEP * STEP / 1000) as u32)
+    }
+
+    /// How often these switch, each given with its time in milliseconds after the start.
+    fn switches(&self, start: u64, inputs: &[(u64, What)]) -> usize {
+        let (queue, mut unseen, mut program) = (Queue::new(), Unseen::new(), Program::new());
+        let mut last_input = self.time_at(0);
+        let (mut beat_at, mut now) = (None, 0);
+        for (at, what) in inputs {
+            let at = start + at * 1000;
+            while let Some(beat) = beat_at.filter(|beat| *beat <= at) {
+                unseen.look(last_input);
+                beat_at = Some(beat + STEP);
+            }
+            program.wait((at - now) as f64 / 1e6);
+            now = at;
+            let time = self.time_at(at);
+            match *what {
+                Told(key, is_down) => {
+                    last_input = time;
+                    if self.is_between && beat_at.is_some() {
+                        unseen.look(last_input);
+                    }
+                    let Seen::Key { key, before, .. } = program.happens(key, is_down) else { unreachable!() };
+                    unseen.key(&queue, key, is_down, before, time, 1_000_000 + at);
+                    let has_ctrl = before.after(key, is_down).has_ctrl();
+                    if has_ctrl && !before.has_ctrl() {
+                        unseen.begin();
+                        beat_at = Some(at + self.first_beat);
+                    } else if !has_ctrl {
+                        beat_at = None;
+                    }
+                }
+                Kept => last_input = time,
+                KeptWithTime(its_own) => last_input = its_own,
+                Move => {
+                    unseen.pointer(time);
+                    if self.is_between && beat_at.is_some() {
+                        unseen.look(last_input);
+                    }
+                    last_input = time;
+                }
+            }
+            while let Some(next) = queue.take() {
+                program.send(match next {
+                    Next::Seen(seen, happened_at) => Input::Seen { seen, happened_at: happened_at as f64 / 1e6 },
+                    Next::Missed => Input::Missed,
+                });
+            }
+        }
+        program.wait(1.0).asked().len()
+    }
+}
+
+/// How often these switch, with the keys and the timer at every millisecond of a step, and the clock about to start anew.
+fn at_every_moment(inputs: &[(u64, What)]) -> Vec<usize> {
+    let mut found = Vec::new();
+    for first_beat in (10_000..=26_000).step_by(1_000) {
+        for start in (1_000_000..1_000_000 + STEP).step_by(1_000) {
+            for (started, is_between) in [(500_000, false), (500_000, true), (u32::MAX - 1_030, true)] {
+                found.push(Windows { started, first_beat, is_between }.switches(start, inputs));
+            }
+        }
+    }
+    found.sort_unstable();
+    found.dedup();
+    found
+}
+
+fn moves(from: u64, to: u64, apart: usize) -> impl Iterator<Item = (u64, What)> {
+    (from..to).step_by(apart).map(|at| (at, Move))
+}
+
+fn in_order(inputs: impl IntoIterator<Item = (u64, What)>) -> Vec<(u64, What)> {
+    let mut inputs: Vec<_> = inputs.into_iter().collect();
+    inputs.sort_by_key(|(at, _)| *at);
+    inputs
+}
+
+#[test]
+fn ctrl_with_a_key_that_another_program_keeps_is_no_tap() {
+    let kept: [(&str, &[(u64, What)]); 7] = [
+        ("the letter comes up first", &[(0, DOWN), (60, Kept), (100, Kept), (160, UP)]),
+        ("Ctrl comes up first", &[(0, DOWN), (60, Kept), (100, UP), (160, Kept)]),
+        ("only its press is kept", &[(0, DOWN), (60, Kept), (100, Told(LETTER, false)), (160, UP)]),
+        ("it is kept to the end", &[(0, DOWN), (60, Kept), (560, Kept), (593, Kept), (626, Kept), (700, UP)]),
+        (
+            "many keys",
+            &[(0, DOWN), (60, Kept), (100, Kept), (140, Kept), (180, Kept), (220, Kept), (260, Kept), (300, UP)],
+        ),
+        ("Ctrl is repeated after it", &[(0, DOWN), (60, Kept), (100, Kept), (500, DOWN), (533, DOWN), (600, UP)]),
+        ("the time it brings is from long before", &[(0, DOWN), (60, KeptWithTime(7)), (160, UP)]),
+    ];
+    for (what, inputs) in kept {
+        assert_eq!(at_every_moment(inputs), [0], "{what}");
+        let next = [inputs, &[(1000, DOWN), (1060, UP)]].concat();
+        assert_eq!(at_every_moment(&next), [1], "{what}, and a tap after it");
+    }
+}
+
+#[test]
+fn a_tap_counts_whatever_else_the_hooks_were_told_of() {
+    let long: Vec<_> = moves(0, 1000, 1).collect();
+    let taps: [(&str, Vec<(u64, What)>); 9] = [
+        ("nothing else", vec![(0, DOWN), (60, UP)]),
+        ("a very short one", vec![(0, DOWN), (3, UP)]),
+        ("just short enough", vec![(0, DOWN), (799, UP)]),
+        ("Windows repeats the Ctrl key", vec![(0, DOWN), (500, DOWN), (533, DOWN), (566, DOWN), (600, UP)]),
+        (
+            "a letter from before is let go",
+            vec![(0, Told(LETTER, true)), (100, DOWN), (140, Told(LETTER, false)), (190, UP)],
+        ),
+        ("the mouse moves", in_order([(100, DOWN), (160, UP)].into_iter().chain(moves(0, 200, 8)))),
+        ("a fast mouse moves all the time", in_order([(100, DOWN), (850, UP)].into_iter().chain(long))),
+        ("the mouse stops halfway", in_order([(100, DOWN), (300, UP)].into_iter().chain(moves(0, 180, 8)))),
+        // It was under way when its hook was put in, and nobody was told.
+        ("the last movement before its hook", vec![(0, DOWN), (1, Kept), (60, UP)]),
+    ];
+    for (what, inputs) in taps {
+        assert_eq!(at_every_moment(&inputs), [1], "{what}");
+    }
+}
+
+#[test]
+fn what_comes_in_the_same_step_of_the_clock_cannot_be_told_apart() {
+    // Each of these is a switch that nobody asked for. They stand here so that nobody takes them for solved.
+    let at = |inputs: &[(u64, What)]| AS_USUAL.switches(64 * STEP, inputs);
+    assert_eq!(at(&[(0, DOWN), (10, Kept), (60, UP)]), 1, "right after Ctrl");
+    assert_eq!(at(&[(0, DOWN), (65, Kept), (75, UP), (140, Kept)]), 1, "right before Ctrl is let go");
+    let with_the_mouse = in_order([(0, DOWN), (60, Kept), (100, Kept), (160, UP)].into_iter().chain(moves(1, 200, 8)));
+    assert_eq!(at(&with_the_mouse), 1, "while the mouse moves");
+    assert_eq!(at(&[(0, DOWN), (60, Kept), (100, Kept), (160, UP)]), 0, "and without the mouse");
+}
+
+/// The hook is told of the right Ctrl key. Whether something was missed before it.
+fn ctrl(unseen: &mut Unseen, is_down: bool, time: u32) -> bool {
+    let (key, before) = (Key::of(RIGHT_CTRL), Held::ask(|key| !is_down && key == RIGHT_CTRL));
+    unseen.key(&Queue::new(), key, is_down, before, time, 0)
+}
+
+#[test]
+fn the_time_of_the_last_input_may_go_back() {
+    let looks = |times: &[u32]| {
+        let mut unseen = Unseen::new();
+        ctrl(&mut unseen, true, 1000);
+        unseen.begin();
+        unseen.look(1000);
+        unseen.pointer(1031);
+        unseen.pointer(1046);
+        times.iter().for_each(|time| unseen.look(*time));
+        ctrl(&mut unseen, false, 1093)
+    };
+    assert!(!looks(&[1046, 1031, 1000, 1046]), "to times that the hooks were told of");
+    assert!(!looks(&[1093]), "nor does the time of its own release count, however early it is noted");
+    assert!(looks(&[1046, 1015, 1046]), "to one that nobody was told of, between two that are known");
+    assert!(looks(&[984]), "or before all of them");
+    assert!(looks(&[1062, 1046]), "and what was found stays found when it goes back");
+}
+
+#[test]
+fn nothing_is_looked_for_once_ctrl_is_up() {
+    let mut unseen = Unseen::new();
+    ctrl(&mut unseen, true, 1000);
+    unseen.begin();
+    unseen.look(1000);
+    unseen.look(1031);
+    assert!(ctrl(&mut unseen, false, 1093));
+    // The timer comes once more, and the next press and its release before the hooks are changed.
+    unseen.look(1500);
+    ctrl(&mut unseen, true, 2000);
+    assert!(!ctrl(&mut unseen, false, 2060), "nothing is left of the hold before");
+    unseen.begin();
+    unseen.look(3000);
+    unseen.look(3500);
+    unseen.end();
+    unseen.look(3600);
+    assert!(!ctrl(&mut unseen, false, 4000), "nor of one that was given up");
+}
+
+#[test]
+fn the_worker_hears_that_something_was_missed_before_it_gets_the_release() {
+    // It may take what waits at any moment, so the other way round the release could still end a tap.
+    let (queue, mut unseen) = (Queue::new(), Unseen::new());
+    ctrl(&mut unseen, true, 1000);
+    unseen.begin();
+    unseen.look(1000);
+    unseen.look(1031);
+    let release = Seen::Key { key: Key::of(RIGHT_CTRL), is_down: false, before: Held::ask(|key| key == RIGHT_CTRL) };
+    let Seen::Key { key, is_down, before } = release else { unreachable!() };
+    assert!(unseen.key(&queue, key, is_down, before, 1093, 5));
+    assert_eq!([(); 3].map(|()| queue.take()), [Some(Next::Missed), Some(Next::Seen(release, 5)), None]);
+}
+
+#[test]
+fn one_ctrl_key_does_not_end_the_look_while_the_other_is_down() {
+    let (queue, mut unseen, mut held) = (Queue::new(), Unseen::new(), Held::default());
+    let mut key = |unseen: &mut Unseen, virtual_key, is_down, time| {
+        let (key, before) = (Key::of(virtual_key), held);
+        held = before.after(key, is_down);
+        unseen.key(&queue, key, is_down, before, time, 0)
+    };
+    key(&mut unseen, RIGHT_CTRL, true, 1000);
+    unseen.begin();
+    unseen.look(1000);
+    key(&mut unseen, LEFT_CTRL, true, 1031);
+    assert!(!key(&mut unseen, LEFT_CTRL, false, 1062));
+    unseen.look(1093);
+    assert!(key(&mut unseen, RIGHT_CTRL, false, 1125));
+}
