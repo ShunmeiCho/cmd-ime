@@ -2,6 +2,7 @@
 //! every event carries its own times, and the platform calls back when a wait it was given runs out.
 
 use crate::auto_space::{AutoSpace, Phase};
+use crate::clock;
 use crate::model::{ActionType, Binding, Gesture, KeyTrigger, Modifier, Side, TriggerKind};
 use crate::shortcut;
 
@@ -14,7 +15,7 @@ pub const DOUBLE_TAP_ONLY_WINDOW: f64 = 0.35;
 pub const MAXIMUM_TAP_HOLD: f64 = 0.8;
 /// A wait reported over later than this was held up, and so were the events of that time.
 const LATE: f64 = 0.03;
-/// How much longer such a wait lasts, for the events queued behind it to be handled.
+/// How much longer a wait lasts for the events queued behind its end to be handled.
 const GRACE: f64 = 0.02;
 
 pub fn second_tap_window(has_single_tap: bool) -> f64 {
@@ -130,12 +131,14 @@ pub struct KeyEvent {
 }
 
 /// A binding to carry out.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Fired {
     /// Its place in the list of bindings the arbiter was given.
     pub binding: usize,
     /// The epoch the whole gesture belongs to, none when the settings changed halfway through it.
     pub epoch: Option<u64>,
+    /// When its trigger was pressed. A tap that waited for a second one was made before this event.
+    pub pressed_at: f64,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -154,6 +157,10 @@ pub struct Verdict {
     pub fate: Fate,
     /// Caps Lock turned on or off.
     pub caps_lock: Option<bool>,
+    /// A trigger was just pressed that switches, or may once its wait is over. The platform looks at
+    /// once whether a launcher panel has the keyboard, so that every later change of that has a look
+    /// before it.
+    pub pressed_at: Option<f64>,
 }
 
 impl Verdict {
@@ -233,6 +240,11 @@ impl TapState {
             self.active = None;
             self.saw_other_key = false;
         }
+    }
+
+    /// The modifier that is down and was used for nothing yet.
+    pub fn possible_tap(&self) -> Option<i64> {
+        self.active.filter(|_| !self.saw_other_key)
     }
 
     pub fn take_pending(&mut self) -> Option<i64> {
@@ -325,7 +337,8 @@ impl Arbiter {
         self.is_capturing
     }
 
-    /// The listener stopped: everything half done is dropped.
+    /// What a listener that was stopped dropped before there was a core. A space to come outlived it, so a
+    /// listener that may be started again calls interrupted.
     pub fn stop(&mut self) {
         self.taps.cancel();
         self.deadline = None;
@@ -335,8 +348,8 @@ impl Arbiter {
         self.pending_epoch = None;
     }
 
-    /// Events may have gone by unseen: the system had turned the tap off, the machine slept or the
-    /// screen was locked. Nothing begun before counts any more.
+    /// Events may have gone by unseen: the listener was stopped, the system had turned the tap off, the
+    /// machine slept or the screen was locked. Nothing begun before counts any more.
     pub fn interrupted(&mut self) {
         self.stop();
         self.auto_space.cancel();
@@ -351,9 +364,29 @@ impl Arbiter {
         }
     }
 
-    /// Whether pointer_used would cancel anything.
-    pub fn watches_pointer(&self) -> bool {
-        self.taps.active.is_some() || self.taps.pending.is_some() || self.auto_space.phase != Phase::Idle
+    /// Drops a tap that waits for a second one when it was made in a launcher panel that has closed
+    /// since: seen last without the panel at opened_after, and last with it at closed_after. A modifier
+    /// that is down is not part of it, and still acts when it is released.
+    pub fn drop_waiting_tap(&mut self, opened_after: f64, closed_after: f64) {
+        let (Some(opened_after), Some(closed_after)) = (clock::known(opened_after), clock::known(closed_after)) else { return };
+        if self.deadline.is_some() && (opened_after..closed_after).contains(&self.pending_since) {
+            self.taps.take_pending();
+            self.deadline = None;
+            self.pending_epoch = None;
+        }
+    }
+
+    /// Until when pointer_used would cancel anything, as things stand at this time; none when nothing is
+    /// there to cancel. A tap that waits and a space to come have no end of their own here. A modifier
+    /// that is down and does something when it is tapped counts until it is held too long for that.
+    pub fn watches_pointer_until(&self, now: f64) -> Option<f64> {
+        if self.taps.pending.is_some() || self.auto_space.phase != Phase::Idle {
+            return Some(f64::INFINITY);
+        }
+        self.taps.possible_tap().filter(|key_code| self.has_tap_binding(*key_code))?;
+        // A click made in time may still be on its way.
+        let until = self.taps.pressed_at + MAXIMUM_TAP_HOLD + GRACE;
+        clock::known(now).is_none_or(|now| now < until).then_some(until)
     }
 
     /// When to call wait_over, none when nothing is waiting.
@@ -370,6 +403,7 @@ impl Arbiter {
     /// queued behind it, and one of them may be the second tap: the wait then lasts a little longer.
     pub fn wait_over(&mut self, now: f64) -> Option<Fired> {
         let deadline = self.deadline?;
+        let now = clock::known(now).unwrap_or(deadline);
         if now < deadline {
             return None;
         }
@@ -389,7 +423,7 @@ impl Arbiter {
         }
         let epoch = self.pending_epoch.take();
         let key_code = self.taps.take_pending()?;
-        self.tapped(key_code, Gesture::Tap, epoch)
+        self.tapped(key_code, Gesture::Tap, epoch, self.pending_since)
     }
 
     /// Another key went down or another modifier moved while a tap waits for a second one. It was a
@@ -402,21 +436,37 @@ impl Arbiter {
     }
 
     /// When an event happened: by its own stamp, which does not count the time it was queued, unless
-    /// that stamp cannot be right.
+    /// that stamp cannot be right. With no time of arrival either it is the time of the last event.
     fn time_of(&mut self, event: &KeyEvent) -> f64 {
-        let is_plausible = event.happened_at > 0.0 && event.happened_at >= self.last_time && event.happened_at <= event.arrived_at;
-        self.last_time = if is_plausible { event.happened_at } else { event.arrived_at };
+        let arrived_at = clock::known(event.arrived_at);
+        let is_plausible = |at: &f64| *at > 0.0 && *at >= self.last_time && arrived_at.is_none_or(|arrived_at| *at <= arrived_at);
+        let stamp = clock::known(event.happened_at).filter(is_plausible);
+        self.last_time = stamp.or(arrived_at).unwrap_or(self.last_time);
         self.last_time
     }
 
     /// Carries out what a tap is bound to. A switch on its way ends the last switch's chance of a
     /// space.
-    fn tapped(&mut self, key_code: i64, gesture: Gesture, epoch: Option<u64>) -> Option<Fired> {
+    fn tapped(&mut self, key_code: i64, gesture: Gesture, epoch: Option<u64>, pressed_at: f64) -> Option<Fired> {
         let binding = self.tap_binding(key_code, gesture)?;
-        if matches!(self.bindings[binding].action.kind, ActionType::SwitchInputSource | ActionType::ToggleSlots) {
+        if self.switches(binding) {
             self.auto_space.cancel();
         }
-        Some(Fired { binding, epoch })
+        Some(Fired { binding, epoch, pressed_at })
+    }
+
+    fn switches(&self, binding: usize) -> bool {
+        matches!(self.bindings[binding].action.kind, ActionType::SwitchInputSource | ActionType::ToggleSlots)
+    }
+
+    /// Carries out what a trigger pressed just now is bound to.
+    fn fire_now(&self, fired: Option<Fired>, verdict: &mut Verdict) {
+        if let Some(fired) = fired {
+            if self.switches(fired.binding) {
+                verdict.pressed_at = Some(fired.pressed_at);
+            }
+            verdict.fire(Some(fired));
+        }
     }
 
     fn tap_binding(&self, key_code: i64, gesture: Gesture) -> Option<usize> {
@@ -457,7 +507,7 @@ impl Arbiter {
         self.catch_up(event);
         match event.kind {
             EventKind::FlagsChanged => self.modifier_changed(event, now),
-            EventKind::KeyDown => self.key_down(event),
+            EventKind::KeyDown => self.key_down(event, now),
             EventKind::KeyUp => self.key_up(event),
         }
     }
@@ -541,13 +591,15 @@ impl Arbiter {
             TapOutcome::Tap(key) => {
                 self.pending_epoch = None;
                 self.deadline = None;
-                verdict.fire(self.tapped(key, Gesture::Tap, epoch));
+                let fired = self.tapped(key, Gesture::Tap, epoch, now);
+                self.fire_now(fired, &mut verdict);
             }
             TapOutcome::DoubleTap(key) => {
                 let epoch = if self.pending_epoch == epoch { epoch } else { None };
                 self.pending_epoch = None;
                 self.deadline = None;
-                verdict.fire(self.tapped(key, Gesture::DoubleTap, epoch));
+                let fired = self.tapped(key, Gesture::DoubleTap, epoch, now);
+                self.fire_now(fired, &mut verdict);
             }
             TapOutcome::Wait => {
                 let has_single_tap = self.tap_binding(key_code, Gesture::Tap).is_some();
@@ -557,13 +609,14 @@ impl Arbiter {
                     self.pending_window = second_tap_window(has_single_tap);
                     self.deadline = Some(now + self.pending_window);
                     self.is_deadline_extended = false;
+                    verdict.pressed_at = Some(now);
                 }
             }
         }
         verdict
     }
 
-    fn key_down(&mut self, event: &KeyEvent) -> Verdict {
+    fn key_down(&mut self, event: &KeyEvent, now: f64) -> Verdict {
         let mut verdict = Verdict::default();
         let key_code = event.key_code;
         self.taps.key_down(key_code);
@@ -590,7 +643,7 @@ impl Arbiter {
         // Holding the chord asks for one switch or one look at the indicator. A remapped key repeats
         // like the key it stands for.
         if !event.is_repeat || self.bindings[binding].action.kind == ActionType::SendKey {
-            verdict.fire(Some(Fired { binding, epoch: Some(self.epoch) }));
+            self.fire_now(Some(Fired { binding, epoch: Some(self.epoch), pressed_at: now }), &mut verdict);
         }
         verdict.fate = Fate::Swallow;
         // A repeat that is the first to match (the modifier came while the key was held) follows a

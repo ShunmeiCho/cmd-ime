@@ -190,7 +190,7 @@ fn every_recording_says_where_it_comes_from_and_is_whole() {
     let functions: BTreeSet<&str> = cmdime_core::api::names().collect();
     let recordings = recordings();
     let names: Vec<&str> = recordings.iter().map(|r| r.name.as_str()).collect();
-    assert_eq!(names, ["gesture", "memory", "recipe", "rules", "shortcut", "slots", "triggers"]);
+    assert_eq!(names, ["gesture", "lab", "layout", "memory", "recipe", "rules", "shortcut", "slots", "triggers"]);
     let mut ids = BTreeSet::new();
     for recording in &recordings {
         let name = &recording.name;

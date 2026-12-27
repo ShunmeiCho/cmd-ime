@@ -26,12 +26,18 @@ name, with JSON in and out, which is what the Mac app and the recorded cases go 
 | `website`, `herdr` | the domain a rule matches; the machine and program behind a terminal title |
 | `recipe` | input methods that need a detour to be selected, built in and from a file |
 | `catalog`, `language_names` | which apps are browsers, terminals and launchers; names of languages |
+| `source_command` | what `keyboardctl source` was asked, and whether and how it selects |
+| `lab` | what the reliability lab types in each source, how it judges what arrived, what a run adds up to |
+| `attempt` | one attempt of the lab: the gesture it sends, where it starts, what its text says about the switch |
+| `layout` | the bubble's lengths, cells, growth and place, and where the caret is when an app does not say |
 | `api` | `call(name, input, file)`: the above by name |
 
 `api::call` takes a JSON object and answers `{"ok": result}` or `{"error": name, "about": value}`. A key
-that holds nothing is left out of the answer, never null. The names are listed in `FUNCTIONS` in
-`src/api.rs`; state is a value there too: `memory.new` returns a tracker and `memory.step` takes it and
-returns the next one.
+that holds nothing is left out of the answer, never null. A length that is not finite, which an app can report for
+its caret, crosses as `"nan"`, `"inf"` or `"-inf"` in both directions. The names are listed in `FUNCTIONS` in
+`src/api.rs`; state is a value there too: `memory.new` returns App Memory as text, which `memory.step` takes
+back unread and returns the next one. Both name `comparedSources`: the sources whose slot the next step may need in
+`slotOfSource`, besides the one selected then. `recipe.readFile` takes the text, or the file's bytes.
 
 Key presses do not go through JSON:
 
@@ -54,19 +60,27 @@ For gestures:
   say which modifiers are held at that moment, because the arbiter corrects itself by them after an event it
   never saw.
 - Two times on every event, in seconds on one monotonic clock: when the key moved and when the event arrived.
-  Give the time of arrival twice when the system has no stamp.
+  Give the time of arrival twice when the system has no stamp. Here and below, a time that is not a number or
+  endless counts as not known.
 - `is_own` on the keys it posts itself, from a mark on the event. Without it, a key remapped to a trigger sets
   that trigger off.
 - One timer. When it goes off, call `wait_over` with the time, then read `deadline` again: a timer that is
   late is given a little longer, so that the events queued behind it count.
 - `interrupted` whenever events may have gone by unseen: the system turned the listener off, the machine woke
   up or the screen was unlocked. `pointer_used` for clicks and scrolling, while `watches_pointer` is true.
+- When a verdict has `pressed_at`, a look right then at whether a launcher panel has the keyboard
+  (`LauncherPresence::record_look`). A panel that closes calls `drop_waiting_tap` with the two times between
+  which it was open.
 
 For sources, apps and rules:
 
 - The list of selectable input sources with id, name, languages and kind, in the system's order.
 - The app that came to the front, by the id the settings use, and what was true then (`Moment`): whether one of
-  its own switches is still on its way and whether a password field has the focus.
+  its own switches is still on its way and whether a password field has the focus. For a switch a trigger asked
+  for, `trigger_pressed_at` is the `pressed_at` that came with the binding.
+- Which launcher panel has the keyboard, read every tenth of a second or so into `LauncherPresence`, because such
+  a panel never becomes the app in front. Its `changed_after` goes with the panel opening and closing: it tells
+  whether a trigger was pressed in the panel or in the app under it.
 - For a browser the address of the page in front, split into scheme and host by the system's URL parser
   (`website::Address`); for a terminal the program in its focused pane. A read that failed because the focus is
   in the address bar says so (`is_focus_outside_page`), apart from one that failed for another reason.
@@ -75,11 +89,26 @@ For sources, apps and rules:
   then `hold_expired`.
 - Reading and writing the settings file, with the backup `store::save` asks for.
 
-An accent counts the same whether it is part of the letter or a mark after it in the names of slots, programs and
-Herdr machines, in domains, in the part of a name a slot looks for, and in the start of a source id in a recipe.
-The same goes for an app's id where its rule or what it last used is looked up, and for a source's id where a slot
-looks for its preferred source or for the one selected. Ids are otherwise compared as they come. Where case does
-not count, ß is the same as ss. Settings nested deeper than 128 levels are refused.
+An accent counts the same whether it is part of the letter or a mark after it: in the names of slots, programs and
+Herdr machines, in domains, in the part of a name a slot looks for, in the start of a source id in a recipe, and in
+the ids of apps and sources. Three questions still compare ids as they come, because no recording says what the Swift
+code answered: whether a source reported again is the one a password field put in, whether what a switch replaced is
+back by the time that switch is called off, and what language a source has when two slots swap. Where case does not
+count, ß is the same as ss.
+
+## The settings file
+
+What this version does not know in the file, a field or a kind of action a newer version wrote, is kept. The file
+is the authority on it: `store::save` takes the settings in memory and the file as it is now, and writes the
+settings with the file's own unknown parts. `with_unknown_of` is the one place that says which entry of the file an
+entry in memory stands for. First come the entries that say the same, then those with the same key (the trigger, the
+app, the domain, the name), each time in the order they stand, and no entry of the file serves twice. An entry that
+finds none is new and carries nothing unknown; one that is gone from the file but not from memory comes back without
+it. Without a file, or with one that cannot be read, the settings are written as they are in memory.
+
+So a program holds only what it knows, which is what the calls that open or reload the file give it with `knownOnly`,
+and leaves the rest to the file.
+Settings nested deeper than 128 levels are refused.
 
 ## Building on Windows
 

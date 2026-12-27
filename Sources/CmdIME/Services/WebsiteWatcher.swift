@@ -26,6 +26,8 @@ final class WebsiteWatcher: NSObject, @unchecked Sendable {
     private var rules: [WebsiteRule] = []
     private var app: AXUIElement?
     private var observer: AXObserver?
+    private var registration = NotificationRegistration([])
+    private var registrationTimer: Timer?
     private var scheduler = WebsiteReadScheduler()
     private var timer: Timer?
     private var sequence = 0
@@ -99,27 +101,51 @@ final class WebsiteWatcher: NSObject, @unchecked Sendable {
         let app = AXUIElementCreateApplication(pid)
         AXUIElementSetMessagingTimeout(app, Float(Self.readBudget))
         self.app = app
-        addObserver(pid: pid, app: app)
+        registration = NotificationRegistration(Self.notifications)
+        register()
         scheduler.activated(at: now)
         scheduleNextRead()
     }
 
-    private func addObserver(pid: pid_t, app: AXUIElement) {
+    /// Asks for the notifications that are still missing, and once more later when the browser refuses.
+    private func register() {
+        guard let pid, let app else { return }
+        if observer == nil { addObserver(pid: pid) }
+        let pause = registration.attempt { name in
+            guard let observer else { return .failed }
+            switch AXObserverAddNotification(observer, app, name as CFString, Unmanaged.passUnretained(self).toOpaque()) {
+            case .success, .notificationAlreadyRegistered: return .registered
+            case .notificationUnsupported: return .unsupported
+            default: return .failed
+            }
+        }
+        registrationTimer = pause.map { pause in
+            let timer = Timer(timeInterval: pause, repeats: false) { [weak self] _ in
+                guard let self else { return }
+                let before = self.registration.missing.count
+                self.register()
+                // The page may have changed before this one could say so.
+                if self.registration.missing.count < before { self.notified() }
+            }
+            RunLoop.current.add(timer, forMode: .default)
+            return timer
+        }
+    }
+
+    private func addObserver(pid: pid_t) {
         var created: AXObserver?
         let callback: AXObserverCallback = { _, _, _, refcon in
             guard let refcon else { return }
             Unmanaged<WebsiteWatcher>.fromOpaque(refcon).takeUnretainedValue().notified()
         }
         guard AXObserverCreate(pid, callback, &created) == .success, let created else { return }
-        let refcon = Unmanaged.passUnretained(self).toOpaque()
-        for name in Self.notifications {
-            AXObserverAddNotification(created, app, name as CFString, refcon)
-        }
         CFRunLoopAddSource(CFRunLoopGetCurrent(), AXObserverGetRunLoopSource(created), .defaultMode)
         observer = created
     }
 
     private func removeObserver() {
+        registrationTimer?.invalidate()
+        registrationTimer = nil
         guard let observer else { return }
         CFRunLoopRemoveSource(CFRunLoopGetCurrent(), AXObserverGetRunLoopSource(observer), .defaultMode)
         self.observer = nil
@@ -144,23 +170,26 @@ final class WebsiteWatcher: NSObject, @unchecked Sendable {
             scheduleNextRead()
             return
         }
-        let context = Self.readContext(app: app, rules: rules)
+        let (context, isFocusOutsidePage) = Self.readContext(app: app, rules: rules)
         scheduler.readFinished(at: now, outcome: context == .unknown ? .unknown : .answered)
         sequence += 1
         // Every read is sent: main may drop one (another app was in front for a moment), so a
         // repeat is how the same page gets through later. The tracker ignores a repeat it has.
-        let reading = WebsiteReading(pid: pid, generation: generation, sequence: sequence, context: context)
+        let reading = WebsiteReading(
+            pid: pid, generation: generation, sequence: sequence, context: context, isFocusOutsidePage: isFocusOutsidePage
+        )
         let send = onReading
         DispatchQueue.main.async { send(reading) }
         scheduleNextRead()
     }
 
     /// Spec §5: the focused element, its ancestors up to the window, the outermost web area's
-    /// address. Focus outside a page (the address bar), no address or a spent budget is `.unknown`.
-    private static func readContext(app: AXUIElement, rules: [WebsiteRule]) -> WebsiteContext {
+    /// address. Focus outside a page (the address bar), no address or a spent budget is `.unknown`; the
+    /// first of these is told apart.
+    private static func readContext(app: AXUIElement, rules: [WebsiteRule]) -> (WebsiteContext, isFocusOutsidePage: Bool) {
         dispatchPrecondition(condition: .notOnQueue(.main))
         let deadline = ProcessInfo.processInfo.systemUptime + readBudget
-        guard let focused = value(app, kAXFocusedUIElementAttribute, deadline: deadline) else { return .unknown }
+        guard let focused = value(app, kAXFocusedUIElementAttribute, deadline: deadline) else { return (.unknown, false) }
         var element = focused as! AXUIElement
         var chain: [AXUIElement] = []
         var roles: [String] = []
@@ -178,11 +207,11 @@ final class WebsiteWatcher: NSObject, @unchecked Sendable {
         }
         guard let index = WebAreaPath.outermostWebArea(rolesFromFocus: roles, reachedTop: reachedTop),
               let url = value(chain[index], "AXURL", deadline: deadline) as? URL else {
-            return .unknown
+            return (.unknown, WebAreaPath.isOutsidePage(rolesFromFocus: roles, reachedTop: reachedTop))
         }
         // A page that is not a website (a new tab page, a local file) has no rule.
-        guard let host = WebsiteHost.host(of: url) else { return .noRule }
-        return WebsiteRuleMatcher.match(host: host, in: rules).map { .rule($0.domain) } ?? .noRule
+        guard let host = WebsiteHost.host(of: url) else { return (.noRule, false) }
+        return (WebsiteRuleMatcher.match(host: host, in: rules).map { .rule($0.domain) } ?? .noRule, false)
     }
 
     /// One AX read that may take only what is left of the read's budget.

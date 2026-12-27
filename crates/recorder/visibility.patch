@@ -1,5 +1,5 @@
 diff --git a/Sources/KeyboardSwitcherCore/BrowserCatalog.swift b/Sources/KeyboardSwitcherCore/BrowserCatalog.swift
-index e14287f..cfb0245 100644
+index e14287f..56bb822 100644
 --- a/Sources/KeyboardSwitcherCore/BrowserCatalog.swift
 +++ b/Sources/KeyboardSwitcherCore/BrowserCatalog.swift
 @@ -9,7 +9,7 @@ public enum BrowserCatalog {
@@ -11,20 +11,11 @@ index e14287f..cfb0245 100644
          "com.apple.Safari": .webkit,
          "com.apple.SafariTechnologyPreview": .webkit,
          "com.google.Chrome": .chromium,
-@@ -34,7 +34,7 @@ public enum BrowserCatalog {
- 
-     /// The browsers the address read was measured on. The rest are listed because they share an
-     /// engine with one of these, and nobody has run the read against them yet.
--    private static let measured: Set<String> = ["com.apple.Safari", "com.google.Chrome", "at.studio.AsideBrowser"]
-+    static let measured: Set<String> = ["com.apple.Safari", "com.google.Chrome", "at.studio.AsideBrowser"]
- 
-     public static var bundleIDs: Set<String> { Set(engines.keys) }
- 
 diff --git a/Sources/KeyboardSwitcherCore/EventTapMonitor.swift b/Sources/KeyboardSwitcherCore/EventTapMonitor.swift
-index 3c8c6c7..9303db8 100644
+index ed1ed4f..587b2bc 100644
 --- a/Sources/KeyboardSwitcherCore/EventTapMonitor.swift
 +++ b/Sources/KeyboardSwitcherCore/EventTapMonitor.swift
-@@ -61,7 +61,7 @@ public final class EventTapMonitor: @unchecked Sendable {
+@@ -67,7 +67,7 @@ public final class EventTapMonitor: @unchecked Sendable {
      private var consumedKeyDowns = Set<Int>()
      private var resolvedSources: [InputRole: InputSourceInfo] = [:]
      private var sourceSnapshot: [InputSourceInfo]?
@@ -33,7 +24,7 @@ index 3c8c6c7..9303db8 100644
      private let eventTapConfirmationRetryDelays: [TimeInterval] = [0.01]
      /// Physically held one-shot modifier keys, tracked per keyCode so a left/right
      /// release is not misread while the sibling key keeps the aggregate flag set.
-@@ -69,9 +69,9 @@ public final class EventTapMonitor: @unchecked Sendable {
+@@ -75,9 +75,9 @@ public final class EventTapMonitor: @unchecked Sendable {
      /// Bumped on every switch request; a switch whose generation is no longer
      /// current abandons its pending start and confirmation retries.
      private var switchGeneration = 0
@@ -43,10 +34,10 @@ index 3c8c6c7..9303db8 100644
 +    var triggerEvidenceEpoch = UUID()
 +    var modifierEvidenceEpochs: [Int: UUID] = [:]
 +    var pendingTapEvidenceEpoch: UUID?
+     /// When the tap that waits for a second one was made.
+     private var pendingTapAt: TimeInterval?
      /// When the last posted Kana key has had time to take effect.
-     private var kanaSettlesAt = Date.distantPast
-     /// Set while the current switch is neither confirmed nor abandoned. The deadline covers the
-@@ -296,7 +296,7 @@ public final class EventTapMonitor: @unchecked Sendable {
+@@ -308,7 +308,7 @@ public final class EventTapMonitor: @unchecked Sendable {
          }
      }
  
@@ -55,7 +46,7 @@ index 3c8c6c7..9303db8 100644
          proxy: CGEventTapProxy,
          type: CGEventType,
          event: CGEvent
-@@ -508,7 +508,7 @@ public final class EventTapMonitor: @unchecked Sendable {
+@@ -528,7 +528,7 @@ public final class EventTapMonitor: @unchecked Sendable {
          return Unmanaged.passUnretained(event)
      }
  
@@ -65,7 +56,7 @@ index 3c8c6c7..9303db8 100644
          case 54:
              KeyTrigger(kind: .oneShotModifier, keyCode: keyCode, keyName: "right-command")
 diff --git a/Sources/KeyboardSwitcherCore/LauncherCatalog.swift b/Sources/KeyboardSwitcherCore/LauncherCatalog.swift
-index 155e18d..0249f7c 100644
+index aba865b..a3a3623 100644
 --- a/Sources/KeyboardSwitcherCore/LauncherCatalog.swift
 +++ b/Sources/KeyboardSwitcherCore/LauncherCatalog.swift
 @@ -6,7 +6,7 @@ import Foundation

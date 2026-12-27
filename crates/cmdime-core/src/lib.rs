@@ -1,12 +1,16 @@
 #![doc = include_str!("../README.md")]
 
 pub mod api;
+pub mod attempt;
 pub mod auto_space;
 pub mod catalog;
+pub mod clock;
 pub mod gesture;
 pub mod herdr;
 pub mod json;
+pub mod lab;
 pub mod language_names;
+pub mod layout;
 pub mod loose_json;
 pub mod matcher;
 pub mod memory;
@@ -15,6 +19,7 @@ pub mod recipe;
 pub mod rules;
 pub mod shortcut;
 pub mod slots;
+pub mod source_command;
 pub mod store;
 pub mod text;
 pub mod triggers;

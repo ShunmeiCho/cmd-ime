@@ -28,4 +28,4 @@ other line is a case:
 
 `EXCEPTIONS.tsv` lists the cases that differ on purpose: the case, the number of the intended change, both
 results and the test that covers the change. `constants.tsv` says where in the Swift code each recorded
-table entry stands.
+table entry stands, `constants-lab-layout.tsv` the same for the Lab and the bubble layout.

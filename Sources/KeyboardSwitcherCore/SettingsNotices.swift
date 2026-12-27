@@ -23,6 +23,7 @@ public struct SettingsNotices: Equatable, Sendable {
         case configReset
         case configReload
         case switching
+        case sourceScan
     }
 
     public struct Failure: Equatable, Sendable, Identifiable {
@@ -66,6 +67,11 @@ public struct SettingsNotices: Equatable, Sendable {
         case let .failed(text):
             report(.switching, text)
         }
+    }
+
+    /// Nil when the list of input sources is known to be right again.
+    public mutating func sourcesScanned(_ problem: String?) {
+        if let problem { report(.sourceScan, problem) } else { dismissFailure(.sourceScan) }
     }
 
     public mutating func dismissFailure(_ kind: FailureKind) {

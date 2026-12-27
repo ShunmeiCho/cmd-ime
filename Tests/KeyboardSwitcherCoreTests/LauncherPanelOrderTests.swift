@@ -177,7 +177,6 @@ final class LauncherPanelOrderTests: XCTestCase {
         let variant: Variant
         /// After which events a timed look comes, by their place in `order`.
         let timedLooks: [Bool]
-        let end: Stage
 
         /// The order in words, a dot after an event for a timed look.
         var name: String {
@@ -199,6 +198,17 @@ final class LauncherPanelOrderTests: XCTestCase {
         }
 
         var isPressedInPanel: Bool { isBefore(.opens, .press) && isBefore(.press, .closes) }
+
+        /// What comes of it.
+        func end(settings: AppActivationSettings) -> Stage {
+            var stage = Stage(variant: variant, settings: settings)
+            for (event, hasTimedLook) in zip(order, timedLooks) {
+                stage.handle(event)
+                if hasTimedLook { stage.timedLook() }
+            }
+            stage.finish()
+            return stage
+        }
     }
 
     /// Runs every order and variant; `expected` names the source a run should end with, or nil when it
@@ -208,16 +218,17 @@ final class LauncherPanelOrderTests: XCTestCase {
     ) {
         var checked = 0
         var wrong: [String] = []
-        everyRun(settings: settings) { run in
+        everyRun { run in
             guard let source = expected(run) else { return }
             checked += 1
-            if ending(run.end) != source { wrong.append("\(run.name): \(ending(run.end) ?? "nothing")") }
+            let end = ending(run.end(settings: settings))
+            if end != source { wrong.append("\(run.name): \(end ?? "nothing")") }
         }
         XCTAssertGreaterThan(checked, 1000, line: line)
         XCTAssertTrue(wrong.isEmpty, "\(wrong.count) of \(checked), such as \(wrong.prefix(3).joined(separator: "; "))", line: line)
     }
 
-    private func everyRun(settings: AppActivationSettings, _ check: (Run) -> Void) {
+    private func everyRun(_ check: (Run) -> Void) {
         for tapWaits in [false, true] {
             for order in orders(tapWaits: tapWaits) {
                 for looks in 0..<(1 << order.count) {
@@ -227,13 +238,7 @@ final class LauncherPanelOrderTests: XCTestCase {
                             let variant = Variant(
                                 look: look, tapWaits: tapWaits, restoresAreSlow: flags & 1 != 0, noticesAreLate: flags & 2 != 0
                             )
-                            var stage = Stage(variant: variant, settings: settings)
-                            for (event, hasTimedLook) in zip(order, timedLooks) {
-                                stage.handle(event)
-                                if hasTimedLook { stage.timedLook() }
-                            }
-                            stage.finish()
-                            check(Run(order: order, variant: variant, timedLooks: timedLooks, end: stage))
+                            check(Run(order: order, variant: variant, timedLooks: timedLooks))
                         }
                     }
                 }

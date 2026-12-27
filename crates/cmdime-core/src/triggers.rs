@@ -5,6 +5,7 @@ use crate::json_choice;
 use crate::model::*;
 use crate::slots::SlotError;
 use serde_json::Value;
+use std::collections::BTreeSet;
 
 /// A key chord macOS keeps for itself: one key plus an exact set of modifiers, either side of each.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -107,6 +108,13 @@ pub fn toggle_target(first: &SlotId, second: &SlotId, current: Option<&SlotId>, 
 }
 
 impl Config {
+    /// Whether a trigger pressed under these settings proves nothing about the next ones: it may be
+    /// gone, or lead to another slot or source.
+    pub fn starts_epoch(&self, next: &Config) -> bool {
+        let slots = |config: &Config| -> BTreeSet<SlotId> { config.slots.iter().map(|s| s.id.clone()).collect() };
+        slots(self) != slots(next) || self.bindings != next.bindings || self.input_sources != next.input_sources
+    }
+
     /// The other slot whose trigger is on the same modifier key.
     pub fn one_shot_conflict(&self, trigger: &KeyTrigger, except: &SlotId) -> Option<SlotId> {
         if trigger.kind != TriggerKind::OneShotModifier {
@@ -186,6 +194,21 @@ impl Config {
     pub fn binding_slot(mut self, trigger: KeyTrigger, slot: SlotId) -> Self {
         self.bindings.retain(|b| b.trigger != trigger && !b.switches_to(&slot));
         self.bindings.push(Binding::new(trigger, Action::switch(slot)));
+        self
+    }
+
+    /// The slots that have no trigger left once `trigger` is bound to `slot`, which the command line tells of.
+    pub fn left_without_trigger(&self, trigger: &KeyTrigger, slot: &SlotId) -> Vec<SlotId> {
+        let next = self.clone().binding_slot(trigger.clone(), slot.clone());
+        let is_left = |s: &SlotId| !next.bindings.iter().any(|b| b.enabled && b.switches_to(s));
+        let lost = self.bindings.iter().filter(|b| b.trigger == *trigger && b.action.kind == ActionType::SwitchInputSource);
+        let slots: BTreeSet<SlotId> = lost.filter_map(|b| b.action.role.clone()).filter(|s| s != slot && is_left(s)).collect();
+        slots.into_iter().collect()
+    }
+
+    /// The slot's switch triggers all go, those that are off included.
+    pub fn unbinding_slot(mut self, slot: &SlotId) -> Self {
+        self.bindings.retain(|b| !b.switches_to(slot));
         self
     }
 
@@ -337,6 +360,14 @@ impl Config {
             self.bindings.iter().filter(|b| b.enabled && b.switches_to(&slot.id)).map(|b| (slot.id.clone(), b.trigger.clone())).collect()
         };
         self.slots.iter().flat_map(of).collect()
+    }
+
+    /// What `keyboardctl slots` lists as a slot's triggers. A Toggle counts by the slots its binding names,
+    /// so that one whose other slot is gone, which switches nothing, still shows where it is.
+    pub fn trigger_texts(&self, slot: &SlotId) -> Vec<String> {
+        let own = self.bindings.iter().filter(|b| b.enabled && b.switches_to(slot)).map(|b| b.trigger.display_name());
+        let toggle = self.toggle().filter(|b| b.action.roles.as_ref().is_some_and(|roles| roles.contains(slot)));
+        own.chain(toggle.map(|b| format!("toggle {}", b.trigger.display_name()))).collect()
     }
 
     pub fn chord_triggers(&self) -> Vec<(SlotId, KeyTrigger)> {

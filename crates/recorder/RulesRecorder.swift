@@ -20,6 +20,7 @@ final class RecordRules: XCTestCase {
         AddressCases.shellTitles(recording)
         recordTwoSpellings(recording)
         recordMoreSpellings(recording)
+        LauncherCases.record(recording)
         let tables = BrowserCatalog.engines.count + LauncherCatalog.bundleIDs.count + TerminalCatalog.bundleIDs.count
         precondition(recording.count(of: "constant") == tables)
         precondition(recording.count(of: "constant") == recording.constantRows + TerminalCatalog.bundleIDs.count)

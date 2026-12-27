@@ -52,12 +52,16 @@ final class IndicatorLibrary: ObservableObject {
         listing = themeStore.listing()
     }
 
-    /// Saves an editable copy, with `change` already applied, and returns it; nil
+    /// Saves an editable copy, with `change` already applied, and returns it to be selected; nil
     /// when it could not be written.
     func duplicate(_ theme: IndicatorTheme, applying change: (inout IndicatorTheme) -> Void = { _ in }) -> IndicatorTheme? {
         var copy = themeStore.duplicate(of: theme, existing: themes)
         change(&copy)
-        return save(copy) ? copy : nil
+        let isSaved = perform {
+            try themeStore.savingToSelect(copy)
+            reloadThemes()
+        }
+        return isSaved ? copy : nil
     }
 
     @discardableResult

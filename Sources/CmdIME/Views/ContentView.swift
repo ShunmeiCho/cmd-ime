@@ -320,12 +320,7 @@ private struct CompactLiveKeysStrip: View {
     @ViewBuilder
     private func modifierKey(_ keyName: String) -> some View {
         let keycap = LiveKeycap(keyName: keyName)
-        let entries = model.config.slots.flatMap { slot in
-            model.config.bindings.filter {
-                $0.enabled && $0.action.type == .switchInputSource && $0.action.role == slot.id
-                    && $0.trigger.kind == .oneShotModifier && $0.trigger.keyName == keyName
-            }.map { (slot: slot.id, trigger: $0.trigger) }
-        }
+        let entries = model.config.slotTriggers.filter { $0.trigger.kind == .oneShotModifier && $0.trigger.keyName == keyName }
         let toggle = toggleEntry.flatMap { $0.trigger.kind == .oneShotModifier && $0.trigger.keyName == keyName ? $0 : nil }
         if entries.isEmpty, let toggle {
             LiveStripKey(keycap.label, role: toggle.slot,

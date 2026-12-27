@@ -80,6 +80,18 @@ final class SettingsNoticesTests: XCTestCase {
         XCTAssertEqual(notices.failures.map(\.text), [reset, noMatch])
     }
 
+    func testAListThatIsRightAgainEndsWhatWasSaidOfItAndNothingElse() {
+        var notices = SettingsNotices()
+        notices.switchEnded(.failed("an earlier switch"))
+        notices.sourcesScanned("Input source refresh failed")
+        notices.switchEnded(.confirmed)
+        XCTAssertEqual(notices.failure(.sourceScan), "Input source refresh failed")
+
+        notices.switchEnded(.failed("a later switch"))
+        notices.sourcesScanned(nil)
+        XCTAssertEqual(notices.failures.map(\.text), ["a later switch"])
+    }
+
     func testAFailureLeavesTheRemovedSlotNoticeAndItsUndo() {
         var notices = SettingsNotices()
         notices.board = .removed(slotName: "Japanese")

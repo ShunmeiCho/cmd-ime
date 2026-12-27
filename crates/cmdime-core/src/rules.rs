@@ -24,7 +24,7 @@ fn read_target(f: Fields<'_>, keep: &str) -> ReadResult<RuleTarget> {
     } else if kind == "slot" {
         Ok(RuleTarget::Slot(f.need("slot")?))
     } else {
-        Err(crate::json::ReadError::new(format!("unknown value \"{kind}\"")).within("kind"))
+        Err(crate::json::ReadError::unknown().within("kind"))
     }
 }
 
@@ -193,7 +193,7 @@ pub fn website_rule_for<'a>(host: &str, rules: &'a [WebsiteRule]) -> Option<&'a 
 pub fn program_name(input: &str) -> Option<String> {
     let name = text::trim(input);
     let is_valid =
-        !name.is_empty() && text::visible_characters(name) <= 64 && !name.contains('/') && !name.chars().any(char::is_whitespace);
+        !name.is_empty() && text::visible_characters(name) <= 64 && !text::contains(name, "/") && !name.chars().any(char::is_whitespace);
     is_valid.then(|| name.to_owned())
 }
 
@@ -286,7 +286,7 @@ impl Json for LauncherDefault {
             "english" => Ok(LauncherDefault::English),
             "slot" => Ok(LauncherDefault::Slot(f.need("slot")?)),
             "apps" => Ok(LauncherDefault::SameAsOtherApps),
-            _ => Err(crate::json::ReadError::new(format!("unknown value \"{kind}\"")).within("kind")),
+            _ => Err(crate::json::ReadError::unknown().within("kind")),
         }
     }
 

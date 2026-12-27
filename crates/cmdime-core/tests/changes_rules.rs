@@ -400,3 +400,82 @@ fn t2_what_is_not_known_is_still_there_after_a_save() {
     }
     assert!(written["bindings"].as_array().unwrap().contains(&unknown_binding), "a binding of a kind not known yet");
 }
+
+/// The Mac app's types have no place for an entry that does not read, so it asks for the settings
+/// without them; its save goes over the file, and there they are again.
+#[test]
+fn t2_a_platform_may_ask_for_the_known_part_alone() {
+    let mut file = ok("config.default", json!({}));
+    let later = json!({ "enabled": true, "trigger": { "kind": "threeFingerTap" }, "action": { "type": "later" } });
+    file["bindings"].as_array_mut().unwrap().insert(1, later.clone());
+    file["bindings"][3]["trigger"]["modifierSides"] = json!({ "option": "middle" });
+    file["bindings"][3]["action"] = json!({ "type": "sendKey", "output": {
+        "kind": "keyPress", "gesture": "tap", "keyCode": 38, "keyName": "j", "modifiers": ["option"], "modifierSides": "both",
+    } });
+    file["appRules"] = json!([{ "app": NOTES, "kind": "later" }]);
+    file["websiteRules"] = json!([7]);
+    file["programRules"] = json!([{ "name": "vim", "kind": "later" }]);
+    file["launcherDefault"] = json!({ "kind": "later" });
+    let text = serde_json::to_vec(&file).unwrap();
+
+    let known = json!({ "knownOnly": true, "applied": ok("config.default", json!({})), "config": file });
+    for (name, count) in [("config.open", Some(1)), ("config.reload", Some(1)), ("config.import", Some(1)), ("config.read", Some(1))] {
+        let answer = call(name, &known, Some(&text)).get("ok").cloned().unwrap();
+        assert_eq!(answer.get("unreadableBindings").and_then(Value::as_i64), count, "{name}");
+        let config = &answer["config"];
+        assert_eq!(config["bindings"].as_array().unwrap().len(), 3, "{name}");
+        assert_eq!(config["bindings"][2]["trigger"].get("modifierSides"), None, "{name}");
+        assert_eq!(config["bindings"][2]["action"]["output"].get("modifierSides"), None, "{name}");
+        for list in ["appRules", "websiteRules", "programRules"] {
+            assert!(config.get(list).is_none_or(|l| l.as_array().unwrap().is_empty()), "{name} {list}");
+        }
+        assert_eq!(config.get("launcherDefault"), None, "{name}");
+    }
+
+    let opened = call("config.open", &known, Some(&text))["ok"]["config"].take();
+    let saved = call("config.save", &json!({ "config": opened }), Some(&text));
+    let written: Value = serde_json::from_str(saved["ok"]["text"].as_str().unwrap()).unwrap();
+    assert_eq!(written["bindings"][1], later);
+    for place in [
+        "/bindings/3/trigger/modifierSides",
+        "/bindings/3/action/output/modifierSides",
+        "/appRules",
+        "/websiteRules",
+        "/programRules",
+        "/launcherDefault",
+    ] {
+        assert_eq!(written.pointer(place), file.pointer(place), "{place}");
+    }
+}
+
+#[test]
+fn a_file_that_cannot_be_used_says_where() {
+    for (text, reason) in [
+        ("", "invalid JSON (the file is empty)"),
+        ("{\"version\": 2,", "invalid JSON ("),
+        ("{\"version\": \"two\"}", "version has the wrong shape (expected a whole number, found text)"),
+        ("[]", "the top level has the wrong shape (expected an object, found a list)"),
+        (
+            "{\"bindings\": [], \"inputSources\": {\"english\": {\"nameContains\": [1]}}}",
+            "inputSources.english.nameContains.0 has the wrong shape (",
+        ),
+    ] {
+        let applied = ok("config.default", json!({}));
+        for name in ["config.open", "config.reload", "config.import"] {
+            let answer = call(name, &json!({ "applied": applied }), Some(text.as_bytes()));
+            assert_eq!(answer["ok"]["kind"], "unreadable", "{name} {text}");
+            assert!(answer["ok"]["reason"].as_str().unwrap().starts_with(reason), "{name} {}", answer["ok"]["reason"]);
+        }
+    }
+}
+
+/// A file holds one rule per domain, but a platform may ask about settings it put together itself. The
+/// settings page of the Swift code took the first of two.
+#[test]
+fn of_two_rules_for_one_domain_the_settings_name_the_first() {
+    let mut config = ok("config.default", json!({}));
+    let rule = |slot: &str| json!({ "domain": SITE, "kind": "slot", "slot": slot });
+    config["websiteRules"] = json!([{ "domain": OTHER_SITE, "kind": "keepAsIs" }, rule("english"), rule("japanese")]);
+    let found = ok("rules.website", json!({ "config": config, "domain": SITE }));
+    assert_eq!(found["slot"], "english");
+}

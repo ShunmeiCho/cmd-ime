@@ -58,9 +58,22 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         UpdateNotification.registerActions()
         #if DEBUG
         if UserDefaults.standard.bool(forKey: "CmdIMEPreviewUpdateCard") { model.previewUpdateCard() }
+        Self.standStillIfAsked()
         #endif
         model.startUpdateReminder()
     }
+
+    #if DEBUG
+    /// Device check of keys that come while the app is busy (`--args -CmdIMEStallMainThread 300`): every
+    /// two seconds the main thread stands still for that many milliseconds.
+    private static func standStillIfAsked() {
+        let milliseconds = UserDefaults.standard.integer(forKey: "CmdIMEStallMainThread")
+        guard (1...1000).contains(milliseconds) else { return }
+        Timer.scheduledTimer(withTimeInterval: 2, repeats: true) { _ in
+            Thread.sleep(forTimeInterval: Double(milliseconds) / 1000)
+        }
+    }
+    #endif
 
     func applicationDidBecomeActive(_ notification: Notification) {
         model.refreshRuntimeStatus()

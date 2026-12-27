@@ -70,10 +70,12 @@ class Log:
     def __init__(self, path: str, echo: bool = True):
         self.handle = open(path, "w", encoding="utf-8")
         self.echo = echo
+        self.records = 0
 
     def line(self, text: str, echo: bool | None = None) -> None:
         self.handle.write(text + "\n")
         self.handle.flush()
+        self.records += text.startswith("record ")
         if self.echo if echo is None else echo:
             print(text, flush=True)
 
@@ -180,10 +182,12 @@ def stall(args: argparse.Namespace) -> int:
             if disturbed is None:
                 return 2
             voided = False
+            failed = 0
             try:
                 for run in range(1, args.runs + 1):
                     path = "%s-run%d.log" % (args.out, run)
-                    seen = stall_run(tree, path, run, disturbed, say)
+                    code, seen = stall_run(tree, path, run, disturbed, say)
+                    failed = failed or code
                     if seen and not disturbed:
                         voided = True
                         break
@@ -192,7 +196,7 @@ def stall(args: argparse.Namespace) -> int:
                 say("round stall lock released at %s" % guard.stamp())
                 say(guard.describe("after-round-stall")[1])
             if not voided:
-                return 0
+                return failed
             for run in range(1, args.runs + 1):
                 path = "%s-run%d.log" % (args.out, run)
                 if os.path.exists(path):
@@ -204,17 +208,21 @@ def stall(args: argparse.Namespace) -> int:
         round_log.close()
 
 
-def stall_run(tree: str, path: str, run: int, disturbed: bool, say) -> list[str]:
+def stall_run(tree: str, path: str, run: int, disturbed: bool, say) -> tuple[int, list[str]]:
     log = Log(path, echo=False)
     for text in header(tree, " ".join(STALL_CMD)):
         log.line(text)
     log.line("run %d start %s%s" % (run, guard.stamp(), " disturbed" if disturbed else ""))
     code, seen = checked_run("run%d" % run, log, lambda: stream(STALL_CMD, tree, log))
     log.line("run %d end %s" % (run, guard.stamp()))
+    # A filter that finds no test passes too, and measures nothing.
+    if code == 0 and log.records != 1:
+        say("%s holds %d measurements instead of one" % (os.path.basename(path), log.records))
+        code = 1
     log.line("exit %d" % code)
     log.close()
     say("%s exit %d other-builds %s" % (os.path.basename(path), code, ",".join(seen) or "none"))
-    return seen
+    return code, seen
 
 
 # ---- build -------------------------------------------------------------------------------------
@@ -389,8 +397,8 @@ def summary(args: argparse.Namespace) -> int:
         heads = ["commit ", "cmd ", "sw_vers ", "swift --version ", "machine "]
         if [line[: len(h)] for line, h in zip(lines, heads)] != heads:
             problems.append("header")
-        if not lines or not re.fullmatch(r"exit \d+", lines[-1]):
-            problems.append("last line")
+        if not lines or lines[-1] != "exit 0":
+            problems.append("the run did not end with exit 0")
         records = [line for line in lines if line.startswith("record")]
         if len(records) != 1:
             problems.append("%d record lines" % len(records))
@@ -435,6 +443,8 @@ def main() -> int:
     summary_parser = sub.add_parser("summary")
     summary_parser.add_argument("logs", nargs="+")
     args = parser.parse_args()
+    if args.command == "stall" and args.runs < 1:
+        parser.error("--runs has to be 1 or more")
     return {"stall": stall, "build": build, "summary": summary}[args.command](args)
 
 

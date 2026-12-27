@@ -92,7 +92,7 @@ struct PeekAndCapsLockSection: View {
         do {
             _ = try model.config.replacingPeekBinding(with: candidate)
             return nil
-        } catch .conflictingBinding(let binding) {
+        } catch PeekBindingError.conflictingBinding(let binding) {
             return model.config.ownerDescription(of: binding)
         } catch {
             return nil

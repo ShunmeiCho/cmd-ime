@@ -6,7 +6,7 @@ import XCTest
 @testable import KeyboardSwitcherCore
 
 final class RecordMemory: XCTestCase {
-    private static let seed: UInt64 = 0x4D45_4D4F_5259_4150
+    static let seed: UInt64 = 0x4D45_4D4F_5259_4150
 
     func testRecord() throws {
         try requireRecording()
@@ -22,52 +22,57 @@ final class RecordMemory: XCTestCase {
         recordMoreSpellings(recording)
         recordAddressBarUnknown(recording)
         recordSpellingAfterChoice(recording)
+        recordLauncherRandom(recording)
+        recordPanelReturnTests(recording)
+        writePopulations(recordPanelOrderTests(recording))
+        recordComposedApps(recording)
         precondition(recording.count(of: "random") >= 500)
         recording.save()
     }
 
     // MARK: The made-up world
 
-    private static let ownApp = "dev.example.cmdime"
-    private static let editor = "com.example.editor"
-    private static let chat = "com.example.chat"
-    private static let safari = "com.apple.Safari"
-    private static let chrome = "com.google.Chrome"
-    private static let ghostty = "com.mitchellh.ghostty"
-    private static let raycast = "com.raycast.macos"
-    private static let agent = "com.example.menubar"
-    private static let apps = [editor, chat, safari, chrome, ghostty, raycast, agent, ownApp]
-    private static let pids: [String: Int32] = [safari: 101, chrome: 102, ghostty: 201]
-    private static let browsers: Set<String> = [safari, chrome]
-    private static let abc = "com.apple.keylayout.ABC"
-    private static let pinyin = "com.apple.inputmethod.SCIM.ITABC"
-    private static let hiragana = "com.apple.inputmethod.Kotoeri.RomajiTyping.Japanese"
-    private static let korean = "com.apple.inputmethod.Korean.2SetKorean"
-    private static let sources = [abc, pinyin, hiragana, korean]
-    private static let slotOfSource = [abc: "english", pinyin: "chinese", hiragana: "japanese"]
-    private static let slots = ["english", "chinese", "japanese"]
-    private static let domains = ["example.com", "docs.example.com", "mail.example.org"]
-    private static let programs = ["vim", "claude", "htop"]
+    static let ownApp = "dev.example.cmdime"
+    static let editor = "com.example.editor"
+    static let chat = "com.example.chat"
+    static let safari = "com.apple.Safari"
+    static let chrome = "com.google.Chrome"
+    static let ghostty = "com.mitchellh.ghostty"
+    static let raycast = "com.raycast.macos"
+    static let agent = "com.example.menubar"
+    static let apps = [editor, chat, safari, chrome, ghostty, raycast, agent, ownApp]
+    static let pids: [String: Int32] = [safari: 101, chrome: 102, ghostty: 201]
+    static let browsers: Set<String> = [safari, chrome]
+    static let abc = "com.apple.keylayout.ABC"
+    static let pinyin = "com.apple.inputmethod.SCIM.ITABC"
+    static let hiragana = "com.apple.inputmethod.Kotoeri.RomajiTyping.Japanese"
+    static let korean = "com.apple.inputmethod.Korean.2SetKorean"
+    static let sources = [abc, pinyin, hiragana, korean]
+    static let slotOfSource = [abc: "english", pinyin: "chinese", hiragana: "japanese"]
+    static let slots = ["english", "chinese", "japanese"]
+    static let domains = ["example.com", "docs.example.com", "mail.example.org"]
+    static let programs = ["vim", "claude", "htop"]
 
-    private func surfaceJSON(app: String?) -> J {
+    func surfaceJSON(app: String?) -> J {
         guard let app, let pid = Self.pids[app] else { return .null }
         return obj(["kind": .string(Self.browsers.contains(app) ? "browser" : "terminal"), "pid": .int(Int(pid))])
     }
 
-    private func browserPID(_ app: String?) -> Int32? {
+    func browserPID(_ app: String?) -> Int32? {
         app.flatMap { Self.browsers.contains($0) ? Self.pids[$0] : nil }
     }
 
-    private func terminalPID(_ app: String?) -> Int32? {
+    func terminalPID(_ app: String?) -> Int32? {
         app.flatMap { Self.browsers.contains($0) ? nil : Self.pids[$0] }
     }
 
-    private func momentJSON(_ moment: AppMemoryContext) -> J {
+    func momentJSON(_ moment: AppMemoryContext) -> J {
         obj(["isOwnSwitchPending": .bool(moment.isOwnSwitchPending), "isRestorePending": .bool(moment.isRestorePending),
-             "isSecureInputInFrontmostApp": .bool(moment.isSecureInputInFrontmostApp)])
+             "isSecureInputInFrontmostApp": .bool(moment.isSecureInputInFrontmostApp),
+             "triggerPressedAt": moment.triggerPressedAt.map(J.double) ?? .null])
     }
 
-    private func randomSettings(_ random: inout Random) -> AppActivationSettings {
+    func randomSettings(_ random: inout Random) -> AppActivationSettings {
         let target = { (random: inout Random) -> AppRuleTarget in
             random.chance(25) ? .keepAsIs : .slot(InputRole(rawValue: random.chance(90) ? random.pick(Self.slots) : "gone"))
         }
@@ -86,7 +91,7 @@ final class RecordMemory: XCTestCase {
             launcherSlot: random.chance(50) ? InputRole(rawValue: random.pick(Self.slots)) : nil)
     }
 
-    private func randomMoment(_ random: inout Random) -> AppMemoryContext {
+    func randomMoment(_ random: inout Random) -> AppMemoryContext {
         guard random.chance(15) else { return AppMemoryContext() }
         return AppMemoryContext(isOwnSwitchPending: random.chance(50), isRestorePending: random.chance(40),
                                 isSecureInputInFrontmostApp: random.chance(30))
@@ -94,7 +99,7 @@ final class RecordMemory: XCTestCase {
 
     // MARK: One run of events
 
-    private final class Run {
+    final class Run {
         var tracker: AppMemoryTracker
         var steps: [J] = []
         var answers: [J] = []
@@ -108,7 +113,7 @@ final class RecordMemory: XCTestCase {
         }
     }
 
-    private func restoreJSON(_ restore: AppMemoryTracker.Restore) -> J {
+    func restoreJSON(_ restore: AppMemoryTracker.Restore) -> J {
         switch restore {
         case .none: return obj(["kind": "none"])
         case let .select(sourceID): return obj(["kind": "select", "sourceID": .string(sourceID)])
@@ -117,7 +122,7 @@ final class RecordMemory: XCTestCase {
         }
     }
 
-    private func view(_ tracker: AppMemoryTracker) -> J {
+    func view(_ tracker: AppMemoryTracker) -> J {
         let watch = { (watch: (pid: Int32, generation: Int)?) -> J in
             watch.map { obj(["pid": .int(Int($0.pid)), "generation": .int($0.generation)]) } ?? .null
         }
@@ -129,10 +134,11 @@ final class RecordMemory: XCTestCase {
             "program": watch(tracker.programWatch),
             "isHolding": .bool(tracker.isWebsiteHoldWaiting),
             "awaitsSecureInputEnd": .bool(tracker.isAwaitingSecureInputEnd),
+            "panelOpenedAfter": tracker.panelOpenedAfter.map(J.double) ?? .null,
         ])
     }
 
-    private func finish(_ run: Run, _ step: [String: J], _ restore: AppMemoryTracker.Restore) {
+    func finish(_ run: Run, _ step: [String: J], _ restore: AppMemoryTracker.Restore) {
         run.steps.append(.object(step))
         run.answers.append(obj(["restore": restoreJSON(restore), "view": view(run.tracker)]))
         // The platform would carry out a restore; the next event sees the source it selected.
@@ -143,37 +149,49 @@ final class RecordMemory: XCTestCase {
         }
     }
 
-    private let slotOf: (String) -> InputRole? = { RecordMemory.slotOfSource[$0].map(InputRole.init(rawValue:)) }
-    private var slotOfSourceJSON: J { .object(Self.slotOfSource.mapValues(J.string)) }
+    let slotOf: (String) -> InputRole? = { RecordMemory.slotOfSource[$0].map(InputRole.init(rawValue:)) }
+    var slotOfSourceJSON: J { .object(Self.slotOfSource.mapValues(J.string)) }
 
-    private func settingsStep(_ run: Run, _ settings: AppActivationSettings, _ moment: AppMemoryContext) {
+    func settingsStep(_ run: Run, _ settings: AppActivationSettings, _ moment: AppMemoryContext) {
         let restore = run.tracker.update(settings: settings, context: moment)
         finish(run, ["event": "settings", "settings": RecordRules.settingsJSON(settings), "moment": momentJSON(moment)], restore)
     }
 
-    private func appActivated(_ run: Run, app: String, seen: String?, isRegular: Bool, moment: AppMemoryContext) {
+    func appActivated(_ run: Run, app: String, seen: String?, isRegular: Bool, moment: AppMemoryContext,
+                      panelChangedAfter: TimeInterval? = nil) {
         let front = seen ?? app
-        let restore = run.tracker.appActivated(app, isRegularApp: isRegular, currentSourceID: run.current, context: moment,
-                                               actualFrontmostAppID: seen, browserPID: browserPID(front), terminalPID: terminalPID(front),
-                                               slotOfSource: slotOf)
-        finish(run, ["event": "appActivated", "app": .string(app), "isRegular": .bool(isRegular), "seenApp": str(seen),
-                     "surface": surfaceJSON(app: front), "current": str(run.current), "moment": momentJSON(moment),
-                     "slotOfSource": slotOfSourceJSON], restore)
+        activate(run, app: app, seen: seen, isRegular: isRegular, browserPID: browserPID(front), terminalPID: terminalPID(front),
+                 moment: moment, panelChangedAfter: panelChangedAfter)
     }
 
-    private func sourceChanged(_ run: Run, _ source: String, moment: AppMemoryContext) {
+    /// appActivated with the browser or terminal pid given, as the launcher panel tests pass it.
+    @discardableResult
+    func activate(_ run: Run, app: String, seen: String?, isRegular: Bool, browserPID: Int32?, terminalPID: Int32?,
+                  moment: AppMemoryContext, panelChangedAfter: TimeInterval?) -> AppMemoryTracker.Restore {
+        let restore = run.tracker.appActivated(app, isRegularApp: isRegular, currentSourceID: run.current, context: moment,
+                                               actualFrontmostAppID: seen, browserPID: browserPID, terminalPID: terminalPID,
+                                               panelChangedAfter: panelChangedAfter, slotOfSource: slotOf)
+        let surface: J = browserPID.map { obj(["kind": "browser", "pid": .int(Int($0))]) }
+            ?? terminalPID.map { obj(["kind": "terminal", "pid": .int(Int($0))]) } ?? .null
+        finish(run, ["event": "appActivated", "app": .string(app), "isRegular": .bool(isRegular), "seenApp": str(seen),
+                     "surface": surface, "current": str(run.current), "moment": momentJSON(moment),
+                     "panelChangedAfter": panelChangedAfter.map(J.double) ?? .null, "slotOfSource": slotOfSourceJSON], restore)
+        return restore
+    }
+
+    func sourceChanged(_ run: Run, _ source: String, moment: AppMemoryContext) {
         run.current = source
         run.tracker.sourceChanged(to: source, context: moment, at: run.at)
         finish(run, ["event": "sourceChanged", "source": .string(source), "moment": momentJSON(moment), "at": .double(run.at)], .none)
     }
 
-    private func switchConfirmed(_ run: Run, _ source: String, moment: AppMemoryContext) {
+    func switchConfirmed(_ run: Run, _ source: String, moment: AppMemoryContext) {
         run.current = source
         run.tracker.switchConfirmed(sourceID: source, context: moment)
         finish(run, ["event": "switchConfirmed", "source": .string(source), "moment": momentJSON(moment)], .none)
     }
 
-    private func triggerConfirmed(_ run: Run, _ source: String, seen: String?, isRegular: Bool, moment: AppMemoryContext) {
+    func triggerConfirmed(_ run: Run, _ source: String, seen: String?, isRegular: Bool, moment: AppMemoryContext) {
         run.current = source
         run.tracker.triggerConfirmed(sourceID: source, actualFrontmostAppID: seen, isRegularApp: isRegular, context: moment,
                                      browserPID: browserPID(seen), terminalPID: terminalPID(seen), at: run.at)
@@ -181,13 +199,13 @@ final class RecordMemory: XCTestCase {
                      "surface": surfaceJSON(app: seen), "moment": momentJSON(moment), "at": .double(run.at)], .none)
     }
 
-    private func secureInputEnded(_ run: Run, moment: AppMemoryContext) {
+    func secureInputEnded(_ run: Run, moment: AppMemoryContext) {
         let restore = run.tracker.secureInputEnded(currentSourceID: run.current, context: moment, slotOfSource: slotOf)
         finish(run, ["event": "secureInputEnded", "current": str(run.current), "moment": momentJSON(moment),
                      "slotOfSource": slotOfSourceJSON], restore)
     }
 
-    private func contextJSON(_ context: WebsiteContext) -> J {
+    func contextJSON(_ context: WebsiteContext) -> J {
         switch context {
         case .unknown: return obj(["kind": "unknown"])
         case .noRule: return obj(["kind": "noRule"])
@@ -196,8 +214,8 @@ final class RecordMemory: XCTestCase {
     }
 
     /// isFocusOutsidePage goes into the case only: the Swift code has no such field and reads the page the same either way.
-    private func pageRead(_ run: Run, browser: Bool, reading: WebsiteReading, seen: String?, seenPID: Int32?, moment: AppMemoryContext,
-                          isFocusOutsidePage: Bool? = nil) {
+    func pageRead(_ run: Run, browser: Bool, reading: WebsiteReading, seen: String?, seenPID: Int32?, moment: AppMemoryContext,
+                  isFocusOutsidePage: Bool? = nil) {
         let restore = browser
             ? run.tracker.websiteRead(reading, actualFrontmostAppID: seen, actualBrowserPID: seenPID, currentSourceID: run.current,
                                       context: moment, slotOfSource: slotOf)
@@ -211,7 +229,7 @@ final class RecordMemory: XCTestCase {
                      "slotOfSource": slotOfSourceJSON], restore)
     }
 
-    private func holdExpired(_ run: Run, browser: Bool, generation: Int, seen: String?, seenPID: Int32?, moment: AppMemoryContext) {
+    func holdExpired(_ run: Run, browser: Bool, generation: Int, seen: String?, seenPID: Int32?, moment: AppMemoryContext) {
         let restore = browser
             ? run.tracker.websiteHoldExpired(generation: generation, actualFrontmostAppID: seen, actualBrowserPID: seenPID,
                                              currentSourceID: run.current, context: moment, slotOfSource: slotOf)
@@ -222,19 +240,19 @@ final class RecordMemory: XCTestCase {
                      "moment": momentJSON(moment), "slotOfSource": slotOfSourceJSON], restore)
     }
 
-    private func paneFocused(_ run: Run, pid: Int32, pane: String, seen: String?, seenPID: Int32?) {
+    func paneFocused(_ run: Run, pid: Int32, pane: String, seen: String?, seenPID: Int32?) {
         run.tracker.paneFocused(pid: pid, paneID: pane, at: run.at, actualFrontmostAppID: seen, actualTerminalPID: seenPID)
         finish(run, ["event": "paneFocused", "pid": .int(Int(pid)), "pane": .string(pane), "at": .double(run.at), "seenApp": str(seen),
                      "seenPID": seenPID.map { .int(Int($0)) } ?? .null], .none)
     }
 
-    private func save(_ recording: Recording, _ kind: String, _ run: Run, start: [String: J], extra: [String: J] = [:]) {
+    func save(_ recording: Recording, _ kind: String, _ run: Run, start: [String: J], extra: [String: J] = [:]) {
         var input = start
         input["steps"] = .array(run.steps)
         recording.add(kind, "memory.replay", .object(input), ok(.array(run.answers)), extra: extra)
     }
 
-    private func begin(_ settings: AppActivationSettings, front: String?, generation: Int = 0, current: String?) -> (Run, [String: J]) {
+    func begin(_ settings: AppActivationSettings, front: String?, generation: Int = 0, current: String?) -> (Run, [String: J]) {
         let tracker = AppMemoryTracker(ownAppID: Self.ownApp, frontmostAppID: front, frontBrowserPID: browserPID(front),
                                        frontTerminalPID: terminalPID(front), activationGeneration: generation, settings: settings)
         let start: [String: J] = ["ownApp": .string(Self.ownApp), "front": str(front), "surface": front == nil ? .null : surfaceJSON(app: front),
@@ -430,7 +448,10 @@ final class RecordMemory: XCTestCase {
             run.at += 1
             triggerConfirmed(run, Self.hiragana, seen: Self.safari, isRegular: true, moment: AppMemoryContext())
             run.at += 1
-            pageRead(run, browser: true, reading: WebsiteReading(pid: 101, generation: generation, sequence: 2, context: .rule("example.com")),
+            // The trigger starts a new generation; a read stamped with the one before it would be stale.
+            precondition(run.tracker.activationGeneration != generation, "the trigger no longer starts a generation")
+            pageRead(run, browser: true, reading: WebsiteReading(pid: 101, generation: run.tracker.activationGeneration, sequence: 2,
+                                                                 context: .rule("example.com")),
                      seen: nil, seenPID: nil, moment: AppMemoryContext())
             save(recording, "manual", run, start: start)
         }

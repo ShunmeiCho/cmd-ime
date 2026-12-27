@@ -1,3 +1,4 @@
+import CmdimeCore
 import XCTest
 @testable import KeyboardSwitcherCore
 
@@ -34,15 +35,22 @@ final class SlotTriggerCategoryTests: XCTestCase {
             for: .chinese, category: .double, with: trigger("double-left-command"))
         XCTAssertNotNil(config.binding(for: .english, category: .single))
         XCTAssertNotNil(config.binding(for: .chinese, category: .double))
-        var state = OneShotModifierState()
-        state.modifierDown(single)
-        XCTAssertEqual(state.modifierUp(single, hasDoubleTapBinding: true), .wait)
-        XCTAssertEqual(state.flushPendingSingleTap(), single)
-        state.modifierDown(single)
-        XCTAssertEqual(state.modifierUp(single, hasDoubleTapBinding: true), .wait)
-        state.modifierDown(single)
-        XCTAssertEqual(state.modifierUp(single, hasDoubleTapBinding: true), .trigger(try trigger("double-left-command")))
-        XCTAssertEqual(OneShotModifierState.doubleTapWindow, 0.22)
+        let arbiter = Arbiter()
+        XCTAssertTrue(arbiter.setBindings(try JSONEncoder().encode(config.bindings)))
+        func tap(at time: TimeInterval) -> Verdict {
+            _ = arbiter.handle(KeyEvent(kind: .flagsChanged, keyCode: 55, flags: 0x10_0008, happenedAt: time, arrivedAt: time))
+            return arbiter.handle(KeyEvent(kind: .flagsChanged, keyCode: 55, flags: 0, happenedAt: time + 0.05, arrivedAt: time + 0.05))
+        }
+        func fired(_ verdict: Verdict) -> [KeyTrigger] {
+            verdict.fired.map { config.bindings[$0.binding].trigger }
+        }
+        let wait = tap(at: 1)
+        XCTAssertEqual(fired(wait), [])
+        let deadline = try XCTUnwrap(wait.deadline)
+        XCTAssertEqual(deadline, 1.27, accuracy: 0.001)
+        XCTAssertEqual(fired(arbiter.waitOver(at: deadline)), [single])
+        XCTAssertEqual(fired(tap(at: 2)), [])
+        XCTAssertEqual(fired(tap(at: 2.1)), [try trigger("double-left-command")])
     }
 
     func testThreeCategoriesCoexistAndRoundTripWithoutNewJSONFields() throws {

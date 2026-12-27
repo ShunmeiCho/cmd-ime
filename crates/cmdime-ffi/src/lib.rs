@@ -44,9 +44,11 @@ pub struct CmdimeKeyEvent {
 }
 
 #[repr(C)]
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+#[derive(Clone, Copy, Debug, PartialEq, Default)]
 pub struct CmdimeFired {
     pub epoch: u64,
+    /// When the trigger was pressed. A tap that waited for a second one was made before this event.
+    pub pressed_at: f64,
     /// The binding's place in the list given to cmdime_arbiter_set_bindings.
     pub binding: u32,
     pub has_epoch: bool,
@@ -58,6 +60,9 @@ pub struct CmdimeVerdict {
     pub fired: [CmdimeFired; 2],
     /// When to call cmdime_arbiter_wait_over; not a number when nothing waits.
     pub deadline: f64,
+    /// When a trigger was pressed just now that switches, or may once its wait is over; not a number
+    /// when none was.
+    pub pressed_at: f64,
     pub fired_count: u8,
     /// 0 pass, 1 swallow, 2 swallow and post a space and the key again.
     pub fate: u8,
@@ -66,11 +71,12 @@ pub struct CmdimeVerdict {
 }
 
 // The header repeats these layouts; it checks the same numbers.
-const _: () = assert!(size_of::<CmdimeKeyEvent>() == 40 && size_of::<CmdimeFired>() == 16 && size_of::<CmdimeVerdict>() == 48);
+const _: () = assert!(size_of::<CmdimeKeyEvent>() == 40 && size_of::<CmdimeFired>() == 24 && size_of::<CmdimeVerdict>() == 72);
 
 const PASS: CmdimeVerdict = CmdimeVerdict {
-    fired: [CmdimeFired { epoch: 0, binding: 0, has_epoch: false }; 2],
+    fired: [CmdimeFired { epoch: 0, pressed_at: 0.0, binding: 0, has_epoch: false }; 2],
     deadline: f64::NAN,
+    pressed_at: f64::NAN,
     fired_count: 0,
     fate: 0,
     caps_lock: -1,
@@ -135,6 +141,19 @@ pub unsafe extern "C" fn cmdime_call(name: CmdimeBytes, input: CmdimeBytes, file
     give(answer.unwrap_or_else(|_| r#"{"error":"crashed","about":null}"#.to_owned()))
 }
 
+/// What the library was built from. Every program that links the library has it too, and
+/// script/check_linked_core.sh looks for it there.
+static BUILD: &str = match option_env!("CMDIME_CORE_BUILD") {
+    Some(build) => build,
+    None => "cmdime-core-build:unmarked;",
+};
+
+/// Names the build. The bytes are there for as long as the program runs.
+#[unsafe(no_mangle)]
+pub extern "C" fn cmdime_core_build() -> CmdimeBytes {
+    CmdimeBytes { data: BUILD.as_ptr(), count: BUILD.len() }
+}
+
 /// Takes back an answer.
 ///
 /// # Safety
@@ -183,12 +202,14 @@ fn answer(arbiter: &Arbiter, verdict: Verdict) -> CmdimeVerdict {
     for (slot, fired) in result.fired.iter_mut().zip(verdict.fired()) {
         *slot = CmdimeFired {
             epoch: fired.epoch.unwrap_or(0),
+            pressed_at: fired.pressed_at,
             binding: u32::try_from(fired.binding).unwrap_or(u32::MAX),
             has_epoch: fired.epoch.is_some(),
         };
         result.fired_count += 1;
     }
     result.deadline = arbiter.deadline().unwrap_or(f64::NAN);
+    result.pressed_at = verdict.pressed_at.unwrap_or(f64::NAN);
     result.fate = match verdict.fate {
         Fate::Pass => 0,
         Fate::Swallow => 1,
@@ -196,6 +217,12 @@ fn answer(arbiter: &Arbiter, verdict: Verdict) -> CmdimeVerdict {
     };
     result.caps_lock = verdict.caps_lock.map_or(-1, i8::from);
     result
+}
+
+/// The epoch a trigger pressed now belongs to.
+#[unsafe(no_mangle)]
+pub extern "C" fn cmdime_arbiter_epoch(arbiter: u64) -> u64 {
+    with(arbiter, 0, |a| a.epoch())
 }
 
 /// Decides about one event. Carry out what fired first, then let the event go its way.
@@ -238,10 +265,11 @@ pub extern "C" fn cmdime_arbiter_wants_text(arbiter: u64) -> bool {
     with(arbiter, false, |a| a.auto_space.phase != Phase::Idle)
 }
 
-/// Whether a click or a scroll would cancel something, a tap that waits or a space to come.
+/// Until when a click or a scroll would cancel something, as things stand at this time: 0 when there is
+/// nothing to cancel, and endless for a tap that waits or a space to come.
 #[unsafe(no_mangle)]
-pub extern "C" fn cmdime_arbiter_watches_pointer(arbiter: u64) -> bool {
-    with(arbiter, false, |a| a.watches_pointer())
+pub extern "C" fn cmdime_arbiter_watches_pointer_until(arbiter: u64, now: f64) -> f64 {
+    with(arbiter, 0.0, |a| a.watches_pointer_until(now).unwrap_or(0.0))
 }
 
 /// A mouse button went down, or with is_click false the user scrolled.
@@ -253,21 +281,27 @@ pub extern "C" fn cmdime_arbiter_pointer_used(arbiter: u64, is_click: bool) -> C
     })
 }
 
+/// Drops a tap that waits for a second one when it was made in a launcher panel that has closed since:
+/// seen last without the panel at opened_after, and last with it at closed_after.
+#[unsafe(no_mangle)]
+pub extern "C" fn cmdime_arbiter_drop_waiting_tap(arbiter: u64, opened_after: f64, closed_after: f64) -> CmdimeVerdict {
+    with(arbiter, PASS, |a| {
+        a.drop_waiting_tap(opened_after, closed_after);
+        answer(a, Verdict::default())
+    })
+}
+
 /// The settings window records a shortcut, or stopped.
 #[unsafe(no_mangle)]
 pub extern "C" fn cmdime_arbiter_set_capturing(arbiter: u64, is_capturing: bool) {
     with(arbiter, (), |a| a.set_capturing(is_capturing));
 }
 
-/// Events may have gone by unseen: the tap was off, the machine slept or the screen was locked.
+/// Events may have gone by unseen: the listener was stopped, the tap was off, the machine slept or the
+/// screen was locked.
 #[unsafe(no_mangle)]
 pub extern "C" fn cmdime_arbiter_interrupted(arbiter: u64) {
     with(arbiter, (), Arbiter::interrupted);
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn cmdime_arbiter_stop(arbiter: u64) {
-    with(arbiter, (), Arbiter::stop);
 }
 
 #[unsafe(no_mangle)]

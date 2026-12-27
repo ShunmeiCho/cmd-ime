@@ -65,7 +65,7 @@ public struct TriggerRecognizer: Sendable {
         existingTrigger: KeyTrigger? = nil,
         heldModifierKeyCodes: Set<Int> = [],
         heldKeyCodes: Set<Int> = [],
-        doubleTapWindow: TimeInterval = OneShotModifierState.doubleTapWindow
+        doubleTapWindow: TimeInterval = TapTiming.doubleTapWindow
     ) {
         self.doubleTapWindow = doubleTapWindow
         draft = existingTrigger

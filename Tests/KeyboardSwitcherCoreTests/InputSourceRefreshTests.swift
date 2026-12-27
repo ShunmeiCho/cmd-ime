@@ -16,8 +16,10 @@ final class InputSourceRefreshTests: XCTestCase {
     @MainActor
     func testFreshScanPassesArgumentsAndAcceptsAnEmptyList() async throws {
         let executable = try helper(#"[ "$#" = 2 ] && [ "$1" = scan ] && [ "$2" = --json ] || exit 7; printf '[]'"#)
-        let result = try await MacInputSourceService().refreshedInputSources(using: executable)
+        let service = MacInputSourceService()
+        let result = try await service.refreshedInputSources(using: executable)
         XCTAssertEqual(result.sources, [])
+        XCTAssertEqual(result.listedBefore, Set(try service.listInputSources().map(\.id)))
         XCTAssertNil(result.fallbackReason)
     }
 
@@ -27,6 +29,7 @@ final class InputSourceRefreshTests: XCTestCase {
         let missing = try await service.refreshedInputSources(using: nil)
         XCTAssertEqual(missing.fallbackReason, "The bundled keyboardctl scanner is unavailable.")
         XCTAssertEqual(missing.sources, try service.listInputSources())
+        XCTAssertNil(missing.listedBefore)
 
         let absent = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         let failed = try await service.refreshedInputSources(using: absent)

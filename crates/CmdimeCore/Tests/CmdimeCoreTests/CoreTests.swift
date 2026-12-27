@@ -24,6 +24,10 @@ struct CoreCallTests {
         #expect(trigger == Trigger(kind: "keyPress", keyCode: 38, keyName: "j", modifiers: ["option", "control"]))
     }
 
+    @Test func theLibraryNamesWhatItWasBuiltFrom() {
+        #expect(Core.build.wholeMatch(of: /cmdime-core-build:[0-9a-f]{64};/) != nil, "script/build_rust_core.sh names it")
+    }
+
     @Test func aResultCanBeNothing() throws {
         let trigger: Trigger? = try Core.call("shortcut.oneShot", Code(keyCode: 999))
         #expect(trigger == nil)
@@ -79,7 +83,7 @@ struct ArbiterTests {
         #expect(arbiter.setBindings(Self.leftCommand))
         #expect(arbiter.handle(flags(Self.commandFlags, at: 1)).fired.isEmpty)
         let verdict = arbiter.handle(flags(0, at: 1.05))
-        #expect(verdict.fired == [Verdict.Fired(binding: 0, epoch: 1)])
+        #expect(verdict.fired == [Verdict.Fired(binding: 0, epoch: 1, pressedAt: 1.05)])
         #expect(verdict.fate == .pass)
         #expect(verdict.capsLock == nil)
         #expect(verdict.deadline == nil)
@@ -121,7 +125,7 @@ struct ArbiterTests {
                 }
             }
         }
-        arbiter.stop()
+        arbiter.interrupted()
         _ = arbiter.handle(press)
         #expect(arbiter.handle(release).fired.count == 1)
     }
