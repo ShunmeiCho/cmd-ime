@@ -902,6 +902,7 @@ function Try-Unloaded($way, $delay) {
   if ($way -eq 'exchanged-keys') { Begin-With $app pinyin }
   $before = Read-App $app
   $has_program = $way -in 'program', 'exchanged'
+  $asked = if ($has_program) { (See-Program).asked }
   $change = Start-Change $(if ($way -like 'exchanged*') { 'exchanged' } else { 'removed' })
   try {
     Need-Front $app 'the change'
@@ -933,41 +934,40 @@ function Try-Unloaded($way, $delay) {
     $after = Read-App $app
     $typed = if ($null -ne $after -and $after.StartsWith($before, [StringComparison]::Ordinal)) { $after.Substring($before.Length) } else { "another text: $after" }
     $has = (Outside $app.top).layout
+    if ($has_program) { $asked = (See-Program).asked - $asked }
+    $was_there = $had -like '*0x08040804*'
+    $row = [ordered]@{
+      cell = $script:cell; step = 'try'; program = 'lab'; way = $way; delay = $delay; gap = $gap; at = $at; was_loaded = $was_there; at_once = $typed; layout = $has
+      before = $before; after = $after; sources = $sources; places = $seen; loaded = $loaded; asked = $asked
+    }
+    if ($has_program -and $null -ne $delay) {
+      $row.changed = Compare-Sources $without_key[$way] $sources
+      foreach ($one in (Judge-Tap $moment $pressed $sent $typed ([Convert]::ToInt64($has, 16)) $shown $asked).GetEnumerator()) { $row[$one.Key] = $one.Value }
+    }
+    # What the try came to is written down before anything is put back, and what comes of that is a row of its own.
+    Record $row
   } finally {
     if (-not $change.HasExited) { $change.Kill() }
-    # Nothing more is tried unless they are as before again.
-    $script:is_broken = $true
-    Put-Back
-    Pause-For 5000
-    $back = Read-Sources "$Out/put-back.json"
-    $not_put_back = Compare-Sources $script:entered $back
-    $script:is_broken = $not_put_back.Count -gt 0
+    $back = Put-Back-And-Look
   }
   if ($null -eq $delay) {
-    Need (-not $not_put_back) "the input sources are not as before: $($not_put_back -join ' / ')"
     $without_key[$way] = $sources
     $null = Bring $app 'with Pinyin again'
     $then = See-Number $app message
     Need ($then -eq 'pinyin') "Pinyin was put back and gives $then"
-    Record @{ cell = $script:cell; step = 'without a key'; what = $way; places = $seen; loaded = $loaded; sources = $sources; put_back = $back; then = $then }
+    Need (-not $has_program -or $asked -eq 0) "nobody pressed anything, and the program asked for a layout $asked times"
+    Record @{ cell = $script:cell; step = 'without a key'; what = $way; places = $seen; loaded = $loaded; asked = $asked; sources = $sources; put_back = $back; then = $then }
     return "$($sources.Count) values about the input sources without a key, $($back.Count) once Pinyin is back; then $then"
   }
   $null = Bring $app 'with Pinyin again'
   $then = See-Number $app message
-  $was_there = $had -like '*0x08040804*'
-  $row = [ordered]@{
-    cell = $script:cell; step = 'result'; program = 'lab'; way = $way; delay = $delay; gap = $gap; at = $at; was_loaded = $was_there; at_once = $typed; layout = $has; then = $then
-    before = $before; after = $after; sources = $sources; put_back = $back
-    places = $seen; loaded = $loaded; typed = "after $at ms, $(if ($was_there) { 'still loaded' } else { 'unloaded' }): '$typed' ($has), then $then"
-  }
+  $row.step, $row.then, $row.put_back = 'result', $then, $back
+  $row.typed = "after $at ms, $(if ($was_there) { 'still loaded' } else { 'unloaded' }): '$typed' ($has), then $then"
   if ($has_program) {
-    $row.changed = Compare-Sources $without_key[$way] $sources
-    $row.not_put_back = $not_put_back
-    foreach ($one in (Judge-Tap $moment $pressed $sent $typed ([Convert]::ToInt64($has, 16)) $shown).GetEnumerator()) { $row[$one.Key] = $one.Value }
     # When the keys really went out, and not when they should have.
     $late = ($pressed - $moment).TotalMilliseconds + $sent[0] - $delay
     $is_on_time = $late -ge -1 -and $late -lt 30 -and [Math]::Abs($sent[2] - $sent[1] - $gap) -lt 10
-    $is_same = $is_on_time -and -not $row.changed -and -not $not_put_back -and $then -eq 'pinyin'
+    $is_same = $is_on_time -and -not $row.changed -and $then -eq 'pinyin'
     $row.right, $row.unclear = ($row.right -and $is_same), ($row.unclear -and $is_same)
     $row.typed += "; $(if ($row.right) { 'right' } elseif ($row.unclear) { 'letters were lost, so nobody can tell' } else { 'WRONG' })"
   }
@@ -1043,11 +1043,16 @@ $swallowed_ways = [ordered]@{
 }
 $held_for = 40, 80, 160, 320, 500
 
-# What the program says of the keys it saw, of its looks for others, and of how often it found one.
+# What the program says of the keys it saw, of its looks for others, of how often it found one, and of how often it asked a
+# window for a layout.
 function See-Program {
   $said = (Ask-Program status).text
-  if ($said -notmatch '(\d+) keys seen[\s\S]*?(\d+) looks while Ctrl was down, (\d+) times Ctrl did not count') { throw 'it does not say what it saw' }
-  [pscustomobject]@{ keys = [int] $Matches[1]; looks = [int] $Matches[2]; found = [int] $Matches[3] }
+  $sees = [ordered]@{}
+  foreach ($one in @('keys', '(\d+) keys seen'), @('looks', '(\d+) looks while Ctrl was down'), @('found', '(\d+) times Ctrl did not count'), @('asked', 'asked for a layout (\d+) times')) {
+    if ($said -notmatch $one[1]) { throw "it does not say '$($one[1])'" }
+    $sees[$one[0]] = [int] $Matches[1]
+  }
+  [pscustomobject] $sees
 }
 
 # One of those ways, typed from the US keyboard, so Chinese says that it switched.
@@ -1080,9 +1085,10 @@ function Try-Swallowed($what, $number) {
     hooked = [Lab.Kept]::Hooked; swallowed = [Lab.Kept]::Swallowed; raw = [Lab.Kept]::Raw; raw_others = [Lab.Kept]::RawOthers; held_for = $hold
     moved = $(if ($moves) { [Lab.Unseen]::Moved } else { 0 }); steps = $steps.Count; sent = [Lab.Product]::Sent
   }
-  if ($has_program) { $row += [ordered]@{ program_saw = $sees.keys - $saw.keys; looked = $sees.looks - $saw.looks; found = $sees.found - $saw.found; looks = $sees.looks } }
+  if ($has_program) { $row += [ordered]@{ program_saw = $sees.keys - $saw.keys; looked = $sees.looks - $saw.looks; found = $sees.found - $saw.found; looks = $sees.looks; asked = $sees.asked - $saw.asked } }
   Keep-Row $row
   Need ($typed -cin $(if ($wanted) { $types_as[$wanted] } else { $types_as.us, $types_as.pinyin })) "it typed '$typed' ($has), found $($row.found)"
+  if ($has_program) { Need ($row.asked -eq [int] $row.switched) "it typed '$typed', and the program asked for a layout $($row.asked) times" }
   "'$typed' ($has); the program saw $($row.program_saw) of $($row.steps), looked $($row.looked) times and found $($row.found); the hook in front had K $($row.hooked) times and kept $($row.swallowed); the mouse moved $($row.moved) times"
 }
 

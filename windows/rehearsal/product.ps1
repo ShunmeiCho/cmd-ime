@@ -705,6 +705,21 @@ function Put-Back {
     '$tips = ($list | Where-Object LanguageTag -like ''zh-Hans*'').InputMethodTips; $tips.Clear(); $tips.Add(''' + $tips.pinyin + '''); Set-WinUserLanguageList $list -Force; ''done''')
   Need ("$said" -eq 'done') "the input sources could not be put back: $said"
 }
+# The same, and it is certain. What came of it is written down in any case, and until it is as before nothing more is tried.
+function Put-Back-And-Look {
+  $script:is_broken = $true
+  $row = [ordered]@{ cell = $script:cell; step = 'back'; sources = $null; other = $null; why = $null }
+  try {
+    Put-Back
+    Pause-For 5000
+    $row.sources = Read-Sources "$Out/put-back.json"
+    $row.other = Compare-Sources $script:entered $row.sources
+    Need (-not $row.other) "the input sources are not as before: $($row.other -join ' / ')"
+    $script:is_broken = $false
+    $row.sources
+  } catch { $row.why = "$_"; throw } finally { Record $row }
+}
+function Stop-When-Broken { if ($script:is_broken) { throw 'nothing more is tried, because the input sources are not known to be as before' } }
 # The program knows it, and Pinyin types Chinese again. Often it does not by itself: taken out of the list and put back it gave
 # nothing but letters in every window, each key late by five seconds, on three machines of three without the program (part
 # unloaded-nothing of gaps.ps1), until its own process was ended. In 2 of 66 times not even then, nor after the end of ctfmon,
@@ -726,7 +741,10 @@ function Undo-Change {
     Need ($n -lt 100) 'the program did not notice that Pinyin is there again'
     $null = Bring $script:elsewhere "after the change was undone; ended or done again: $try"
     try { Begin-Chinese $script:elsewhere } catch { if ($try -eq $tries[-1] -or "$_" -notlike 'Pinyin typed English*') { throw }; continue }
-    Record @{ cell = $script:cell; step = 'put back'; pinyin = 'types Chinese'; had_to_end = $try }
+    $sources = Read-Sources "$Out/put-back.json"
+    $other = Compare-Sources $script:entered $sources
+    Need (-not $other) "Pinyin types Chinese again, but the input sources are not as before: $($other -join ' / ')"
+    Record @{ cell = $script:cell; step = 'put back'; pinyin = 'types Chinese'; had_to_end = $try; sources = $sources }
     $script:is_broken = $false
     return
   }
@@ -738,22 +756,23 @@ function Compare-Sources($before, $after) { @(Compare-Object $before $after | Fo
 # What one tap of right Ctrl came to while the input sources changed. Either it switched to Pinyin, or it did nothing at all:
 # the window kept its layout, nothing was shown, and the log of the program has the reason, which is that the key was off
 # already when it was let go or that the layout was not loaded. That the two times are close to each other is no reason.
-# $sent is when each key of this very tap went out: keys that are sent later leave other times behind.
-function Judge-Tap($moment, $pressed, $sent, $typed, $has, $shown) {
+# $sent is when each key of this very tap went out: keys that are sent later leave other times behind. $asked is how often the
+# program asked a window for a layout meanwhile, as it says itself: once when it switched, and else never.
+function Judge-Tap($moment, $pressed, $sent, $typed, $has, $shown, $asked) {
   $released = [Math]::Round(($pressed - $moment).TotalMilliseconds + $sent[1])
   $lines = @(Read-Log | Where-Object { ($_ -like '*off: slot Chinese*' -or $_ -like '*taken its layout away*') -and (Read-Time $_) -gt $moment })
   $off = $lines | Where-Object { $_ -like '*off: slot Chinese*' } | Select-Object -First 1
   $noticed = if ($off) { [Math]::Round(((Read-Time $off) - $moment).TotalMilliseconds) }
   $knew = $null -ne $noticed -and $noticed -le $released
   $refused = @($lines | Where-Object { $_ -like '*taken its layout away*' }).Count -gt 0
-  $stayed = $has -eq $layouts.us -and ($knew -or $refused) -and $shown.Count -eq 0
-  $right = if ($typed -ceq $types_as.pinyin) { -not $knew -and -not $refused } else { $typed -ceq $types_as.us -and $stayed }
+  $stayed = $has -eq $layouts.us -and ($knew -or $refused) -and $shown.Count -eq 0 -and $asked -eq 0
+  $right = if ($typed -ceq $types_as.pinyin) { -not $knew -and -not $refused -and $asked -eq 1 } else { $typed -ceq $types_as.us -and $stayed }
   # Some of the letters are gone, so they do not say whether it switched. The window, the log and the screen have to agree
   # all the same: nobody can tell only when they do.
   $is_short = $typed -cmatch '^n?i?h?a?o? ?$' -and $typed -cne $types_as.us
-  $unclear = $is_short -and ($stayed -or ($has -eq $layouts.pinyin -and -not $knew -and -not $refused))
+  $unclear = $is_short -and ($stayed -or ($has -eq $layouts.pinyin -and -not $knew -and -not $refused -and $asked -eq 1))
   [ordered]@{
-    right = $right; unclear = $unclear; layout = '0x{0:x8}' -f $has; sent = $sent; released = $released; noticed = $noticed; knew = $knew; refused = $refused
+    right = $right; unclear = $unclear; layout = '0x{0:x8}' -f $has; sent = $sent; released = $released; noticed = $noticed; knew = $knew; refused = $refused; asked = $asked
     shown = $shown; moment = $moment.ToString('o'); pressed = $pressed.ToString('o'); log = $lines
   }
 }
@@ -772,6 +791,7 @@ function Try-Changing($what, $delay) {
     $before = Read-App $app
     if ($null -eq $before) { throw 'its text cannot be read' }
     $steps = Get-Script 'tap' right 80
+    $asked = (See-Program).asked
     Need-Front $app 'the change'
     [Lab.Moments]::Begin($places)
     [Lab.Product]::BeginLook()
@@ -803,15 +823,18 @@ function Try-Changing($what, $delay) {
     $sources = Read-Sources "$Out/$what.json"
     if ($null -eq $delay) {
       $without_key[$what] = $sources
-      Record @{ cell = $script:cell; step = 'without a key'; what = $what; noticed = $noticed; settled = $settled; places = $seen; line = $line }
+      $asked = (See-Program).asked - $asked
+      Need ($asked -eq 0) "nobody pressed anything, and the program asked for a layout $asked times"
+      Record @{ cell = $script:cell; step = 'without a key'; what = $what; noticed = $noticed; settled = $settled; places = $seen; line = $line; asked = $asked }
       Tap-In-Vain right
       return "the program knew it after $noticed ms, and then the key does nothing: $($line -replace '^\S+ ')"
     }
     $typed = Type-Keys $app @() $before { $args[0] -cin $types_as.us, $types_as.pinyin }
     Need-Front $app 'after the change'
+    $asked = (See-Program).asked - $asked
     $changed = Compare-Sources $without_key[$what] $sources
     $row = [ordered]@{ cell = $script:cell; step = 'result'; program = $app.name; way = "$what, right, $delay"; from = 'us'; typed = $typed; settled = $settled; places = $seen; changed = $changed }
-    $row += Judge-Tap $moment $pressed $sent $typed ([Lab.Native]::LayoutOf($app.top)) $shown
+    $row += Judge-Tap $moment $pressed $sent $typed ([Lab.Native]::LayoutOf($app.top)) $shown $asked
     $row.right = $row.right -and -not $changed
     Keep-Row $row
     "$(if ($row.right) { 'right' } else { 'WRONG' }): '$typed' in $($row.layout), the tap ended after $($row.released) ms$(if ($row.refused) { ', when the layout was not loaded' }), the slot was off after $noticed ms and the new list was there after $settled ms; shown: '$($shown -join "', '")'$(if ($changed) { "; other sources than without the key: $($changed -join ' / ')" })"
@@ -1355,15 +1378,20 @@ function Measure-Product {
         [Lab.Native]::mouse_event(1, 0, 0, 0, 0)
         $null = [Lab.Native]::SetForegroundWindow($top)
         Pause-For 1000
+        $looks = @((See-Program).looks)
         Play (, (0, $up)) $anywhere
         Need-Front ([pscustomobject]@{ name = 'notepad'; top = $top; mark = $mark }) 'above'
         Press-Letters 60
         Pause-For 2000
+        # For the program Ctrl never came up, and still it has to stop looking for keys that another program keeps.
+        $looks += (See-Program).looks
+        Record @{ cell = $script:cell; step = 'looks'; looks = $looks }
+        Need ($looks[0] -eq $looks[1]) "it still looks although nobody holds Ctrl: $looks"
       } finally { Play (, (0, $up)) $anywhere; $above.Kill(); $above.WaitForExit(5000) | Out-Null; Remove-Item $folder -Recurse -Force -ErrorAction Ignore }
       $null = Bring $script:elsewhere 'after it'
       Tap-Once right
       Need ((Count-Log 'missed keys for a second') -eq $again) 'the hook was installed again for keys that it is not to see'
-      'the hook was not installed again for it; a tap afterwards switches'
+      'the hook was not installed again for it, and nobody looked for kept keys; a tap afterwards switches'
     }
     Measure-It 'a thousand keys and the time they took' {
       Tap-Once left
@@ -1452,22 +1480,28 @@ function Measure-Product {
           Need ($said.code -eq 0 -and $now -like '*several input methods*') "the command current ends with $($said.code) and says $now"
           Need ("$now $icon" -notlike "*$($names_of.pinyin)*") "it is still called $now, $icon"
           "noticed $took ms after it was added, without a key and in the same window: $why; the key does nothing; current: $now; icon: $(In-One-Line $icon)"
-        } finally { $null = Set-Tips @('pinyin') }
+        } finally { $script:is_broken = $true; Put-Back }
       }
       Measure-It 'one of them again' {
         $took = (Wait-Ambiguous $false)[0]
+        $other = Compare-Sources $script:entered (Read-Sources "$Out/put-back.json")
+        Need (-not $other) "the input sources are not as before: $($other -join ' / ')"
+        $script:is_broken = $false
         Tap-Once left
         Tap-Once right
         "noticed $took ms later; both keys switch"
       }
+      # What cannot be undone is the last thing that is tried.
+      Stop-When-Broken
       foreach ($what in 'added', 'removed') {
         Measure-It "$what, no key" { Try-Changing $what }
+        Stop-When-Broken
         $count = if ($Rounds -lt 5) { 2 } else { $Rounds }
-        # What cannot be undone is the last thing that is tried.
-        for ($round = 1; $round -le $count -and -not $script:is_broken; $round++) {
+        for ($round = 1; $round -le $count; $round++) {
           # Half of the times at once, and then later and later, but long before a new list can be there.
           $delay = [Math]::Max(0, $round - [Math]::Ceiling($count / 2)) * 30
           Measure-It "$what, right Ctrl, $round" { Try-Changing $what $delay }
+          Stop-When-Broken
         }
       }
       Measure-It 'the input sources after all that' {
@@ -1506,6 +1540,7 @@ function Measure-Product {
   } finally {
     Get-Process winime -ErrorAction Ignore | Stop-Process -Force
     Copy-Item $log_file, ($log_file -replace 'log.txt$', 'log-before.txt') $Out -ErrorAction Ignore
+    if ($script:is_broken) { Measure-It 'the input sources, put back once more' { $null = Put-Back-And-Look; 'the same as before' } }
     if ($script:elsewhere) { Measure-It 'the source and the mode from the beginning, at the end' { Restore-Entry } }
     Close-Other
     if ($script:caller) { $script:caller.StandardInput.WriteLine('quit') }
