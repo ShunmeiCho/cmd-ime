@@ -332,9 +332,27 @@ impl Json for Binding {
     }
 }
 
+/// A system whose input sources the settings name. One file serves them all, and as no id of one means anything to
+/// another, each has a field of its own there for the ids a slot prefers.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Platform {
+    Mac,
+    Windows,
+}
+
+impl Platform {
+    fn preferred_ids_field(self) -> &'static str {
+        match self {
+            Platform::Mac => "preferredIDs",
+            Platform::Windows => "windowsPreferredIDs",
+        }
+    }
+}
+
 /// How a slot finds its input source.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct SourcePreference {
+    /// Those of the platform the settings were read for. Another one's are in `extra`, under their own name.
     pub preferred_ids: Vec<String>,
     pub language_prefixes: Vec<String>,
     pub name_contains: Vec<String>,
@@ -349,26 +367,47 @@ impl SourcePreference {
     }
 }
 
-impl Json for SourcePreference {
-    fn read(value: &Value) -> ReadResult<Self> {
+impl SourcePreference {
+    /// The ids of another platform are not looked into: what they may be is for that one to say, and here they are kept
+    /// like any field this build does not know.
+    fn read_for(platform: Platform, value: &Value) -> ReadResult<Self> {
         let f = Fields::of(value)?;
+        let ids = platform.preferred_ids_field();
         Ok(SourcePreference {
-            preferred_ids: f.or("preferredIDs", Vec::new())?,
+            preferred_ids: f.or(ids, Vec::new())?,
             language_prefixes: f.or("languagePrefixes", Vec::new())?,
             name_contains: f.or("nameContains", Vec::new())?,
             fallback_language: f.maybe("fallbackLanguage")?,
-            extra: f.rest(&["preferredIDs", "languagePrefixes", "nameContains", "fallbackLanguage"]),
+            extra: f.rest(&[ids, "languagePrefixes", "nameContains", "fallbackLanguage"]),
         })
     }
 
-    fn write(&self) -> Value {
+    fn write_for(&self, platform: Platform) -> Value {
         Writer::default()
-            .put("preferredIDs", &self.preferred_ids)
+            .put(platform.preferred_ids_field(), &self.preferred_ids)
             .put("languagePrefixes", &self.language_prefixes)
             .put("nameContains", &self.name_contains)
             .put_some("fallbackLanguage", &self.fallback_language)
             .extra(&self.extra)
             .done()
+    }
+}
+
+fn read_sources(platform: Platform, stored: &Value) -> ReadResult<BTreeMap<String, SourcePreference>> {
+    let read = |(slot, stored): (&String, &Value)| {
+        let preference = SourcePreference::read_for(platform, stored).map_err(|e| e.within(slot))?;
+        Ok((slot.clone(), preference))
+    };
+    Fields::of(stored)?.0.iter().map(read).collect()
+}
+
+impl Json for SourcePreference {
+    fn read(value: &Value) -> ReadResult<Self> {
+        Self::read_for(Platform::Mac, value)
+    }
+
+    fn write(&self) -> Value {
+        self.write_for(Platform::Mac)
     }
 }
 
@@ -722,7 +761,11 @@ impl Config {
     /// Reads the settings of a file without migrating them, and says how many bindings did not read.
     /// Every slot a binding switches to is in the list afterwards.
     pub fn read_counting(value: &Value) -> ReadResult<(Config, usize)> {
-        let mut config = Self::read_as_given(value)?;
+        Self::read_counting_for(Platform::Mac, value)
+    }
+
+    pub(crate) fn read_counting_for(platform: Platform, value: &Value) -> ReadResult<(Config, usize)> {
+        let mut config = Self::read_as_given(platform, value)?;
         config.slots = normalized_slots(config.slots, &config.bindings);
         let unread = config.kept.bindings.0.len();
         Ok((config, unread))
@@ -730,7 +773,7 @@ impl Config {
 
     /// A binding or rule this build does not know is set aside in kept; anything else of the wrong
     /// shape fails the whole of it.
-    fn read_as_given(value: &Value) -> ReadResult<Config> {
+    fn read_as_given(platform: Platform, value: &Value) -> ReadResult<Config> {
         let f = Fields::of(value)?;
         let version = f.or("version", 1)?;
         let stored_size: Option<f64> = f.maybe("switchIndicatorSizeFactor")?;
@@ -789,7 +832,10 @@ impl Config {
             shows_caps_lock: f.or("showCapsLockIndicator", false)?,
             auto_space: f.or("autoSpaceBetweenChineseAndEnglish", false)?,
             bindings,
-            input_sources: f.need("inputSources")?,
+            input_sources: match f.raw("inputSources") {
+                Some(stored) => read_sources(platform, stored).map_err(|e| e.within("inputSources"))?,
+                None => return Err(ReadError::missing("inputSources")),
+            },
             kept: Kept {
                 fields: f.rest(&KNOWN_FIELDS),
                 bindings: unread_bindings,
@@ -839,10 +885,16 @@ pub fn normalized_slots(slots: Vec<Slot>, bindings: &[Binding]) -> Vec<Slot> {
 impl Json for Config {
     /// Settings from the program itself, which come as they are.
     fn read(value: &Value) -> ReadResult<Self> {
-        Self::read_as_given(value)
+        Self::read_as_given(Platform::Mac, value)
     }
 
     fn write(&self) -> Value {
+        self.write_for(Platform::Mac)
+    }
+}
+
+impl Config {
+    pub(crate) fn write_for(&self, platform: Platform) -> Value {
         let launcher = match (&self.launcher_default, &self.kept.launcher) {
             // Unreadable and never set to anything else here: as it was written.
             (LauncherDefault::English, KeptLauncher::Unread(kept)) => Some(kept.clone()),
@@ -855,7 +907,8 @@ impl Json for Config {
             (LauncherDefault::English, _) => None,
             (setting, _) => Some(setting.write()),
         };
-        Writer::default()
+        let source = |(slot, preference): (&String, &SourcePreference)| (slot.clone(), preference.write_for(platform));
+        let mut file = Writer::default()
             .put("version", &self.version)
             .put("hasCompletedSetup", &self.has_completed_setup)
             .put_some("lastSeenWhatsNewVersion", &self.last_seen_whats_new)
@@ -886,10 +939,9 @@ impl Json for Config {
             .put("restoreAfterPasswordField", &self.restores_after_password)
             .put("showCapsLockIndicator", &self.shows_caps_lock)
             .put_if(self.auto_space, "autoSpaceBetweenChineseAndEnglish", &true)
-            .put("bindings", &self.kept.bindings.merge(&self.bindings))
-            .put("inputSources", &self.input_sources)
-            .extra(&self.kept.fields)
-            .done()
+            .put("bindings", &self.kept.bindings.merge(&self.bindings));
+        file.0.insert("inputSources".to_owned(), self.input_sources.iter().map(source).collect());
+        file.extra(&self.kept.fields).done()
     }
 }
 

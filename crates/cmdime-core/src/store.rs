@@ -2,7 +2,7 @@
 //! made by someone else means. The caller reads and writes the bytes.
 
 use crate::json::{self, Extra, Json, ReadResult};
-use crate::model::{Binding, CURRENT_VERSION, Config, KeptLauncher, KeyTrigger, Slot, SourcePreference};
+use crate::model::{Binding, CURRENT_VERSION, Config, KeptLauncher, KeyTrigger, Platform, Slot, SourcePreference};
 use crate::rules::{AppRule, ProgramRule, WebsiteRule};
 use crate::text;
 use serde_json::Value;
@@ -31,10 +31,17 @@ impl fmt::Display for Unreadable {
 impl std::error::Error for Unreadable {}
 
 /// A file as it is, before any migration, with the number of bindings it holds that this build
-/// cannot read, or why it cannot be used.
+/// cannot read, or why it cannot be used. For macOS, as `save`, `reload`, `open` and `import` are.
 pub fn read(bytes: &[u8]) -> Result<(Config, usize), Unreadable> {
+    read_for(Platform::Mac, bytes)
+}
+
+/// `read` for a platform: its own field gives the ids the slots prefer, and where that one is not there, is null or
+/// is empty there are none, whatever another platform's holds. Settings go back through `save_for` and `reload_for` with
+/// the platform they were read for: in memory nothing says whose ids they are.
+pub fn read_for(platform: Platform, bytes: &[u8]) -> Result<(Config, usize), Unreadable> {
     let value = value_of(bytes).map_err(|e| Unreadable { reason: e.problem, missing: e.missing })?;
-    Config::read_counting(&value).map_err(|error| {
+    Config::read_counting_for(platform, &value).map_err(|error| {
         let place = if error.path.is_empty() { "the top level".to_owned() } else { error.place() };
         Unreadable { reason: format!("{place} has the wrong shape ({})", error.problem), missing: error.missing }
     })
@@ -86,7 +93,12 @@ pub fn is_from_before_slots(file: &[u8]) -> bool {
 /// The text to save, and whether the file it replaces needs a copy first. Whatever that file holds
 /// and this build does not know stays in the text.
 pub fn save(config: &Config, on_disk: Option<&[u8]>) -> (String, Option<BackUp>) {
-    let current = on_disk.map(read);
+    save_for(Platform::Mac, config, on_disk)
+}
+
+/// `save` for the platform the settings were read for. The ids another platform prefers stay as the file has them.
+pub fn save_for(platform: Platform, config: &Config, on_disk: Option<&[u8]>) -> (String, Option<BackUp>) {
+    let current = on_disk.map(|file| read_for(platform, file));
     let backup = match (&current, on_disk) {
         (Some(_), Some(file)) if is_from_before_slots(file) => Some(BackUp::BeforeSlots),
         (Some(Err(_)), _) => Some(BackUp::Unreadable),
@@ -96,7 +108,7 @@ pub fn save(config: &Config, on_disk: Option<&[u8]>) -> (String, Option<BackUp>)
         Some(Ok((current, _))) => config.clone().with_unknown_of(current),
         _ => config.clone(),
     };
-    (json::pretty(&settings.write()), backup)
+    (json::pretty(&settings.write_for(platform)), backup)
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -112,7 +124,12 @@ pub enum Reloaded {
 }
 
 pub fn reload(file: Option<&[u8]>, applied: &Config) -> Reloaded {
-    match file.map(read) {
+    reload_for(Platform::Mac, file, applied)
+}
+
+/// `reload` for the platform the settings were read for. Another choice of ids for another platform is no change.
+pub fn reload_for(platform: Platform, file: Option<&[u8]>, applied: &Config) -> Reloaded {
+    match file.map(|file| read_for(platform, file)) {
         None => Reloaded::Unchanged,
         Some(Err(why)) => Reloaded::Unreadable(why),
         Some(Ok((config, unread_bindings))) => {
