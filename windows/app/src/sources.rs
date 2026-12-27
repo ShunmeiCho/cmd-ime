@@ -44,8 +44,8 @@ pub fn spelled(id: &str) -> String {
     id.trim().to_ascii_uppercase()
 }
 
-/// The ids a slot names, the best one first, as they stand in the file. This and naming are the only place that knows in
-/// which field of the settings they are; the core gets one for Windows alone before the first release.
+/// The ids a slot names, the best one first, as they stand in the field for Windows. Those of the Mac have one of their own,
+/// and the core gives none of them here.
 pub fn ids_of(config: &Config, slot: &SlotId) -> Vec<String> {
     config.preference(slot).preferred_ids
 }

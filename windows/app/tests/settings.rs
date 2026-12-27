@@ -22,9 +22,96 @@ fn the_settings_of_a_first_run_have_the_two_slots_and_the_two_keys() {
     let program = Program::new();
     assert_eq!(program.problems(), Vec::<String>::new());
     let file: Value = serde_json::from_str(&settings_of(|_| {})).unwrap();
-    assert_eq!(file["inputSources"]["english"]["preferredIDs"], json!([US]));
-    assert_eq!(file["inputSources"]["chinese"]["preferredIDs"], json!([PINYIN]));
+    for (slot, id) in [("english", US), ("chinese", PINYIN)] {
+        assert_eq!(file["inputSources"][slot]["windowsPreferredIDs"], json!([id]));
+        assert_eq!(file["inputSources"][slot].get("preferredIDs"), None, "nothing is said for the Mac");
+    }
     assert_eq!(file["inputSources"]["chinese"].get("fallbackLanguage"), None);
+}
+
+/// The settings of a first run with these ids for the slot of right Ctrl. None is a field that is not there.
+fn with_ids(windows: Option<Value>, mac: Option<Value>) -> String {
+    settings_of(|file| {
+        let slot = file["inputSources"]["chinese"].as_object_mut().unwrap();
+        for (field, ids) in [("windowsPreferredIDs", windows), ("preferredIDs", mac)] {
+            slot.remove(field);
+            slot.extend(ids.map(|ids| (field.to_owned(), ids)));
+        }
+    })
+}
+
+/// What the field of the Mac may hold: nothing, sources of either system, and what is no list of ids.
+fn of_the_mac() -> Vec<Option<Value>> {
+    let lists = [json!(null), json!([]), json!(["com.apple.inputmethod.SCIM.ITABC"]), json!([US]), json!([PINYIN])];
+    let wrong = [json!("com.apple.keylayout.ABC"), json!(5), json!({"id": PINYIN}), json!([1, null])];
+    std::iter::once(None).chain(lists.into_iter().chain(wrong).map(Some)).collect()
+}
+
+fn plans(program: &Program) -> usize {
+    program.outputs.iter().filter(|(_, output)| matches!(output, Output::Plan(_))).count()
+}
+
+#[test]
+fn what_the_file_says_for_the_mac_changes_nothing() {
+    for mac in of_the_mac() {
+        let file = with_ids(Some(json!([PINYIN])), mac.clone());
+        let mut from_the_start = Program::with(&file, Ok(sources()));
+        let mut meanwhile = Program::new();
+        let before = plans(&meanwhile);
+        meanwhile.send(Input::File(Ok(file.into_bytes())));
+        assert_eq!(plans(&meanwhile), before, "{mac:?}");
+        for program in [&mut from_the_start, &mut meanwhile] {
+            program.tap(RIGHT_CTRL).wait(1.0).tap(LEFT_CTRL).wait(1.0);
+            assert_eq!(program.asked(), [(NOTEPAD, CHINESE), (NOTEPAD, ENGLISH)], "{mac:?}");
+            assert_eq!(program.problems(), Vec::<String>::new(), "{mac:?}");
+        }
+    }
+}
+
+#[test]
+fn a_slot_without_a_source_for_windows_takes_none_from_the_mac() {
+    for windows in [None, Some(json!(null)), Some(json!([]))] {
+        for mac in of_the_mac() {
+            let file = with_ids(windows.clone(), mac.clone());
+            let mut from_the_start = Program::with(&file, Ok(sources()));
+            let mut meanwhile = Program::new();
+            meanwhile.send(Input::File(Ok(file.into_bytes())));
+            for program in [&mut from_the_start, &mut meanwhile] {
+                program.tap(RIGHT_CTRL).wait(1.0).tap(LEFT_CTRL).wait(1.0);
+                assert_eq!(program.asked(), [(NOTEPAD, ENGLISH)], "{windows:?} {mac:?}");
+                assert_eq!(program.problems(), ["slot Chinese (right Ctrl): it names no input source"]);
+            }
+            // It works again as soon as the file names one.
+            meanwhile.send(Input::File(Ok(with_ids(Some(json!([PINYIN])), mac).into_bytes())));
+            meanwhile.tap(RIGHT_CTRL).wait(1.0);
+            assert_eq!(meanwhile.asked().last(), Some(&(NOTEPAD, CHINESE)));
+            assert_eq!(meanwhile.problems(), Vec::<String>::new());
+        }
+    }
+}
+
+#[test]
+fn a_wrong_field_for_windows_is_named_and_the_settings_in_force_stay() {
+    for windows in [json!(PINYIN), json!(5), json!({"id": PINYIN}), json!([1])] {
+        let mut program = Program::new();
+        let file = with_ids(Some(windows.clone()), Some(json!([US])));
+        program.send(Input::File(Ok(file.into_bytes()))).tap(RIGHT_CTRL).wait(1.0);
+        assert_eq!(program.asked(), [(NOTEPAD, CHINESE)], "{windows}");
+        let problems = program.problems();
+        let place = "settings file: inputSources.chinese.windowsPreferredIDs";
+        assert!(problems.len() == 1 && problems[0].starts_with(place), "{problems:?}");
+        assert!(!problems[0].contains("0804"), "it says nothing of what stands there: {problems:?}");
+    }
+}
+
+#[test]
+fn a_save_leaves_what_the_file_says_for_the_mac() {
+    for mac in of_the_mac() {
+        let on_disk = with_ids(Some(json!([PINYIN])), mac.clone());
+        let (config, _) = shared::read(on_disk.as_bytes()).unwrap();
+        let saved: Value = serde_json::from_str(&shared::text_of(&config)).unwrap();
+        assert_eq!(saved, serde_json::from_str::<Value>(&on_disk).unwrap(), "{mac:?}");
+    }
 }
 
 #[test]
@@ -240,8 +327,6 @@ fn the_indicator_can_be_turned_off() {
 #[test]
 fn the_same_settings_again_change_nothing() {
     let mut program = Program::new();
-    let plans =
-        |program: &Program| program.outputs.iter().filter(|(_, output)| matches!(output, Output::Plan(_))).count();
     let before = plans(&program);
     program.send(Input::File(Ok(settings_of(|_| {}).into_bytes()))).send(Input::Sources(Ok(sources())));
     assert_eq!(plans(&program), before);

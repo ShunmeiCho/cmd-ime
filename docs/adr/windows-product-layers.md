@@ -99,7 +99,11 @@ A timer that is meant for 10 ms needs `CREATE_WAITABLE_TIMER_HIGH_RESOLUTION`; t
 
 A slot names one source by its full id: `0409:00000409` for the US keyboard, `0804:{81D4E9C9-1D3B-41BC-9E6C-4B40BF79E35E}{FA550B04-5AD7-411F-A5AC-CA038EC515D7}` for Microsoft Pinyin. Hexadecimal digits are written in upper case. The core compares ids as they are written, and so does this program; one that differs only in that gets no source, and the program says how it has to be written. The layout number alone would not do: Pinyin and Wubi share one.
 
-The id of a slot is read and written in one place here, by a function for each direction. For now it stands in the field the Mac uses, `preferredIDs`; before the first release the core gets a field of its own for Windows, because choosing a source on the Mac replaces that whole list, and then only this place changes.
+In the file the ids of a slot stand in `windowsPreferredIDs`. The Mac has its own list beside it, `preferredIDs`, because choosing a source there replaces that whole list. The core reads and writes one of the two, and which one is said in one place here. Whatever the list of the Mac is — missing, empty, just changed, or no list at all — changes nothing on Windows. The other way round, a slot whose own list is missing, null or empty names no source here and is off, and nothing is borrowed from the Mac. A list for Windows that does not read makes the file one that does not read, and the program says which field it is.
+
+The trial versions before this, none of them released, kept the ids of Windows in `preferredIDs`. Those are not taken over: nothing in the file says for which system they were meant. With such a file both slots are off and the program says so, until the ids stand in `windowsPreferredIDs` or the file is gone and a new one is written.
+
+CmdIME for the Mac up to 0.18.4 writes only the fields it knows when it saves. A file that it shares with Windows loses `windowsPreferredIDs` that way. Then both slots are off here and the program says why; it does not guess.
 
 The message carries only a layout number, and several input methods of a language share one. With Pinyin and Wubi both enabled the request selected whichever of them was used last, in any window, whatever their order in the list. So a source can be bound only when it is enabled and no other enabled source has its number. Otherwise the slot is not bound, the program says which sources share the number, and neither the tray nor the command line calls that layout "Microsoft Pinyin". The other slot keeps working.
 
@@ -120,7 +124,7 @@ Pinyin that was taken out of the list and put back typed letters in every window
 - No file: one is written with the two slots and the two keys. The core's own default is for the Mac and is not used.
 - A file that does not parse: the settings in force stay, the program says where and why, and the file is left alone. At the start there is nothing in force, so nothing is bound.
 - A binding the first version cannot carry out: that one is off, the others work, and the program says which one, its key as far as that can be made out, and why. Win opens the start menu, Alt the menu bar, Pinyin takes a tap of Shift for its Chinese and English modes, and everything else is not offered yet. This is checked here after the core has read the file, since the core reads such bindings well. So is a key whose name and code do not belong together, which the core would never carry out and which therefore takes the key from no other binding. Of two bindings that want one tap of the same key the core would carry out the first and say nothing, so the second is off, also when the first is one that is off here for what it does. When any binding wants a double tap of a key, the core waits with every tap of that key for a second one. This version does not, so that key is off altogether, and each of its bindings names the one with the double tap. A binding that is switched off is not looked at.
-- Bindings the core cannot read are counted by calling `store::read` at every change. `store::reload` answers "unchanged" when such a binding is all that was added.
+- Bindings the core cannot read are counted by calling `store::read_for` at every change. `store::reload_for` answers "unchanged" when such a binding is all that was added.
 - A file that cannot be opened, because an editor has it, is said to be so and tried again two seconds later. One that is gone changes nothing: some editors replace a file by removing it first.
 - The first version writes only the file of a first run, and only where there is none, so what it does not know in a file is safe by not being touched. That it would survive a save is tested all the same.
 
@@ -172,11 +176,11 @@ The removal itself has not been seen. How late and how often a hook may be is wr
 
 The Linux tests put a pretended desktop and a clock in place of Windows and use the real core. A test counts only if it fails when the line it guards is broken.
 
-The numbers from the cloud desktop in this document are of the program as it was in commit `ff75e1f` or before. The rules for a Ctrl key that is kept for a part of the hold, and the watch right before an elevated window, are newer, and what they are for was tried on Linux only; one machine ran the rest with them, which is in the acceptance list. Three machines run everything again when the core has its field for Windows.
+The numbers from the cloud desktop in this document are of the program as it was in commit `ff75e1f` or before. The rules for a Ctrl key that is kept for a part of the hold, and the watch right before an elevated window, are newer, and what they are for was tried on Linux only; one machine ran the rest with them, which is in the acceptance list. The core has its field for Windows since, and three machines have yet to run everything again with it.
 
 ## Open
 
-- **Before the first release:** the field for Windows source ids in the core.
+- **Before the first release:** the run on three machines with the core that has the field for Windows.
 - **On a real machine first:** the time the mouse hook needs, the threshold for the watch over the hook, how scrolling and pinching on a touchpad arrive (a pinch may come as Ctrl and the wheel).
 
 ## Sources

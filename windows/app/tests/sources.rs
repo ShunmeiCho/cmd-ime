@@ -157,7 +157,7 @@ fn a_source_that_was_taken_away_is_named_in_the_log_and_not_on_the_screen() {
 #[test]
 fn an_id_counts_as_it_is_written_just_as_in_the_core() {
     let with_ids = |ids: &[&str]| {
-        let file = settings_of(|file| file["inputSources"]["chinese"]["preferredIDs"] = ids.into());
+        let file = settings_of(|file| file["inputSources"]["chinese"]["windowsPreferredIDs"] = ids.into());
         let mut program = Program::with(&file, Ok(sources()));
         program.tap(RIGHT_CTRL).wait(1.0);
         (program.asked(), program.problems())
