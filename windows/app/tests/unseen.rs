@@ -4,7 +4,7 @@ mod common;
 use common::*;
 use winime::keys::{Held, Key};
 use winime::queue::{Next, Queue, Seen};
-use winime::unseen::Unseen;
+use winime::unseen::{self, Unseen};
 use winime::worker::Input;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -23,6 +23,12 @@ enum What {
     /// The hook is told a time that whoever sent it made up, and Windows notes when it came.
     ToldWithTime(u16, bool, u32),
     MoveWithTime(u32),
+    Click,
+    Scroll,
+    /// Another thread says that keys may have gone by unseen, and this one has come to it.
+    Missed,
+    /// Another thread is about to say so. It has only said that no Ctrl key is taken to be down any more.
+    AboutToMiss,
 }
 use What::*;
 
@@ -84,7 +90,8 @@ impl Windows {
                         unseen.look(last_input);
                     }
                     let Seen::Key { key, before, .. } = program.happens(key, is_down) else { unreachable!() };
-                    unseen.key(&queue, key, is_down, before, time, 1_000_000 + at);
+                    let happened_at = 1_000_000 + at;
+                    unseen.key(&queue, unseen::Told { key, is_down, before, time, happened_at, is_followed });
                     if *what == DownKeptAfter {
                         program.hold(&[]);
                     }
@@ -104,8 +111,19 @@ impl Windows {
                 }
                 KeptWithTime(its_own) => last_input = its_own,
                 DownKeptAfter => unreachable!(),
-                Move | MoveWithTime(_) => {
-                    unseen.pointer(time);
+                Missed => {
+                    queue.miss();
+                    unseen.end();
+                    (is_followed, beat_at) = (false, None);
+                }
+                AboutToMiss => is_followed = false,
+                Move | MoveWithTime(_) | Click | Scroll => {
+                    unseen.pointer(time, !matches!(told, Click | Scroll));
+                    match told {
+                        Click => queue.put(Seen::Click, 1_000_000 + at),
+                        Scroll => queue.put(Seen::Scroll, 1_000_000 + at),
+                        _ => {}
+                    }
                     if self.is_between && beat_at.is_some() {
                         unseen.look(last_input);
                     }
@@ -204,16 +222,25 @@ fn nobody_looks_any_more_when_no_tap_can_come_of_it() {
     // 0.8 seconds and a little more, in steps of about 16 ms, and no more in the minute after that.
     let most = 55;
     let repeats: Vec<_> = [0].into_iter().chain((500..9_000).step_by(33)).map(|at| (at, DownKeptAfter)).collect();
-    let holds: [Hold; 9] = [
+    let holds: [Hold; 18] = [
         ("a tap", &[(0, DOWN), (60, UP)], 4),
         ("held for ten seconds", &[(0, DOWN), (10_000, UP)], most),
         ("its release goes to another window", &[(0, DOWN), (200, ReleaseKept)], most),
         ("Windows repeats it", &[(0, DOWN), (500, DOWN), (533, DOWN), (5_000, DOWN), (9_000, UP)], most),
         ("another key goes down with it", &[(0, DOWN), (60, Told(LETTER, true)), (5_000, UP)], 4),
-        ("and a second Ctrl key", &[(0, DOWN), (60, Told(LETTER, true)), (5_000, Told(LEFT_CTRL, true))], 4 + most),
+        ("and a second Ctrl key", &[(0, DOWN), (60, Told(LETTER, true)), (5_000, Told(LEFT_CTRL, true))], 4),
         ("one that is let go does not end it", &[(0, DOWN), (60, Told(LETTER, false)), (700, UP)], most),
         ("a program after this one keeps it", &repeats, most),
         ("the other Ctrl key goes down with it", &[(0, DOWN), (60, Told(LEFT_CTRL, true)), (5_000, UP)], 4),
+        ("Shift goes down with it", &[(0, DOWN), (60, Told(LEFT_SHIFT, true)), (5_000, UP)], 4),
+        ("and comes up again", &[(0, DOWN), (60, Told(LEFT_SHIFT, true)), (100, Told(LEFT_SHIFT, false))], 4),
+        ("Alt goes down with it", &[(0, DOWN), (60, Told(RIGHT_ALT, true)), (5_000, UP)], 4),
+        ("Win goes down with it", &[(0, DOWN), (60, Told(LEFT_WIN, true)), (5_000, UP)], 4),
+        ("Shift is held already", &[(0, Told(LEFT_SHIFT, true)), (100, DOWN), (5_000, UP)], 0),
+        ("a click", &[(0, DOWN), (60, Click), (5_000, UP)], 4),
+        ("the wheel", &[(0, DOWN), (60, Scroll), (5_000, UP)], 4),
+        ("the mouse moves", &[(0, DOWN), (60, Move), (5_000, UP)], most),
+        ("something was missed", &[(0, DOWN), (60, Missed), (500, DOWN), (533, DOWN), (5_000, UP)], 4),
     ];
     for (what, inputs, limit) in holds {
         let (_, looks) = AS_USUAL.play(64 * STEP, inputs);
@@ -269,7 +296,7 @@ fn input_that_brings_a_time_of_its_own_costs_the_tap_and_no_more() {
 /// The hook is told of the right Ctrl key. Whether something was missed before it.
 fn ctrl(unseen: &mut Unseen, is_down: bool, time: u32) -> bool {
     let (key, before) = (Key::of(RIGHT_CTRL), Held::ask(|key| !is_down && key == RIGHT_CTRL));
-    unseen.key(&Queue::new(), key, is_down, before, time, 0)
+    unseen.key(&Queue::new(), unseen::Told { key, is_down, before, time, happened_at: 0, is_followed: !is_down })
 }
 
 #[test]
@@ -279,8 +306,8 @@ fn the_time_of_the_last_input_may_go_back() {
         ctrl(&mut unseen, true, 1000);
         unseen.begin();
         unseen.look(1000);
-        unseen.pointer(1031);
-        unseen.pointer(1046);
+        unseen.pointer(1031, true);
+        unseen.pointer(1046, true);
         times.iter().for_each(|time| unseen.look(*time));
         ctrl(&mut unseen, false, 1093)
     };
@@ -314,18 +341,19 @@ fn nothing_is_looked_for_once_ctrl_is_up() {
 #[test]
 fn a_press_after_something_was_missed_begins_anew() {
     // Windows calls none of these held, so a program after this one keeps them, or their releases went by unseen.
-    let press = |unseen: &mut Unseen, at| {
-        unseen.key(&Queue::new(), Key::of(RIGHT_CTRL), true, Held::default(), (at / 1_000) as u32, at);
+    let press = |unseen: &mut Unseen, at, is_followed| {
+        let (key, before, time) = (Key::of(RIGHT_CTRL), Held::default(), (at / 1_000) as u32);
+        unseen.key(&Queue::new(), unseen::Told { key, is_down: true, before, time, happened_at: at, is_followed });
         unseen.begin();
         unseen.is_wanted(at + 16_000)
     };
     let mut unseen = Unseen::new();
-    assert_eq!([press(&mut unseen, 1_000_000), press(&mut unseen, 1_500_000)], [true, false], "a repeat");
+    assert_eq!([(1_000_000, false), (1_500_000, true)].map(|(at, told)| press(&mut unseen, at, told)), [true, false]);
     let mut unseen = Unseen::new();
-    press(&mut unseen, 1_000_000);
+    press(&mut unseen, 1_000_000, false);
+    assert!(press(&mut unseen, 1_500_000, false), "for the worker it may be a tap, too");
     unseen.end();
-    assert!(!unseen.is_wanted(1_032_000));
-    assert!(press(&mut unseen, 1_500_000), "for the worker it may be a tap, too");
+    assert!(!unseen.is_wanted(1_516_000));
 }
 
 #[test]
@@ -338,8 +366,44 @@ fn the_worker_hears_that_something_was_missed_before_it_gets_the_release() {
     unseen.look(1031);
     let release = Seen::Key { key: Key::of(RIGHT_CTRL), is_down: false, before: Held::ask(|key| key == RIGHT_CTRL) };
     let Seen::Key { key, is_down, before } = release else { unreachable!() };
-    assert!(unseen.key(&queue, key, is_down, before, 1093, 5));
+    let told = unseen::Told { key, is_down, before, time: 1093, happened_at: 5, is_followed: true };
+    assert!(unseen.key(&queue, told));
     assert_eq!([(); 3].map(|()| queue.take()), [Some(Next::Missed), Some(Next::Seen(release, 5)), None]);
+}
+
+#[test]
+fn a_tap_does_not_end_while_another_thread_says_that_something_was_missed() {
+    // It says so in two steps, and the release comes after the first or after both.
+    for missed in [AboutToMiss, Missed] {
+        assert_eq!(at_every_moment(&[(0, DOWN), (60, missed), (100, UP)]), [0], "{missed:?}");
+        assert_eq!(at_every_moment(&[(0, DOWN), (60, missed), (100, UP), (1000, DOWN), (1060, UP)]), [1], "{missed:?}");
+        // The end of a tap that the worker is still to hear of is not lost to a letter that comes up.
+        let queue = Queue::new();
+        let mut unseen = Unseen::new();
+        let told = unseen::Told {
+            key: Key::Another,
+            is_down: false,
+            before: Held::default(),
+            time: 1000,
+            happened_at: 5,
+            is_followed: false,
+        };
+        assert!(!unseen.key(&queue, told));
+        assert!(matches!(queue.take(), Some(Next::Seen(..))));
+    }
+}
+
+#[test]
+fn what_was_found_stays_when_the_hook_for_the_mouse_is_put_in_late() {
+    let mut unseen = Unseen::new();
+    ctrl(&mut unseen, true, 1000);
+    unseen.begin();
+    unseen.look(1000);
+    unseen.look(1031);
+    // The message that asks for the hook waited, and the timer of an earlier press went on meanwhile.
+    unseen.begin();
+    unseen.look(1031);
+    assert!(ctrl(&mut unseen, false, 1093));
 }
 
 #[test]
@@ -348,7 +412,8 @@ fn one_ctrl_key_does_not_end_the_look_while_the_other_is_down() {
     let mut key = |unseen: &mut Unseen, virtual_key, is_down, time| {
         let (key, before) = (Key::of(virtual_key), held);
         held = before.after(key, is_down);
-        unseen.key(&queue, key, is_down, before, time, 0)
+        let is_followed = before.has_ctrl();
+        unseen.key(&queue, unseen::Told { key, is_down, before, time, happened_at: 0, is_followed })
     };
     key(&mut unseen, RIGHT_CTRL, true, 1000);
     unseen.begin();

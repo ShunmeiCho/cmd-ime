@@ -20,6 +20,21 @@ const OPEN: usize = 4;
 /// because the last look comes some time after the key that it is for.
 const LONGEST: u64 = (MAXIMUM_TAP_HOLD * 1e6) as u64 + 50_000;
 
+/// What the hook is told of a key.
+#[derive(Clone, Copy, Debug)]
+pub struct Told {
+    pub key: Key,
+    pub is_down: bool,
+    /// What Windows calls held before it.
+    pub before: Held,
+    /// The time it brings, by the clock of Windows.
+    pub time: u32,
+    /// By the clock of this program, in microseconds.
+    pub happened_at: u64,
+    /// Whether this program takes a Ctrl key to be down. Any thread may say that it does not any more.
+    pub is_followed: bool,
+}
+
 #[derive(Clone, Copy, Debug)]
 pub struct Unseen {
     /// Whether a Ctrl key is down and the hook for the mouse in place.
@@ -48,15 +63,16 @@ impl Unseen {
         }
     }
 
-    /// A Ctrl key is down, and from now on the hooks are told of the mouse as well.
+    /// A Ctrl key is down, and from now on the hooks are told of the mouse as well. May be said twice of one press.
     pub fn begin(&mut self) {
+        self.is_first |= !self.is_on;
         self.is_on = true;
-        self.is_first = true;
     }
 
     /// No Ctrl key is down any more, or what was begun does not count anyway.
     pub fn end(&mut self) {
         self.is_on = false;
+        self.until = 0;
         self.open = [None; OPEN];
         self.ctrl.missed();
     }
@@ -85,28 +101,44 @@ impl Unseen {
         }
     }
 
-    /// The hook for the mouse was told of something, also of a mere movement.
-    pub fn pointer(&mut self, time: u32) {
+    /// The hook for the mouse was told of something. A mere movement leaves the tap alone, a click or the wheel does not.
+    pub fn pointer(&mut self, time: u32, is_movement: bool) {
         self.note(time);
+        if !is_movement {
+            self.until = 0;
+        }
     }
 
     /// The hook was told of a key, which goes to the worker. When a Ctrl key comes up and something is left that nobody was
     /// told of, the worker hears first that something was missed. Whether that was so.
-    pub fn key(&mut self, queue: &Queue, key: Key, is_down: bool, before: Held, time: u32, happened_at: u64) -> bool {
+    pub fn key(&mut self, queue: &Queue, told: Told) -> bool {
+        let Told { key, is_down, before, time, happened_at, is_followed } = told;
+        let is_release = !is_down && matches!(key, Key::Modifier(LEFT_CTRL | RIGHT_CTRL));
+        if !is_followed {
+            // What was begun may have ended elsewhere, and this thread has not come to that yet. To the worker a press begins
+            // anew, so it has to be looked at as well, and a release ends nothing, also when the worker is still to hear why.
+            self.end();
+            if is_release {
+                queue.miss();
+            }
+        }
         self.note(time);
         // The worker asks the same, and what it does not take for a tap needs no look.
         let is_allowed = self.ctrl.allow(key, is_down, before, happened_at as f64 / 1e6);
         match key {
-            _ if is_down && !is_allowed => self.until = 0,
-            Key::Modifier(code @ (LEFT_CTRL | RIGHT_CTRL)) if is_down && !before.has(code) => {
-                self.until = happened_at.saturating_add(LONGEST);
-                // Nothing that came before it is part of this hold, not even the release of the one before that nobody told.
-                self.open = [None; OPEN];
+            Key::Modifier(code @ (LEFT_CTRL | RIGHT_CTRL)) if is_down && is_allowed => {
+                if !before.has(code) {
+                    // With another modifier held it is no tap from the start.
+                    let is_alone = before == Held::default();
+                    self.until = if is_alone { happened_at.saturating_add(LONGEST) } else { 0 };
+                    // Nothing that came before it is part of this hold, not even the release of the one before that nobody
+                    // told.
+                    self.open = [None; OPEN];
+                }
             }
-            Key::Another if is_down => self.until = 0,
+            _ if is_down => self.until = 0,
             _ => {}
         }
-        let is_release = !is_down && matches!(key, Key::Modifier(LEFT_CTRL | RIGHT_CTRL));
         // Windows calls the hooks for one key after the other, so whatever came before this one is through with them.
         let is_missed = is_release && self.open.iter().any(Option::is_some);
         if is_missed {

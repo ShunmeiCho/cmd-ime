@@ -22,7 +22,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
 use super::{Wake, desktop, micros};
 use crate::keys::{Key, LEFT_CTRL, RIGHT_CTRL};
 use crate::queue::{Pace, Queue, Seen};
-use crate::unseen::Unseen;
+use crate::unseen::{Told, Unseen};
 
 pub static QUEUE: Queue = Queue::new();
 static PACE: Pace = Pace::new();
@@ -229,12 +229,9 @@ unsafe extern "system" fn on_key(code: i32, what: WPARAM, about: LPARAM) -> LRES
         let (key, is_down) = (Key::of(event.vkCode as u16), !event.flags.contains(LLKHF_UP));
         let before = desktop::held();
         let happened_at = happened_at(event.time);
-        if !CTRL.load(Ordering::Acquire) {
-            // What was begun may have ended elsewhere, and this thread has not come to that yet. To the worker the key begins
-            // anew, so it has to be looked at as well.
-            with_unseen(Unseen::end);
-        }
-        if with_unseen(|unseen| unseen.key(&QUEUE, key, is_down, before, event.time, happened_at)) {
+        let is_followed = CTRL.load(Ordering::Acquire);
+        let told = Told { key, is_down, before, time: event.time, happened_at, is_followed };
+        if with_unseen(|unseen| unseen.key(&QUEUE, told)) {
             NOT_TOLD.fetch_add(1, Ordering::Relaxed);
         }
         wake();
@@ -266,12 +263,12 @@ unsafe extern "system" fn on_pointer(code: i32, what: WPARAM, about: LPARAM) -> 
     if code == HC_ACTION as i32 {
         // SAFETY: with this code the parameter points to the event for as long as the callback runs.
         let event = unsafe { &*(about.0 as *const MSLLHOOKSTRUCT) };
-        with_unseen(|unseen| unseen.pointer(event.time));
         let seen = match what.0 as u32 {
             WM_LBUTTONDOWN | WM_RBUTTONDOWN | WM_MBUTTONDOWN | WM_XBUTTONDOWN => Some(Seen::Click),
             WM_MOUSEWHEEL | WM_MOUSEHWHEEL => Some(Seen::Scroll),
             _ => None,
         };
+        with_unseen(|unseen| unseen.pointer(event.time, seen.is_none()));
         // Its time does not matter: it only has to come before or after a key.
         if let Some(seen) = seen {
             // SAFETY: takes and returns numbers.

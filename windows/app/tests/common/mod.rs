@@ -16,6 +16,7 @@ pub const LEFT_CTRL: u16 = 0xa2;
 pub const RIGHT_CTRL: u16 = 0xa3;
 pub const LEFT_SHIFT: u16 = 0xa0;
 pub const RIGHT_ALT: u16 = 0xa5;
+pub const LEFT_WIN: u16 = 0x5b;
 pub const LETTER: u16 = 0x43;
 pub const NOTEPAD: Window = Window(1);
 pub const EDITOR: Window = Window(2);
