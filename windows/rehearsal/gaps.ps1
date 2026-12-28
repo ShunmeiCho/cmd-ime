@@ -450,6 +450,7 @@ function Learn-Tips {
 
 # Puts both into the list of the languages, in this order.
 function Set-Tips($order) {
+  Need $script:is_owed 'the input sources are changed only inside With-Change'
   $change = '$list = Get-WinUserLanguageList; $tips = ($list | Where-Object LanguageTag -like ''zh-Hans*'').InputMethodTips; $tips.Clear(); ' +
     (($order | ForEach-Object { '$tips.Add(''' + $tips[$_] + '''); ' }) -join '') +
     'Set-WinUserLanguageList $list -Force; (Get-WinUserLanguageList | Where-Object LanguageTag -like ''zh-Hans*'').InputMethodTips -join '' '''
@@ -851,7 +852,7 @@ function Try-Moment($way) {
 }
 
 function Measure-Moment {
-  $script:caller, $script:writer, $script:program, $script:rows, $script:document, $script:is_broken = $null, $null, '', @(), $null, $false
+  $script:caller, $script:writer, $script:program, $script:rows, $script:document, $script:is_owed, $script:is_broken = $null, $null, '', @(), $null, $false, $false
   $changes.exchanged = '$tips = ($list | Where-Object LanguageTag -like ''zh-Hans*'').InputMethodTips; $tips.Clear(); $tips.Add(''' + $tips.wubi + ''')'
   Measure-It 'the program that opens the others' { $script:program = Build-Caller; 'built' }
   Open-Other
@@ -909,8 +910,8 @@ function Try-Unloaded($way, $delay) {
   $moment, $at, $had, $pressed, $sent = $null, $null, $null, $null, $null
   # None of the try before, should this one end before its keys.
   [Lab.Product]::Sent = [double[]] @()
-  $change = Start-Change $(if ($way -like 'exchanged*') { 'exchanged' } else { 'removed' })
-  try {
+  $null = With-Change {
+    $change = Start-Change $(if ($way -like 'exchanged*') { 'exchanged' } else { 'removed' })
     try {
       Need-Front $app 'the change'
       [Lab.Moments]::Begin($places)
@@ -923,11 +924,12 @@ function Try-Unloaded($way, $delay) {
         if ($delay) { Pause-For $delay }
         $at = [Math]::Round(([DateTime]::UtcNow - $moment).TotalMilliseconds)
         $had = [Lab.Gaps]::Loaded()
-        $pressed = [DateTime]::UtcNow
-        if ($null -eq $delay) { } elseif ($has_program) { Play $steps } else {
+        # The times of the keys are counted from right before the first of them.
+        if ($null -eq $delay) { } elseif ($has_program) { $pressed = [DateTime]::UtcNow; Play $steps } else {
           # As long as the tap takes that the others make.
           Pause-For 60
           if ($way -notin 'nothing', 'exchanged-keys') { Post-To $app pinyin }
+          $pressed = [DateTime]::UtcNow
           Play $letters
         }
         End-Change $change
@@ -962,21 +964,21 @@ function Try-Unloaded($way, $delay) {
       if (-not $is_through -and -not $row.why) { $row.why = $stopped }
       Record $row
     }
-  } finally { $back = Put-Back-And-Look $change $app }
+  }
   # Nobody gets here unless Pinyin typed Chinese again.
-  $then = 'pinyin'
+  $back, $then = $script:put_back, 'pinyin'
   if ($null -eq $delay) {
-    Need (-not $has_program -or $asked -eq 0) "nobody pressed anything, and the program asked for a layout $asked times"
-    Record @{ cell = $script:cell; step = 'without a key'; what = $way; places = $row.places; loaded = $row.loaded; asked = $asked; sources = $sources; put_back = $back; then = $then }
-    $without_key[$way] = $sources
-    return "$($sources.Count) values about the input sources without a key, $($back.Count) once Pinyin is back; then $then"
+    Need (-not $has_program -or $row.asked -eq 0) "nobody pressed anything, and the program asked for a layout $($row.asked) times"
+    Record @{ cell = $script:cell; step = 'without a key'; what = $way; places = $row.places; loaded = $row.loaded; asked = $row.asked; sources = $row.sources; put_back = $back; then = $then }
+    $without_key[$way] = $row.sources
+    return "$($row.sources.Count) values about the input sources without a key, $($back.Count) once Pinyin is back; then $then"
   }
   $row.step, $row.put_back, $row.then = 'result', $back, $then
-  $row.typed = "after $at ms, $(if ($row.was_loaded) { 'still loaded' } else { 'unloaded' }): '$typed' ($has), then $then"
+  $row.typed = "after $($row.at) ms, $(if ($row.was_loaded) { 'still loaded' } else { 'unloaded' }): '$($row.at_once)' ($($row.layout)), then $then"
   if ($has_program) {
     # When the keys really went out, and not when they should have.
-    $late = ($pressed - $moment).TotalMilliseconds + $sent[0] - $delay
-    $is_on_time = $late -ge -1 -and $late -lt 30 -and [Math]::Abs($sent[2] - $sent[1] - $gap) -lt 10
+    $late = ((Read-Time $row.pressed) - (Read-Time $row.moment)).TotalMilliseconds + $row.sent[0] - $delay
+    $is_on_time = $late -ge -1 -and $late -lt 30 -and [Math]::Abs($row.sent[2] - $row.sent[1] - $gap) -lt 10
     $is_same = $is_on_time -and -not $row.changed
     $row.right, $row.unclear = ($row.right -and $is_same), ($row.unclear -and $is_same)
     $row.typed += "; $(if ($row.right) { 'right' } elseif ($row.unclear) { 'letters were lost, so nobody can tell' } else { 'WRONG' })"
@@ -986,7 +988,7 @@ function Try-Unloaded($way, $delay) {
 }
 
 function Measure-Unloaded {
-  $script:caller, $script:writer, $script:program, $script:rows, $script:document, $script:is_broken = $null, $null, '', @(), $null, $false
+  $script:caller, $script:writer, $script:program, $script:rows, $script:document, $script:is_owed, $script:is_broken = $null, $null, '', @(), $null, $false, $false
   $script:folder = "$PWD\product"
   $changes.exchanged = '$tips = ($list | Where-Object LanguageTag -like ''zh-Hans*'').InputMethodTips; $tips.Clear(); $tips.Add(''' + $tips.wubi + ''')'
   $way = $Part -replace '^unloaded-'
@@ -1018,12 +1020,7 @@ function Measure-Unloaded {
   } finally {
     Get-Process winime -ErrorAction Ignore | Stop-Process -Force
     Copy-Item $log_file "$Out/log.txt" -ErrorAction Ignore
-    Measure-It 'the input sources after all that' {
-      $other = Compare-Sources $script:entered (Read-Sources "$Out/after.json")
-      if ($other) { Put-Back; Pause-For 5000; $other = Compare-Sources $script:entered (Read-Sources "$Out/after.json") }
-      Need (-not $other) ($other -join ' / ')
-      'the same as before'
-    }
+    Measure-It 'the input sources after all that' { See-As-Before "$Out/after.json" }
     Measure-It 'the source and the mode from the beginning' { Restore-Entry }
     Close-Other
     if ($script:caller) { $script:caller.StandardInput.WriteLine('quit') }

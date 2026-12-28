@@ -686,12 +686,13 @@ $changes = @{
 $places = 'Control Panel\International\User Profile', 'Keyboard Layout\Preload', 'Software\Microsoft\CTF'
 $sign = [Threading.EventWaitHandle]::new($false, 'AutoReset', 'cmdime-change')
 function Start-Change($what) {
+  Need $script:is_owed 'the input sources are changed only inside With-Change'
   $null = $sign.Reset()
   $start = [Diagnostics.ProcessStartInfo]::new('powershell.exe')
   '-NoProfile', '-Command', ('$WarningPreference = ''SilentlyContinue''; $sign = [Threading.EventWaitHandle]::OpenExisting(''cmdime-change''); $list = Get-WinUserLanguageList; ' + $changes[$what] +
     '; ''ready''; if ($sign.WaitOne(60000)) { Set-WinUserLanguageList $list -Force; ''done'' }') | ForEach-Object { $start.ArgumentList.Add($_) }
   $start.RedirectStandardInput = $start.RedirectStandardOutput = $start.RedirectStandardError = $start.CreateNoWindow = $true
-  $run = [Diagnostics.Process]::Start($start)
+  $run = $script:changing = [Diagnostics.Process]::Start($start)
   $run.StandardInput.Close()
   $said = $run.StandardOutput.ReadLine()
   if ($said -ne 'ready') { throw "the change cannot be made ready: $said $($run.StandardError.ReadToEnd())" }
@@ -708,95 +709,109 @@ function Put-Back {
     '$tips = ($list | Where-Object LanguageTag -like ''zh-Hans*'').InputMethodTips; $tips.Clear(); $tips.Add(''' + $tips.pinyin + '''); Set-WinUserLanguageList $list -Force; ''done''')
   Need ("$said" -eq 'done') "the input sources could not be put back: $said"
 }
-# Does what has to leave the input sources as they were. Whatever ends it before it is through, also somebody who stops the
-# script, leaves a mark, and nothing takes that away again before the whole run is over: not a later look either that finds them
-# as they were, because something went wrong that nobody can name. With the mark nothing more is tried. No key goes out after it but
-# those that the mode of Pinyin from the beginning needs at the very end, and the list is only put back.
-function Be-Sure($work) {
-  $is_sure = $false
-  try { & $work; $is_sure = $true } finally { if (-not $is_sure) { $script:is_broken = $true } }
-}
 # A change that did not come to its end is over before anything is put back. It could write its list once more after that.
-function Stop-Change($run) { if ($run -and -not $run.HasExited) { $run.Kill(); $run.WaitForExit() } }
-# Pinyin alone again, and it is certain: the list is as it was, and in this window Pinyin types Chinese. All of that is one thing
-# that has to be done however a try ended. What came of it is written down in any case. Without a window nothing is typed; that is
-# for the end of a run in which something of this went wrong already.
+function Stop-Change { if ($script:changing -and -not $script:changing.HasExited) { $script:changing.Kill(); $script:changing.WaitForExit() } }
+# What has to be done whole. Somebody who stops the script in the middle of it stops it once, so it is done again then, from its
+# beginning to its end, before anything else ends. What failed by itself is not done again.
+function Do-Whole($work) {
+  $is_over = $false
+  try { & $work; $is_over = $true } catch { $is_over = $true; throw } finally { if (-not $is_over) { $null = & $work } }
+}
+# For the end of a run, without a key: the list as it was. It is put back only where it is not so, or where that cannot be seen.
+# Where every try had put it back and it is not so all the same, something else changed it, and that is a failure although it is
+# as before now.
+function See-As-Before($file) {
+  $other = try { Compare-Sources $script:entered (Read-Sources $file) } catch { "$_" }
+  if ($other) {
+    $was_known = $script:is_broken
+    $script:is_broken = $true
+    Put-Back
+    Pause-For 5000
+    $still = Compare-Sources $script:entered (Read-Sources $file)
+    Need (-not $still) ($still -join ' / ')
+    Need $was_known "it was not as before when all was over, and is now: $($other -join ' / ')"
+  }
+  'the same as before'
+}
 $stopped = 'stopped before it was through'
-function Put-Back-And-Look($change, $app) {
-  $row = [ordered]@{ cell = $script:cell; step = 'back'; sources = $null; other = $null; then = $null; why = $null }
-  $is_through = $false
-  try {
-    Be-Sure {
-      Stop-Change $change
-      Put-Back
-      Pause-For 5000
-      $row.sources = Read-Sources "$Out/put-back.json"
-      $row.other = Compare-Sources $script:entered $row.sources
-      Need (-not $row.other) "the input sources are not as before: $($row.other -join ' / ')"
-      if ($app) {
-        $null = Bring $app 'with Pinyin again'
-        $row.then = See-Number $app message
-        if ($row.then -ne 'pinyin') { See-Broken $app $row }
-        Need ($row.then -eq 'pinyin') "Pinyin was put back and gives $($row.then)"
-      }
-    }
-    $is_through = $true
-    $row.sources
-  } catch { $row.why = "$_"; throw } finally {
-    if (-not $is_through -and -not $row.why) { $row.why = $stopped }
-    Record $row
-  }
-}
 function Stop-When-Broken { if ($script:is_broken) { throw 'nothing more is tried, because the input sources are not known to be as before' } }
-# The program knows it, and Pinyin types Chinese again. Often it does not by itself: taken out of the list and put back it gave
-# nothing but letters in every window, each key late by five seconds, on three machines of three without the program (part
-# unloaded-nothing of gaps.ps1), until its own process was ended. In 2 of 66 times not even then, nor after the end of ctfmon,
-# but when it was taken out and put back once more. So that is done here when it is needed, and written down. Nothing that is
-# asked or changed on the way keeps anybody from looking what Pinyin types and from comparing the list: what went wrong there is
-# the reason that is given afterwards, and then there is no further change.
-function Undo-Change($change) {
-  $row = [ordered]@{ cell = $script:cell; step = 'put back'; pinyin = $null; had_to_end = $null; known_after = $null; sources = $null; other = $null; why = $null }
-  $is_through = $false
-  try {
-    Be-Sure {
-      Stop-Change $change
-      Put-Back
-      $tries = 'nothing', 'ChsIME', 'ctfmon', 'the list, once', 'the list, twice', 'the list, three times'
-      foreach ($try in $tries) {
-        $row.had_to_end, $why = $try, $null
-        if ($try -in 'ChsIME', 'ctfmon') { Get-Process $try -ErrorAction Ignore | Stop-Process -Force; Pause-For 5000 }
-        if ($try -like 'the list*') {
-          $again = $null
-          try { $again = Start-Change removed; $null = $sign.Set(); End-Change $again } catch { $why = "$_" } finally { Stop-Change $again }
-          Pause-For 5000
-          Put-Back
-        }
-        $known = Wait-Known
-        $row.known_after = $known.took
-        if (-not $why) { $why = $known.why }
-        $null = Bring $script:elsewhere "after the change was undone; ended or done again: $try"
-        $row.pinyin = try { Begin-Chinese $script:elsewhere; 'types Chinese' } catch { "$_" }
-        $row.sources = Read-Sources "$Out/put-back.json"
-        $row.other = Compare-Sources $script:entered $row.sources
-        Need (-not $row.other) "the input sources are not as before: $($row.other -join ' / '); Pinyin: $($row.pinyin)"
-        Need (-not $why) "$why; Pinyin: $($row.pinyin)"
-        if ($row.pinyin -eq 'types Chinese') { return }
-        Need ($try -ne $tries[-1] -and $row.pinyin -like 'Pinyin typed English*') $row.pinyin
+# The one way in which the input sources of the person are changed, and the one way back. Set-Tips and Start-Change do nothing
+# outside of it. That the way back is owed is set down before the work begins. However the work ends then, by itself, by an error
+# or by somebody who stops the script, the same comes next: the list is put back and compared, and Pinyin has to type Chinese. The
+# program is asked only after that, so nothing that it says, or does not say for long, can be in the way of it. What came of all
+# that is a row of its own in any case.
+#
+# When it is not through, whatever ended it, it leaves a mark, and nothing takes that away again before the whole run is over: not a
+# later look either that finds the list as it was, because something went wrong that nobody can name. With the mark no change is
+# begun and nothing more is tried. No key goes out after it but those that the mode of Pinyin from the beginning needs at the very
+# end, and the list is only put back.
+#
+# What is set in here can be seen by the work, so the names are such that it has none of them.
+function With-Change($change_work, $change_tries = @('nothing'), $change_asks = $false) {
+  Stop-When-Broken
+  $change_row = [ordered]@{ cell = $script:cell; step = 'put back'; had_to_end = $null; sources = $null; other = $null; pinyin = $null; known_after = $null; why = $null }
+  $change_over, $change_since = $false, [Diagnostics.Stopwatch]::new()
+  $script:changing, $script:is_owed = $null, $true
+  try { & $change_work } finally {
+    try {
+      Do-Whole { Go-Back $change_row $change_tries $change_since }
+      if ($change_asks) {
+        $change_known = Wait-Known $change_since
+        $change_row.known_after = $change_known.took
+        Need (-not $change_known.why) "$($change_known.why); Pinyin: $($change_row.pinyin)"
       }
+      $script:put_back, $script:is_owed, $change_over = $change_row.sources, $false, $true
+    } catch { $change_row.why = "$_"; throw } finally {
+      if (-not $change_over) {
+        $script:is_broken = $true
+        if (-not $change_row.why) { $change_row.why = $stopped }
+      }
+      Record $change_row
     }
-    $is_through = $true
-  } catch { $row.why = "$_"; throw } finally {
-    if (-not $is_through -and -not $row.why) { $row.why = $stopped }
-    Record $row
   }
 }
-# How long the program takes to know that Pinyin is there again. When it does not get to know it, gives no answer or one that
-# does not say so, that is handed back as a reason and not thrown.
-function Wait-Known {
-  $since = [Diagnostics.Stopwatch]::StartNew()
+# The list as it was, and Pinyin types Chinese. Often it does not by itself: taken out of the list and put back it gave nothing but
+# letters in every window, each key late by five seconds, on three machines of three without the program (part unloaded-nothing of
+# gaps.ps1), until its own process was ended. In 2 of 66 times not even then, nor after the end of ctfmon, but when it was taken
+# out and put back once more. The trial of the program needs Pinyin afterwards, so all of that is done there when it is needed, and
+# written down. In gaps.ps1 it is a finding that ends the run. What went wrong with the change that is made once more is the reason
+# that is given afterwards, and then there is no further change.
+$mending = 'nothing', 'ChsIME', 'ctfmon', 'the list, once', 'the list, twice', 'the list, three times'
+function Go-Back($row, $tries, $since) {
+  foreach ($try in $tries) {
+    # Nothing of the look before, should this one end before its own.
+    $row.had_to_end, $row.sources, $row.other, $row.pinyin, $why = $try, $null, $null, $null, $null
+    Stop-Change
+    if ($try -in 'ChsIME', 'ctfmon') { Get-Process $try -ErrorAction Ignore | Stop-Process -Force } else {
+      if ($try -like 'the list*') {
+        try { $again = Start-Change removed; $null = $sign.Set(); End-Change $again } catch { $why = "$_" } finally { Stop-Change }
+        Pause-For 5000
+      }
+      Put-Back
+      $since.Restart()
+    }
+    Pause-For 5000
+    $row.sources = Read-Sources "$Out/put-back.json"
+    $row.other = Compare-Sources $script:entered $row.sources
+    # No key goes out where another list is in force.
+    Need (-not $row.other) "the input sources are not as before: $($row.other -join ' / ')"
+    $row.pinyin = try {
+      $null = Bring $script:elsewhere "with Pinyin again; ended or done again before: $try"
+      Begin-Chinese $script:elsewhere
+      'types Chinese'
+    } catch { "$_" }
+    Need (-not $why) "$why; Pinyin: $($row.pinyin)"
+    if ($row.pinyin -eq 'types Chinese') { return }
+    if ($try -eq $tries[-1] -or $row.pinyin -notlike 'Pinyin typed English*') { See-Broken $script:elsewhere $row; throw $row.pinyin }
+  }
+}
+# That the program knows that Pinyin is there again, and how long after the list was put back it was seen to: no sooner than Pinyin
+# has typed. It has to call the source of right Ctrl by the name that Pinyin had at the start. When it does not get to know it,
+# gives no answer or one that does not say so, that is handed back as a reason and not thrown.
+function Wait-Known($since) {
   for ($n = 0; $n -lt 100; $n++) {
     $said = try { Ask-Program status } catch { [pscustomobject]@{ code = $null; text = "$_" } }
-    if ($said.code -eq 0 -and $said.text -like '*right Ctrl: *' -and $said.text -notlike '*(off)*') { return [pscustomobject]@{ took = $since.ElapsedMilliseconds; why = $null } }
+    if ($said.code -eq 0 -and $names_of.pinyin -and @($said.text -split '\r?\n') -ccontains "right Ctrl: Chinese ($($names_of.pinyin))") { return [pscustomobject]@{ took = $since.ElapsedMilliseconds; why = $null } }
     Pause-For 200
   }
   [pscustomobject]@{ took = $null; why = "the program does not say that Pinyin is there again; it says: $(In-One-Line $said.text)" }
@@ -839,8 +854,8 @@ function Try-Changing($what, $delay) {
   $app = $script:elsewhere
   $is_tap = $null -ne $delay
   $moment, $pressed, $sent, $line, $final = $null, $null, $null, $null, $null
-  $change = Start-Change $what
-  try {
+  With-Change {
+    $change = Start-Change $what
     Begin-With $app us
     $before = Read-App $app
     if ($null -eq $before) { throw 'its text cannot be read' }
@@ -910,7 +925,7 @@ function Try-Changing($what, $delay) {
       return "the program knew it after $noticed ms, and then the key does nothing: $($line -replace '^\S+ ')"
     }
     "$(if ($row.right) { 'right' } else { 'WRONG' }): '$typed' in $($row.layout), the tap ended after $($row.released) ms$(if ($row.refused) { ', when the layout was not loaded' }), the slot was off after $noticed ms and the new list was there after $settled ms; shown: '$($shown -join "', '")'$(if ($changed) { "; other sources than without the key: $($changed -join ' / ')" })"
-  } finally { Undo-Change $change }
+  } $mending $true
 }
 function Try-Late($sleep, $every) {
   $script:folder = "$PWD\product\stall"
@@ -1363,7 +1378,7 @@ function Measure-Preparation {
 
 function Measure-Product {
   $script:folder = "$PWD\product"
-  $script:caller, $script:program, $script:rows, $script:document, $script:is_broken = $null, '', @(), $null, $false
+  $script:caller, $script:program, $script:rows, $script:document, $script:is_owed, $script:is_broken = $null, '', @(), $null, $false, $false
   $hosts = 'lab', 'notepad', 'chromium', 'vscode', 'terminal'
   $seldom = if ($Rounds -ge 5) { 3 } else { 1 }
   Measure-It 'the programs' { Save-Versions "$Out/versions.json" }
@@ -1540,7 +1555,7 @@ function Measure-Product {
       # A try that was not measured, whatever the reason, is the last one that changes the list. That holds from the first one on.
       $lost = $script:failed
       Measure-It 'two input methods with one layout' {
-        try {
+        With-Change {
           Tap-Once left
           $null = Set-Tips 'pinyin', 'wubi'
           $took, $why = Wait-Ambiguous $true
@@ -1551,7 +1566,7 @@ function Measure-Product {
           Need ($said.code -eq 0 -and $now -like '*several input methods*') "the command current ends with $($said.code) and says $now"
           Need ("$now $icon" -notlike "*$($names_of.pinyin)*") "it is still called $now, $icon"
           "noticed $took ms after it was added, without a key and in the same window: $why; the key does nothing; current: $now; icon: $(In-One-Line $icon)"
-        } finally { Undo-Change }
+        } $mending $true
       }
       Measure-It 'one of them again' {
         Stop-When-Broken
@@ -1561,25 +1576,24 @@ function Measure-Product {
       }
       # What cannot be undone is the last thing that is tried. Without the first of a kind the others have nothing they could be
       # compared with. What has nothing to do with the list is tried all the same.
-      Stop-When-Broken
       :changing foreach ($what in $(if ($script:failed -eq $lost) { 'added', 'removed' })) {
         Measure-It "$what, no key" { Try-Changing $what }
-        Stop-When-Broken
         if ($script:failed -ne $lost) { break changing }
         $count = if ($Rounds -lt 5) { 2 } else { $Rounds }
         for ($round = 1; $round -le $count; $round++) {
           # Half of the times at once, and then later and later, but long before a new list can be there.
           $delay = [Math]::Max(0, $round - [Math]::Ceiling($count / 2)) * 30
           Measure-It "$what, right Ctrl, $round" { Try-Changing $what $delay }
-          Stop-When-Broken
           if ($script:failed -ne $lost) { break changing }
         }
       }
       Measure-It 'the input sources after all that' {
-        $other = @(Compare-Object $script:entered (Read-Sources "$Out/put-back.json") | ForEach-Object { "$($_.SideIndicator) $($_.InputObject)" })
+        $other = Compare-Sources $script:entered (Read-Sources "$Out/put-back.json")
+        if ($other) { $script:is_broken = $true }
         Need (-not $other) ($other -join ' / ')
         'the same as before'
       }
+      Stop-When-Broken
     } else { 'what changes the list of input sources                NOT TRIED: this is no cloud desktop' }
     Measure-It 'sixteen callers that say nothing' { Try-Silent }
     Measure-It 'the program ends again' { Stop-Product }
@@ -1611,7 +1625,7 @@ function Measure-Product {
   } finally {
     Get-Process winime -ErrorAction Ignore | Stop-Process -Force
     Copy-Item $log_file, ($log_file -replace 'log.txt$', 'log-before.txt') $Out -ErrorAction Ignore
-    if ($script:is_broken) { Measure-It 'the input sources, put back once more' { $null = Put-Back-And-Look; 'the same as before' } }
+    if ($script:is_broken) { Measure-It 'the input sources, put back once more' { See-As-Before "$Out/put-back.json" } }
     if ($script:elsewhere) { Measure-It 'the source and the mode from the beginning, at the end' { Restore-Entry } }
     Close-Other
     if ($script:caller) { $script:caller.StandardInput.WriteLine('quit') }
