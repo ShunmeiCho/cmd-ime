@@ -970,6 +970,12 @@ function With-Settings($change, $try) {
   }
 }
 
+# A document of Notepad has the front while something is tried, where the acceptance list names it.
+function In-Notepad($work) {
+  $app = $script:document = Open-Any notepad
+  try { First-Key $app; & $work $app } finally { if ($script:document) { Close-Any $script:document; $script:document = $null } }
+}
+
 $refused = [ordered]@{
   'right Shift' = @{ kind = 'oneShotModifier'; gesture = 'tap'; keyCode = 60; keyName = 'right-shift'; modifiers = @() }
   'left Win' = @{ kind = 'oneShotModifier'; gesture = 'tap'; keyCode = 55; keyName = 'left-command'; modifiers = @() }
@@ -1109,15 +1115,15 @@ function Build-Slow {
 # changes. In every case the window has to say in its title that it was asked once, and for the layout of that key. What it
 # does then can take it longer than it was told, and only for this it gets three tries. It can be left for another one
 # meanwhile, and that one can be left for it again; it changes all the same.
-function Try-Slow($delay, $then = 'stays') {
+function Try-Slow($delay, $then = 'stays', $beside = $null) {
   for ($try = 1; $try -le 3; $try++) {
-    $did, $said = Try-Slow-Once $delay $then
+    $did, $said = Try-Slow-Once $delay $then $beside
     if ($did) { return $said }
     Pause-For 2000
   }
   throw "the window did not do what it was started for: $said"
 }
-function Try-Slow-Once($delay, $then) {
+function Try-Slow-Once($delay, $then, $beside) {
   $script:opened++
   $mark = "cmdime-slow-$delay-$script:opened"
   $number = Start-Medium (Build-Slow) "$mark $delay"
@@ -1135,15 +1141,15 @@ function Try-Slow-Once($delay, $then) {
     Play (Get-Script tap $(if ($to -eq 'us') { 'left' } else { 'right' }) -1)
     if ($then -ne 'stays') {
       Pause-For 200
-      $null = [Lab.Native]::SetForegroundWindow($script:elsewhere.top)
+      $null = [Lab.Native]::SetForegroundWindow($beside.top)
       if ($then -eq 'comes back') { Pause-For 200; $null = [Lab.Native]::SetForegroundWindow($top) }
     }
     [Lab.Product]::WatchIndicator(5000, $top)
     $said, $at, $changed = @([Lab.Product]::Said), @([Lab.Product]::SaidAt), [Lab.Product]::ChangedAt
-    $front = if ($then -eq 'is left') { $script:elsewhere.top } else { $top }
+    $front = if ($then -eq 'is left') { $beside.top } else { $top }
     Need ([Lab.Native]::GetForegroundWindow() -eq $front) 'the wrong window was in front at the end'
     $title = [Lab.Native]::TitleOf($top)
-    Record ([ordered]@{ cell = $script:cell; step = 'indicator'; delay = $delay; then = $then; had = $had; to = $to; title = $title; names = $names_of; said = $said; at = $at; changed = $changed })
+    Record ([ordered]@{ cell = $script:cell; step = 'indicator'; delay = $delay; then = $then; beside = $beside.name; had = $had; to = $to; title = $title; names = $names_of; said = $said; at = $at; changed = $changed })
     Need ($title -ceq "$mark asked 1 for 0x$('{0:x8}' -f $layouts[$to])") "one tap has to ask it once, for the layout of $to, and its title is '$title'"
     $seen = "had $had, $(if ($changed -lt 0) { 'which stayed' } else { "another one after $changed ms" }); the indicator said: $(@(for ($n = 0; $n -lt $said.Count; $n++) { "$($at[$n]) ms: '$($said[$n])'" }) -join ', ')"
     Need (Test-Said $names_of[$had] $names_of[$to] $changed ($then -ne 'stays') $said $at) $seen
@@ -1429,17 +1435,33 @@ function Measure-Product {
     foreach ($what in 'another layout', 'another window', 'another window and back') { Measure-It "the indicator while it is seen, $what" { Try-Follow $what } }
     $null = Bring $script:elsewhere 'after that'
 
+    Measure-It 'winimectl list, Notepad in front' {
+      In-Notepad {
+        param($app)
+        Need-Front $app 'the list'
+        $said = Ask-Program list
+        Need-Front $app 'after the list'
+        Need ($said.code -eq 0) "exit $($said.code): $(In-One-Line $said.text)"
+        foreach ($source in 'us', 'pinyin') { Need (@($said.text -split '\r?\n' | Where-Object { $_ -clike "0x*  $($names_of[$source])  *  slot $($slots[$source])" }).Count -eq 1) "not one line for ${source}: $(In-One-Line $said.text)" }
+        In-One-Line $said.text
+      }
+    }
     Measure-It 'exchanged keys in the settings file' {
-      With-Settings { param($file) $file.bindings[0].trigger, $file.bindings[1].trigger = $file.bindings[1].trigger, $file.bindings[0].trigger } {
-        $kept = $sides.left[3], $sides.right[3]
-        $sides.left[3], $sides.right[3] = $sides.right[3], $sides.left[3]
-        try { Tap-Once right; Tap-Once left } finally { $sides.left[3], $sides.right[3] = $kept }
+      In-Notepad {
+        param($app)
+        With-Settings { param($file) $file.bindings[0].trigger, $file.bindings[1].trigger = $file.bindings[1].trigger, $file.bindings[0].trigger } {
+          $kept = $sides.left[3], $sides.right[3]
+          $sides.left[3], $sides.right[3] = $sides.right[3], $sides.left[3]
+          try {
+            foreach ($side in 'left', 'right') { $said = Try-Keys $app "tap, $side, 80"; Need ($said -like 'right*') "a tap of $side Ctrl: $said" }
+          } finally { $sides.left[3], $sides.right[3] = $kept }
+        }
       }
       'each does what the other one did'
     }
     foreach ($key in $refused.Keys) { Measure-It "a key it does not take: $key" { Try-Refused $key } }
     foreach ($delay in 1000, 3000, 0) { Measure-It "a window that changes after $delay ms" { Try-Slow $delay } }
-    foreach ($then in 'is left', 'comes back') { Measure-It "a window that changes after 1000 ms and $then" { Try-Slow 1000 $then } }
+    foreach ($then in 'is left', 'comes back') { Measure-It "a window that changes after 1000 ms and $then" { In-Notepad { param($app) Try-Slow 1000 $then $app } } }
     $null = Bring $script:elsewhere 'after the slow windows'
     Measure-It 'a window with more rights in front' {
       $again = Count-Log 'missed keys for a second'
@@ -1561,6 +1583,9 @@ function Measure-Product {
           $took, $why = Wait-Ambiguous $true
           Tap-In-Vain right
           $null = Send-To $script:elsewhere pinyin
+          $listed = Ask-Program list
+          $both = @($listed.text -split '\r?\n' | Where-Object { $_ -clike "0x$('{0:x8}' -f $layouts.pinyin)  *" })
+          Need ($listed.code -eq 0 -and $both.Count -eq 2 -and @($both -clike '*ambiguous*').Count -eq 2 -and @($both -clike '*  slot *').Count -eq 0) "the command list ends with $($listed.code) and says $(In-One-Line $listed.text)"
           $said, $icon = (Ask-Program current), $(if ($script:has_icon) { Read-Icon })
           $now = $said.text
           Need ($said.code -eq 0 -and $now -like '*several input methods*') "the command current ends with $($said.code) and says $now"
@@ -1617,7 +1642,7 @@ function Measure-Product {
       foreach ($name in $hosts) { Measure-Ways $name $look_ways 1 ${function:Try-Look} 'with the icon: ' }
       $null = Bring $script:elsewhere 'after the looks'
       Measure-It 'the icon when something is off' { Try-Refused 'right Shift' }
-      Measure-It 'the icon when a window is left' { Try-Slow 1000 'is left' }
+      foreach ($then in 'is left', 'comes back') { Measure-It "the icon when a window $then" { In-Notepad { param($app) Try-Slow 1000 $then $app } } }
       Measure-It 'the icon when the taskbar only says that it is new' { [Lab.Product]::AnnounceTaskbar(); Pause-For 1000; Test-Icons }
       Measure-It 'the icon in a new taskbar' { Try-New-Taskbar }
       Measure-It 'the elevated program ends' { Stop-Product }
