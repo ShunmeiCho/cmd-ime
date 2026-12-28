@@ -707,21 +707,33 @@ function Put-Back {
 }
 # Does what has to leave the input sources as they were. Whatever ends it before it is through, also somebody who stops the
 # script, leaves a mark, and nothing takes that away again before the whole run is over: not a later look either that finds them
-# as they were, because something went wrong that nobody can name. With the mark nothing more is tried.
+# as they were, because something went wrong that nobody can name. With the mark nothing more is tried. No key goes out after it but
+# those that the mode of Pinyin from the beginning needs at the very end, and the list is only put back.
 function Be-Sure($work) {
   $is_sure = $false
   try { & $work; $is_sure = $true } finally { if (-not $is_sure) { $script:is_broken = $true } }
 }
-# Pinyin alone again, and it is certain. What came of it is written down in any case.
-function Put-Back-And-Look {
-  $row = [ordered]@{ cell = $script:cell; step = 'back'; sources = $null; other = $null; why = $null }
+# A change that did not come to its end is over before anything is put back. It could write its list once more after that.
+function Stop-Change($run) { if ($run -and -not $run.HasExited) { $run.Kill(); $run.WaitForExit() } }
+# Pinyin alone again, and it is certain: the list is as it was, and in this window Pinyin types Chinese. All of that is one thing
+# that has to be done however a try ended. What came of it is written down in any case. Without a window nothing is typed; that is
+# for the end of a run in which something of this went wrong already.
+function Put-Back-And-Look($change, $app) {
+  $row = [ordered]@{ cell = $script:cell; step = 'back'; sources = $null; other = $null; then = $null; why = $null }
   try {
     Be-Sure {
+      Stop-Change $change
       Put-Back
       Pause-For 5000
       $row.sources = Read-Sources "$Out/put-back.json"
       $row.other = Compare-Sources $script:entered $row.sources
       Need (-not $row.other) "the input sources are not as before: $($row.other -join ' / ')"
+      if ($app) {
+        $null = Bring $app 'with Pinyin again'
+        $row.then = See-Number $app message
+        if ($row.then -ne 'pinyin') { See-Broken $app $row }
+        Need ($row.then -eq 'pinyin') "Pinyin was put back and gives $($row.then)"
+      }
     }
     $row.sources
   } catch { $row.why = "$_"; throw } finally { Record $row }
@@ -731,8 +743,9 @@ function Stop-When-Broken { if ($script:is_broken) { throw 'nothing more is trie
 # nothing but letters in every window, each key late by five seconds, on three machines of three without the program (part
 # unloaded-nothing of gaps.ps1), until its own process was ended. In 2 of 66 times not even then, nor after the end of ctfmon,
 # but when it was taken out and put back once more. So that is done here when it is needed, and written down.
-function Undo-Change {
+function Undo-Change($change) {
   Be-Sure {
+    Stop-Change $change
     Put-Back
     $tries = 'nothing', 'ChsIME', 'ctfmon', 'the list, once', 'the list, twice', 'the list, three times'
     foreach ($try in $tries) {
@@ -792,6 +805,8 @@ function Judge-Tap($moment, $pressed, $sent, $typed, $has, $shown, $asked) {
 $without_key = @{}
 function Try-Changing($what, $delay) {
   $app = $script:elsewhere
+  $is_tap = $null -ne $delay
+  $moment, $pressed, $sent, $line, $final = $null, $null, $null, $null, $null
   $change = Start-Change $what
   try {
     Begin-With $app us
@@ -799,65 +814,68 @@ function Try-Changing($what, $delay) {
     if ($null -eq $before) { throw 'its text cannot be read' }
     $steps = Get-Script 'tap' right 80
     $asked = (See-Program).asked
-    Need-Front $app 'the change'
-    [Lab.Moments]::Begin($places)
-    [Lab.Product]::BeginLook()
+    # There before a key goes out, and written down whatever ends the try: as in Try-Unloaded of gaps.ps1.
+    $row = [ordered]@{
+      cell = $script:cell; step = 'try'; program = $app.name; way = $(if ($is_tap) { "$what, right, $delay" } else { "$what, no key" }); from = 'us'; typed = $null; layout = $null; noticed = $null
+      settled = $null; places = $null; sources = $null; shown = $null; sent = $null; moment = $null; pressed = $null; asked = $null
+    }
     try {
-      $null = $sign.Set()
-      Need ([Lab.Moments]::Any.WaitOne(15000)) 'nothing changed'
-      $moment = Read-Time ([Lab.Moments]::Seen[0])
-      if ($delay -gt 0) { Pause-For $delay }
-      $pressed = [DateTime]::UtcNow
-      if ($null -ne $delay) { Play $steps; $sent = [Lab.Product]::Sent }
-      End-Change $change
-      $line = $null
-      for ($n = 0; $n -lt 200 -and -not $line; $n++) {
-        Pause-For 100
-        $line = Read-Log | Where-Object { $_ -like '*off: slot Chinese*' -and (Read-Time $_) -gt $moment } | Select-Object -First 1
+      Need-Front $app 'the change'
+      [Lab.Moments]::Begin($places)
+      [Lab.Product]::BeginLook()
+      try {
+        $null = $sign.Set()
+        Need ([Lab.Moments]::Any.WaitOne(15000)) 'nothing changed'
+        $moment = Read-Time ([Lab.Moments]::Seen[0])
+        if ($delay -gt 0) { Pause-For $delay }
+        $pressed = [DateTime]::UtcNow
+        if ($is_tap) { Play $steps }
+        End-Change $change
+        for ($n = 0; $n -lt 200 -and -not $line; $n++) {
+          Pause-For 100
+          $line = Read-Log | Where-Object { $_ -like '*off: slot Chinese*' -and (Read-Time $_) -gt $moment } | Select-Object -First 1
+        }
+        Need $line 'the program did not notice it'
+        # The first line may only say that the layout is not loaded for the moment. This one is about the new list.
+        $why = if ($what -eq 'added') { 'ambiguous' } else { 'is not enabled' }
+        for ($n = 0; $n -lt 200 -and -not $final; $n++) {
+          $final = Read-Log | Where-Object { $_ -like "*off: slot Chinese*$why*" -and (Read-Time $_) -gt $moment } | Select-Object -First 1
+          if (-not $final) { Pause-For 100 }
+        }
+        Need $final 'the program did not get the new list'
+        Pause-For 1500
+      } catch { $row.why = "$_"; Pause-For 1500 } finally {
+        $row.places, $row.shown = [Lab.Moments]::End(), @([Lab.Product]::EndLook())
+        if ($moment) { $row.moment = $moment.ToString('o') }
+        if ($pressed -and $is_tap) { $row.pressed = $pressed.ToString('o'); $row.sent = $sent = [Lab.Product]::Sent }
+        if ($line) { $row.noticed = [Math]::Round(((Read-Time $line) - $moment).TotalMilliseconds) }
+        if ($final) { $row.settled = [Math]::Round(((Read-Time $final) - $moment).TotalMilliseconds) }
       }
-      Need $line 'the program did not notice it'
-      # The first line may only say that the layout is not loaded for the moment. This one is about the new list.
-      $why = if ($what -eq 'added') { 'ambiguous' } else { 'is not enabled' }
-      $final = $null
-      for ($n = 0; $n -lt 200 -and -not $final; $n++) {
-        $final = Read-Log | Where-Object { $_ -like "*off: slot Chinese*$why*" -and (Read-Time $_) -gt $moment } | Select-Object -First 1
-        if (-not $final) { Pause-For 100 }
+      $noticed, $settled, $shown = $row.noticed, $row.settled, $row.shown
+      $row.sources = $sources = Read-Sources "$Out/$what.json"
+      $row.layout = '0x{0:x8}' -f [Lab.Native]::LayoutOf($app.top)
+      if ($is_tap) { $row.typed = $typed = Type-Keys $app @() $before { $args[0] -cin $types_as.us, $types_as.pinyin } }
+      Need-Front $app 'after the change'
+      $row.asked = $asked = (See-Program).asked - $asked
+      if ($row.why) { throw $row.why }
+      if ($is_tap) {
+        $row.changed = $changed = Compare-Sources $without_key[$what] $sources
+        foreach ($one in (Judge-Tap $moment $pressed $sent $typed ([Lab.Native]::LayoutOf($app.top)) $shown $asked).GetEnumerator()) { $row[$one.Key] = $one.Value }
+        $row.right = $row.right -and -not $changed
+        $row.step = 'result'
+      } else {
+        Need ($asked -eq 0) "nobody pressed anything, and the program asked for a layout $asked times"
+        $row.step, $row.what, $row.line = 'without a key', $what, $line
       }
-      Need $final 'the program did not get the new list'
-      Pause-For 1500
-    } finally { $seen = [Lab.Moments]::End(); $shown = @([Lab.Product]::EndLook()) }
-    $noticed, $settled = $line, $final | ForEach-Object { [Math]::Round(((Read-Time $_) - $moment).TotalMilliseconds) }
-    $sources = Read-Sources "$Out/$what.json"
-    if ($null -eq $delay) {
-      $without_key[$what] = $sources
-      $asked = (See-Program).asked - $asked
-      Need ($asked -eq 0) "nobody pressed anything, and the program asked for a layout $asked times"
-      Record @{ cell = $script:cell; step = 'without a key'; what = $what; noticed = $noticed; settled = $settled; places = $seen; line = $line; asked = $asked }
+    } catch { if (-not $row.why) { $row.why = "$_" }; throw } finally { if ($row.step -eq 'result') { Keep-Row $row } else { Record $row } }
+    if (-not $is_tap) {
       Tap-In-Vain right
+      # Now it is something to compare the others with.
+      $without_key[$what] = $sources
       return "the program knew it after $noticed ms, and then the key does nothing: $($line -replace '^\S+ ')"
     }
-    $typed = Type-Keys $app @() $before { $args[0] -cin $types_as.us, $types_as.pinyin }
-    try {
-      Need-Front $app 'after the change'
-      $asked = (See-Program).asked - $asked
-    } catch {
-      # The try failed, and what is known of it by now is written down all the same.
-      Record ([ordered]@{
-        cell = $script:cell; step = 'try'; way = "$what, right, $delay"; typed = $typed; layout = '0x{0:x8}' -f [Lab.Native]::LayoutOf($app.top); settled = $settled; places = $seen; sources = $sources
-        shown = $shown; sent = $sent; moment = $moment.ToString('o'); pressed = $pressed.ToString('o'); why = "$_"
-      })
-      throw
-    }
-    $changed = Compare-Sources $without_key[$what] $sources
-    $row = [ordered]@{ cell = $script:cell; step = 'result'; program = $app.name; way = "$what, right, $delay"; from = 'us'; typed = $typed; settled = $settled; places = $seen; changed = $changed }
-    $row += Judge-Tap $moment $pressed $sent $typed ([Lab.Native]::LayoutOf($app.top)) $shown $asked
-    $row.right = $row.right -and -not $changed
-    Keep-Row $row
     "$(if ($row.right) { 'right' } else { 'WRONG' }): '$typed' in $($row.layout), the tap ended after $($row.released) ms$(if ($row.refused) { ', when the layout was not loaded' }), the slot was off after $noticed ms and the new list was there after $settled ms; shown: '$($shown -join "', '")'$(if ($changed) { "; other sources than without the key: $($changed -join ' / ')" })"
-  } finally {
-    if (-not $change.HasExited) { $change.Kill() }
-    Undo-Change
-  }
+  } finally { Undo-Change $change }
 }
 function Try-Late($sleep, $every) {
   $script:folder = "$PWD\product\stall"
@@ -1509,17 +1527,22 @@ function Measure-Product {
           "noticed $took ms later; both keys switch"
         }
       }
-      # What cannot be undone is the last thing that is tried.
+      # What cannot be undone is the last thing that is tried. A try that was not measured, whatever the reason, is the last one
+      # that changes the list: without the first of a kind the others have nothing they could be compared with. What has nothing
+      # to do with the list is tried all the same.
       Stop-When-Broken
-      foreach ($what in 'added', 'removed') {
+      $lost = $script:failed
+      :changing foreach ($what in 'added', 'removed') {
         Measure-It "$what, no key" { Try-Changing $what }
         Stop-When-Broken
+        if ($script:failed -ne $lost) { break changing }
         $count = if ($Rounds -lt 5) { 2 } else { $Rounds }
         for ($round = 1; $round -le $count; $round++) {
           # Half of the times at once, and then later and later, but long before a new list can be there.
           $delay = [Math]::Max(0, $round - [Math]::Ceiling($count / 2)) * 30
           Measure-It "$what, right Ctrl, $round" { Try-Changing $what $delay }
           Stop-When-Broken
+          if ($script:failed -ne $lost) { break changing }
         }
       }
       Measure-It 'the input sources after all that' {

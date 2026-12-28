@@ -794,23 +794,13 @@ function Try-Gone($way) {
   "$(if ($between) { "between $between, " })it was left with $($left.layout) $($left.named); $($script:rows[-1].typed)"
 }
 
-# Pinyin gives letters after a change. Is it so in a new window, however it is selected, and what of it ends that?
+# Pinyin does not type Chinese after a change. Nothing more is tried then, and that holds for whoever looks for the reason too:
+# this only asks. No key goes out, no window is opened, nothing is selected and no process is ended.
 function See-Broken($app, $row) {
   $script:is_broken = $true
-  $row.by_keys = See-Number $app 'Win and Space'
-  $script:document = Open-Any notepad
-  try { First-Key $script:document; $row.new = See-Number $script:document message } finally { Close-Any $script:document; $script:document = $null }
-  $null = Bring $app 'to call it'
-  $row.called = try { Call-Tip $app pinyin; Tell-Tip $app } catch { "$_" }
-  $row.again = See-Number $app message
-  Get-Process ChsIME -ErrorAction Ignore | Stop-Process -Force
-  Pause-For 3000
-  $row.without_its_program = See-Number $app message
-  Get-Process ctfmon -ErrorAction Ignore | Stop-Process -Force
-  Pause-For 5000
-  $null = Bring $app 'with a new ctfmon'
-  $row.without_ctfmon = See-Number $app message
-  $row.typed += "; Win and Space $($row.by_keys), new window $($row.new), called $($row.called), message again $($row.again), its program ended $($row.without_its_program), ctfmon ended $($row.without_ctfmon)"
+  $row.left = try {
+    [ordered]@{ window = Outside $app.top; named = Name-Of $app; processes = @(Get-Process ChsIME, ctfmon, TextInputHost -ErrorAction Ignore | ForEach-Object { "$($_.Name) $($_.Id)" }) }
+  } catch { "$_" }
 }
 
 # ---- moment
@@ -847,7 +837,7 @@ function Try-Moment($way) {
     $after = Read-App $app
     $typed = if ($null -ne $after -and $after.StartsWith($before, [StringComparison]::Ordinal)) { $after.Substring($before.Length) } else { "another text: $after" }
     $has = (Outside $app.top).layout
-  } finally { if (-not $change.HasExited) { $change.Kill() } }
+  } finally { Stop-Change $change }
   Set-Only @('pinyin')
   $null = Bring $app 'with Pinyin again'
   $then = See-Number $app message
@@ -886,7 +876,7 @@ function Measure-Moment {
 # alone. "Program" and "exchanged" have the program there and tap right Ctrl; the others send its message themselves. What a tap
 # comes to is judged as in product.ps1, against what the change does to the input sources without a key. Windows loses some of
 # the letters now and then, also without the program; then nobody can say what the tap did. It is counted apart, never as
-# right, and tried again. The input sources are put back however a try ends.
+# right, and tried again. However a try ends, the input sources are put back and Pinyin has to type Chinese again.
 function Try-Unloaded($way, $delay) {
   $app = $script:watched = $script:elsewhere
   $null = Bring $app 'to begin with'
@@ -903,81 +893,84 @@ function Try-Unloaded($way, $delay) {
   $before = Read-App $app
   $has_program = $way -in 'program', 'exchanged'
   $asked = if ($has_program) { (See-Program).asked }
+  $is_tap = $has_program -and $null -ne $delay
+  # What the try comes to is written down before anything is put back, and what comes of that is a row of its own. The row is
+  # there before a key goes out, and takes in everything as soon as it is known. Whatever ends the try, somebody who stops the
+  # script as well, the row is written with what is known by then, and with the reason when it failed.
+  $row = [ordered]@{
+    cell = $script:cell; step = 'try'; program = 'lab'; way = $way; delay = $delay; gap = $gap; at = $null; was_loaded = $null; at_once = $null; layout = $null
+    before = $before; after = $null; sources = $null; places = $null; loaded = $null; asked = $null
+  }
+  if ($is_tap) { $row.shown, $row.sent, $row.moment, $row.pressed = $null, $null, $null, $null }
+  $moment, $at, $had, $pressed, $sent = $null, $null, $null, $null, $null
   $change = Start-Change $(if ($way -like 'exchanged*') { 'exchanged' } else { 'removed' })
   try {
-    Need-Front $app 'the change'
-    [Lab.Moments]::Begin($places)
-    [Lab.Gaps]::ObserveLoaded()
-    [Lab.Product]::BeginLook()
     try {
-      $null = $sign.Set()
-      if (-not [Lab.Moments]::Any.WaitOne(15000)) { throw 'nothing changed' }
-      $moment = Read-Time ([Lab.Moments]::Seen[0])
-      if ($delay) { Pause-For $delay }
-      $at = [Math]::Round(([DateTime]::UtcNow - $moment).TotalMilliseconds)
-      $had = [Lab.Gaps]::Loaded()
-      $pressed = [DateTime]::UtcNow
-      if ($null -eq $delay) { } elseif ($has_program) { Play $steps; $sent = [Lab.Product]::Sent } else {
-        # As long as the tap takes that the others make.
-        Pause-For 60
-        if ($way -notin 'nothing', 'exchanged-keys') { Post-To $app pinyin }
-        Play $letters
+      Need-Front $app 'the change'
+      [Lab.Moments]::Begin($places)
+      [Lab.Gaps]::ObserveLoaded()
+      [Lab.Product]::BeginLook()
+      try {
+        $null = $sign.Set()
+        if (-not [Lab.Moments]::Any.WaitOne(15000)) { throw 'nothing changed' }
+        $moment = Read-Time ([Lab.Moments]::Seen[0])
+        if ($delay) { Pause-For $delay }
+        $at = [Math]::Round(([DateTime]::UtcNow - $moment).TotalMilliseconds)
+        $had = [Lab.Gaps]::Loaded()
+        $pressed = [DateTime]::UtcNow
+        if ($null -eq $delay) { } elseif ($has_program) { Play $steps } else {
+          # As long as the tap takes that the others make.
+          Pause-For 60
+          if ($way -notin 'nothing', 'exchanged-keys') { Post-To $app pinyin }
+          Play $letters
+        }
+        End-Change $change
+        Pause-For 3000
+      } catch {
+        # It failed, and what the keys came to by then can be read all the same.
+        $row.why = "$_"
+        Pause-For 3000
+      } finally {
+        $row.places, $row.loaded, $shown = [Lab.Moments]::End(), [Lab.Gaps]::LoadedMeanwhile(), @([Lab.Product]::EndLook())
+        $row.at = $at
+        if ($null -ne $had) { $row.was_loaded = $had -like '*0x08040804*' }
+        if ($is_tap) {
+          $row.shown = $shown
+          if ($moment) { $row.moment = $moment.ToString('o') }
+          # The times are those of this tap also when it broke off in the middle.
+          if ($pressed) { $row.pressed = $pressed.ToString('o'); $row.sent = $sent = [Lab.Product]::Sent }
+        }
       }
-      End-Change $change
-      Pause-For 3000
-    } finally {
-      $seen = [Lab.Moments]::End()
-      $loaded = [Lab.Gaps]::LoadedMeanwhile()
-      $shown = @([Lab.Product]::EndLook())
-    }
-    $was_there = $had -like '*0x08040804*'
-    # What the try came to is written down before anything is put back, and what comes of that is a row of its own. First goes in
-    # what is known by now, and then one by one what has to be asked for. When Windows or the program does not answer any more,
-    # the try failed, and the row has the rest and the reason.
-    $row = [ordered]@{
-      cell = $script:cell; step = 'try'; program = 'lab'; way = $way; delay = $delay; gap = $gap; at = $at; was_loaded = $was_there; at_once = $null; layout = $null
-      before = $before; after = $null; sources = $null; places = $seen; loaded = $loaded; asked = $null
-    }
-    if ($has_program -and $null -ne $delay) { $row.shown, $row.sent, $row.moment, $row.pressed = $shown, $sent, $moment.ToString('o'), $pressed.ToString('o') }
-    try {
       $row.after = $after = Read-App $app
       $row.at_once = $typed = if ($null -ne $after -and $after.StartsWith($before, [StringComparison]::Ordinal)) { $after.Substring($before.Length) } else { "another text: $after" }
       $row.layout = $has = (Outside $app.top).layout
       $row.sources = $sources = Read-Sources "$Out/$way.json"
       if ($has_program) { $row.asked = $asked = (See-Program).asked - $asked }
-      if ($has_program -and $null -ne $delay) {
+      if ($row.why) { throw $row.why }
+      if ($is_tap) {
         $row.changed = Compare-Sources $without_key[$way] $sources
         foreach ($one in (Judge-Tap $moment $pressed $sent $typed ([Convert]::ToInt64($has, 16)) $shown $asked).GetEnumerator()) { $row[$one.Key] = $one.Value }
       }
-    } catch { $row.why = "$_"; throw } finally { Record $row }
-  } finally {
-    if (-not $change.HasExited) { $change.Kill() }
-    $back = Put-Back-And-Look
-  }
-  # It is not back before it types Chinese, and without that nothing more is tried.
-  Be-Sure {
-    $null = Bring $app 'with Pinyin again'
-    $row.then = See-Number $app message
-    Need ($null -ne $delay -or $row.then -eq 'pinyin') "Pinyin was put back and gives $($row.then)"
-  }
-  $then = $row.then
+    } catch { if (-not $row.why) { $row.why = "$_" }; throw } finally { Record $row }
+  } finally { $back = Put-Back-And-Look $change $app }
+  # Nobody gets here unless Pinyin typed Chinese again.
+  $then = 'pinyin'
   if ($null -eq $delay) {
     Need (-not $has_program -or $asked -eq 0) "nobody pressed anything, and the program asked for a layout $asked times"
+    Record @{ cell = $script:cell; step = 'without a key'; what = $way; places = $row.places; loaded = $row.loaded; asked = $asked; sources = $sources; put_back = $back; then = $then }
     $without_key[$way] = $sources
-    Record @{ cell = $script:cell; step = 'without a key'; what = $way; places = $seen; loaded = $loaded; asked = $asked; sources = $sources; put_back = $back; then = $then }
     return "$($sources.Count) values about the input sources without a key, $($back.Count) once Pinyin is back; then $then"
   }
-  $row.step, $row.put_back = 'result', $back
-  $row.typed = "after $at ms, $(if ($was_there) { 'still loaded' } else { 'unloaded' }): '$typed' ($has), then $then"
+  $row.step, $row.put_back, $row.then = 'result', $back, $then
+  $row.typed = "after $at ms, $(if ($row.was_loaded) { 'still loaded' } else { 'unloaded' }): '$typed' ($has), then $then"
   if ($has_program) {
     # When the keys really went out, and not when they should have.
     $late = ($pressed - $moment).TotalMilliseconds + $sent[0] - $delay
     $is_on_time = $late -ge -1 -and $late -lt 30 -and [Math]::Abs($sent[2] - $sent[1] - $gap) -lt 10
-    $is_same = $is_on_time -and -not $row.changed -and $then -eq 'pinyin'
+    $is_same = $is_on_time -and -not $row.changed
     $row.right, $row.unclear = ($row.right -and $is_same), ($row.unclear -and $is_same)
     $row.typed += "; $(if ($row.right) { 'right' } elseif ($row.unclear) { 'letters were lost, so nobody can tell' } else { 'WRONG' })"
   }
-  if ($then -ne 'pinyin') { See-Broken $app $row }
   Keep-Row $row
   $row.typed
 }
@@ -1000,13 +993,15 @@ function Measure-Unloaded {
       # Nothing to compare the others with.
       if (-not $without_key[$way]) { $script:is_broken = $true }
     }
-    # Once it is broken whatever follows would say nothing about its own time. A try that nobody can judge is made again after
-    # the others, with the same delay, but no more than fifteen are made.
+    # Once it is broken whatever follows would say nothing about its own time. After a try that was not measured, whatever the
+    # reason, nothing is changed or pressed any more either. A try that nobody can judge is made again after the others, with the
+    # same delay, but no more than fifteen are made.
     $delays = [Collections.Generic.List[int]] $(if ($way -eq 'late') { @(3000) * 12 } else { @(0, 60, 90, 120, 150, 200) * 2 })
     for ($round = 1; $round -le $delays.Count -and -not $script:is_broken; $round++) {
-      $script:way, $had = $way, $script:rows.Count
+      $script:way, $lost = $way, $script:failed
       Measure-It "$way, $round" { Try-Unloaded $way $delays[$round - 1] }
-      if ($script:rows.Count -gt $had -and $script:rows[-1].unclear -and $delays.Count -lt 15) { $delays.Add($delays[$round - 1]) }
+      if ($script:failed -ne $lost) { break }
+      if ($script:rows[-1].unclear -and $delays.Count -lt 15) { $delays.Add($delays[$round - 1]) }
     }
     Measure-It 'twelve that can be judged' { $told = @($script:rows | Where-Object { -not $_.unclear }).Count; Need ($told -eq 12) "there are $told of them after $($script:rows.Count) tries"; "after $($script:rows.Count) tries" }
     if ($has_program) { Measure-It 'the program ends' { Stop-Product } }
