@@ -705,17 +705,24 @@ function Put-Back {
     '$tips = ($list | Where-Object LanguageTag -like ''zh-Hans*'').InputMethodTips; $tips.Clear(); $tips.Add(''' + $tips.pinyin + '''); Set-WinUserLanguageList $list -Force; ''done''')
   Need ("$said" -eq 'done') "the input sources could not be put back: $said"
 }
-# The same, and it is certain. What came of it is written down in any case, and until it is as before nothing more is tried.
+# Does what has to leave the input sources as they were. Whatever ends it before it is through, also somebody who stops the
+# script, leaves a mark, and nothing takes that away again before the whole run is over: not a later look either that finds them
+# as they were, because something went wrong that nobody can name. With the mark nothing more is tried.
+function Be-Sure($work) {
+  $is_sure = $false
+  try { & $work; $is_sure = $true } finally { if (-not $is_sure) { $script:is_broken = $true } }
+}
+# Pinyin alone again, and it is certain. What came of it is written down in any case.
 function Put-Back-And-Look {
-  $script:is_broken = $true
   $row = [ordered]@{ cell = $script:cell; step = 'back'; sources = $null; other = $null; why = $null }
   try {
-    Put-Back
-    Pause-For 5000
-    $row.sources = Read-Sources "$Out/put-back.json"
-    $row.other = Compare-Sources $script:entered $row.sources
-    Need (-not $row.other) "the input sources are not as before: $($row.other -join ' / ')"
-    $script:is_broken = $false
+    Be-Sure {
+      Put-Back
+      Pause-For 5000
+      $row.sources = Read-Sources "$Out/put-back.json"
+      $row.other = Compare-Sources $script:entered $row.sources
+      Need (-not $row.other) "the input sources are not as before: $($row.other -join ' / ')"
+    }
     $row.sources
   } catch { $row.why = "$_"; throw } finally { Record $row }
 }
@@ -725,28 +732,28 @@ function Stop-When-Broken { if ($script:is_broken) { throw 'nothing more is trie
 # unloaded-nothing of gaps.ps1), until its own process was ended. In 2 of 66 times not even then, nor after the end of ctfmon,
 # but when it was taken out and put back once more. So that is done here when it is needed, and written down.
 function Undo-Change {
-  $script:is_broken = $true
-  Put-Back
-  $tries = 'nothing', 'ChsIME', 'ctfmon', 'the list, once', 'the list, twice', 'the list, three times'
-  foreach ($try in $tries) {
-    if ($try -in 'ChsIME', 'ctfmon') { Get-Process $try -ErrorAction Ignore | Stop-Process -Force; Pause-For 5000 }
-    if ($try -like 'the list*') {
-      $again = Start-Change removed
-      $null = $sign.Set()
-      End-Change $again
-      Pause-For 5000
-      Put-Back
+  Be-Sure {
+    Put-Back
+    $tries = 'nothing', 'ChsIME', 'ctfmon', 'the list, once', 'the list, twice', 'the list, three times'
+    foreach ($try in $tries) {
+      if ($try -in 'ChsIME', 'ctfmon') { Get-Process $try -ErrorAction Ignore | Stop-Process -Force; Pause-For 5000 }
+      if ($try -like 'the list*') {
+        $again = Start-Change removed
+        $null = $sign.Set()
+        End-Change $again
+        Pause-For 5000
+        Put-Back
+      }
+      for ($n = 0; $n -lt 100 -and (Ask-Program status).text -like '*(off)*'; $n++) { Pause-For 200 }
+      Need ($n -lt 100) 'the program did not notice that Pinyin is there again'
+      $null = Bring $script:elsewhere "after the change was undone; ended or done again: $try"
+      try { Begin-Chinese $script:elsewhere } catch { if ($try -eq $tries[-1] -or "$_" -notlike 'Pinyin typed English*') { throw }; continue }
+      $sources = Read-Sources "$Out/put-back.json"
+      $other = Compare-Sources $script:entered $sources
+      Need (-not $other) "Pinyin types Chinese again, but the input sources are not as before: $($other -join ' / ')"
+      Record @{ cell = $script:cell; step = 'put back'; pinyin = 'types Chinese'; had_to_end = $try; sources = $sources }
+      return
     }
-    for ($n = 0; $n -lt 100 -and (Ask-Program status).text -like '*(off)*'; $n++) { Pause-For 200 }
-    Need ($n -lt 100) 'the program did not notice that Pinyin is there again'
-    $null = Bring $script:elsewhere "after the change was undone; ended or done again: $try"
-    try { Begin-Chinese $script:elsewhere } catch { if ($try -eq $tries[-1] -or "$_" -notlike 'Pinyin typed English*') { throw }; continue }
-    $sources = Read-Sources "$Out/put-back.json"
-    $other = Compare-Sources $script:entered $sources
-    Need (-not $other) "Pinyin types Chinese again, but the input sources are not as before: $($other -join ' / ')"
-    Record @{ cell = $script:cell; step = 'put back'; pinyin = 'types Chinese'; had_to_end = $try; sources = $sources }
-    $script:is_broken = $false
-    return
   }
 }
 # What of the machine a key must not change.
@@ -830,8 +837,17 @@ function Try-Changing($what, $delay) {
       return "the program knew it after $noticed ms, and then the key does nothing: $($line -replace '^\S+ ')"
     }
     $typed = Type-Keys $app @() $before { $args[0] -cin $types_as.us, $types_as.pinyin }
-    Need-Front $app 'after the change'
-    $asked = (See-Program).asked - $asked
+    try {
+      Need-Front $app 'after the change'
+      $asked = (See-Program).asked - $asked
+    } catch {
+      # The try failed, and what is known of it by now is written down all the same.
+      Record ([ordered]@{
+        cell = $script:cell; step = 'try'; way = "$what, right, $delay"; typed = $typed; layout = '0x{0:x8}' -f [Lab.Native]::LayoutOf($app.top); settled = $settled; places = $seen; sources = $sources
+        shown = $shown; sent = $sent; moment = $moment.ToString('o'); pressed = $pressed.ToString('o'); why = "$_"
+      })
+      throw
+    }
     $changed = Compare-Sources $without_key[$what] $sources
     $row = [ordered]@{ cell = $script:cell; step = 'result'; program = $app.name; way = "$what, right, $delay"; from = 'us'; typed = $typed; settled = $settled; places = $seen; changed = $changed }
     $row += Judge-Tap $moment $pressed $sent $typed ([Lab.Native]::LayoutOf($app.top)) $shown $asked
@@ -1480,16 +1496,18 @@ function Measure-Product {
           Need ($said.code -eq 0 -and $now -like '*several input methods*') "the command current ends with $($said.code) and says $now"
           Need ("$now $icon" -notlike "*$($names_of.pinyin)*") "it is still called $now, $icon"
           "noticed $took ms after it was added, without a key and in the same window: $why; the key does nothing; current: $now; icon: $(In-One-Line $icon)"
-        } finally { $script:is_broken = $true; Put-Back }
+        } finally { Be-Sure { Put-Back } }
       }
       Measure-It 'one of them again' {
-        $took = (Wait-Ambiguous $false)[0]
-        $other = Compare-Sources $script:entered (Read-Sources "$Out/put-back.json")
-        Need (-not $other) "the input sources are not as before: $($other -join ' / ')"
-        $script:is_broken = $false
-        Tap-Once left
-        Tap-Once right
-        "noticed $took ms later; both keys switch"
+        Stop-When-Broken
+        Be-Sure {
+          $took = (Wait-Ambiguous $false)[0]
+          $other = Compare-Sources $script:entered (Read-Sources "$Out/put-back.json")
+          Need (-not $other) "the input sources are not as before: $($other -join ' / ')"
+          Tap-Once left
+          Tap-Once right
+          "noticed $took ms later; both keys switch"
+        }
       }
       # What cannot be undone is the last thing that is tried.
       Stop-When-Broken

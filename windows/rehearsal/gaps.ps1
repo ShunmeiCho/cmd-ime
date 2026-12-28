@@ -930,38 +930,44 @@ function Try-Unloaded($way, $delay) {
       $loaded = [Lab.Gaps]::LoadedMeanwhile()
       $shown = @([Lab.Product]::EndLook())
     }
-    $sources = Read-Sources "$Out/$way.json"
-    $after = Read-App $app
-    $typed = if ($null -ne $after -and $after.StartsWith($before, [StringComparison]::Ordinal)) { $after.Substring($before.Length) } else { "another text: $after" }
-    $has = (Outside $app.top).layout
-    if ($has_program) { $asked = (See-Program).asked - $asked }
     $was_there = $had -like '*0x08040804*'
+    # What the try came to is written down before anything is put back, and what comes of that is a row of its own. First goes in
+    # what is known by now, and then one by one what has to be asked for. When Windows or the program does not answer any more,
+    # the try failed, and the row has the rest and the reason.
     $row = [ordered]@{
-      cell = $script:cell; step = 'try'; program = 'lab'; way = $way; delay = $delay; gap = $gap; at = $at; was_loaded = $was_there; at_once = $typed; layout = $has
-      before = $before; after = $after; sources = $sources; places = $seen; loaded = $loaded; asked = $asked
+      cell = $script:cell; step = 'try'; program = 'lab'; way = $way; delay = $delay; gap = $gap; at = $at; was_loaded = $was_there; at_once = $null; layout = $null
+      before = $before; after = $null; sources = $null; places = $seen; loaded = $loaded; asked = $null
     }
-    if ($has_program -and $null -ne $delay) {
-      $row.changed = Compare-Sources $without_key[$way] $sources
-      foreach ($one in (Judge-Tap $moment $pressed $sent $typed ([Convert]::ToInt64($has, 16)) $shown $asked).GetEnumerator()) { $row[$one.Key] = $one.Value }
-    }
-    # What the try came to is written down before anything is put back, and what comes of that is a row of its own.
-    Record $row
+    if ($has_program -and $null -ne $delay) { $row.shown, $row.sent, $row.moment, $row.pressed = $shown, $sent, $moment.ToString('o'), $pressed.ToString('o') }
+    try {
+      $row.after = $after = Read-App $app
+      $row.at_once = $typed = if ($null -ne $after -and $after.StartsWith($before, [StringComparison]::Ordinal)) { $after.Substring($before.Length) } else { "another text: $after" }
+      $row.layout = $has = (Outside $app.top).layout
+      $row.sources = $sources = Read-Sources "$Out/$way.json"
+      if ($has_program) { $row.asked = $asked = (See-Program).asked - $asked }
+      if ($has_program -and $null -ne $delay) {
+        $row.changed = Compare-Sources $without_key[$way] $sources
+        foreach ($one in (Judge-Tap $moment $pressed $sent $typed ([Convert]::ToInt64($has, 16)) $shown $asked).GetEnumerator()) { $row[$one.Key] = $one.Value }
+      }
+    } catch { $row.why = "$_"; throw } finally { Record $row }
   } finally {
     if (-not $change.HasExited) { $change.Kill() }
     $back = Put-Back-And-Look
   }
-  if ($null -eq $delay) {
-    $without_key[$way] = $sources
+  # It is not back before it types Chinese, and without that nothing more is tried.
+  Be-Sure {
     $null = Bring $app 'with Pinyin again'
-    $then = See-Number $app message
-    Need ($then -eq 'pinyin') "Pinyin was put back and gives $then"
+    $row.then = See-Number $app message
+    Need ($null -ne $delay -or $row.then -eq 'pinyin') "Pinyin was put back and gives $($row.then)"
+  }
+  $then = $row.then
+  if ($null -eq $delay) {
     Need (-not $has_program -or $asked -eq 0) "nobody pressed anything, and the program asked for a layout $asked times"
+    $without_key[$way] = $sources
     Record @{ cell = $script:cell; step = 'without a key'; what = $way; places = $seen; loaded = $loaded; asked = $asked; sources = $sources; put_back = $back; then = $then }
     return "$($sources.Count) values about the input sources without a key, $($back.Count) once Pinyin is back; then $then"
   }
-  $null = Bring $app 'with Pinyin again'
-  $then = See-Number $app message
-  $row.step, $row.then, $row.put_back = 'result', $then, $back
+  $row.step, $row.put_back = 'result', $back
   $row.typed = "after $at ms, $(if ($was_there) { 'still loaded' } else { 'unloaded' }): '$typed' ($has), then $then"
   if ($has_program) {
     # When the keys really went out, and not when they should have.
@@ -1079,12 +1085,13 @@ function Try-Swallowed($what, $number) {
   } finally { [Lab.Unseen]::Move($false) }
   $typed = Type-Keys $app @() $before { $args[0] -cin $types_as.us, $types_as.pinyin }
   $has = '0x{0:x8}' -f [Lab.Native]::LayoutOf($app.top)
-  $sees = if ($has_program) { See-Program }
   $row = [ordered]@{
     cell = $script:cell; step = 'result'; program = 'lab'; way = $script:way; typed = $typed; layout = $has; switched = $typed -ceq $types_as.pinyin
     hooked = [Lab.Kept]::Hooked; swallowed = [Lab.Kept]::Swallowed; raw = [Lab.Kept]::Raw; raw_others = [Lab.Kept]::RawOthers; held_for = $hold
     moved = $(if ($moves) { [Lab.Unseen]::Moved } else { 0 }); steps = $steps.Count; sent = [Lab.Product]::Sent
   }
+  # What is known by now is written down also when the program does not answer any more. Then it is no result.
+  $sees = if ($has_program) { try { See-Program } catch { $row.step, $row.why = 'try', "$_"; Record $row; throw } }
   if ($has_program) { $row += [ordered]@{ program_saw = $sees.keys - $saw.keys; looked = $sees.looks - $saw.looks; found = $sees.found - $saw.found; looks = $sees.looks; asked = $sees.asked - $saw.asked } }
   Keep-Row $row
   Need ($typed -cin $(if ($wanted) { $types_as[$wanted] } else { $types_as.us, $types_as.pinyin })) "it typed '$typed' ($has), found $($row.found)"
