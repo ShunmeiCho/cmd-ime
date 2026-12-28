@@ -718,8 +718,10 @@ function Stop-Change($run) { if ($run -and -not $run.HasExited) { $run.Kill(); $
 # Pinyin alone again, and it is certain: the list is as it was, and in this window Pinyin types Chinese. All of that is one thing
 # that has to be done however a try ended. What came of it is written down in any case. Without a window nothing is typed; that is
 # for the end of a run in which something of this went wrong already.
+$stopped = 'stopped before it was through'
 function Put-Back-And-Look($change, $app) {
   $row = [ordered]@{ cell = $script:cell; step = 'back'; sources = $null; other = $null; then = $null; why = $null }
+  $is_through = $false
   try {
     Be-Sure {
       Stop-Change $change
@@ -735,39 +737,66 @@ function Put-Back-And-Look($change, $app) {
         Need ($row.then -eq 'pinyin') "Pinyin was put back and gives $($row.then)"
       }
     }
+    $is_through = $true
     $row.sources
-  } catch { $row.why = "$_"; throw } finally { Record $row }
+  } catch { $row.why = "$_"; throw } finally {
+    if (-not $is_through -and -not $row.why) { $row.why = $stopped }
+    Record $row
+  }
 }
 function Stop-When-Broken { if ($script:is_broken) { throw 'nothing more is tried, because the input sources are not known to be as before' } }
 # The program knows it, and Pinyin types Chinese again. Often it does not by itself: taken out of the list and put back it gave
 # nothing but letters in every window, each key late by five seconds, on three machines of three without the program (part
 # unloaded-nothing of gaps.ps1), until its own process was ended. In 2 of 66 times not even then, nor after the end of ctfmon,
-# but when it was taken out and put back once more. So that is done here when it is needed, and written down.
+# but when it was taken out and put back once more. So that is done here when it is needed, and written down. Nothing that is
+# asked or changed on the way keeps anybody from looking what Pinyin types and from comparing the list: what went wrong there is
+# the reason that is given afterwards, and then there is no further change.
 function Undo-Change($change) {
-  Be-Sure {
-    Stop-Change $change
-    Put-Back
-    $tries = 'nothing', 'ChsIME', 'ctfmon', 'the list, once', 'the list, twice', 'the list, three times'
-    foreach ($try in $tries) {
-      if ($try -in 'ChsIME', 'ctfmon') { Get-Process $try -ErrorAction Ignore | Stop-Process -Force; Pause-For 5000 }
-      if ($try -like 'the list*') {
-        $again = Start-Change removed
-        $null = $sign.Set()
-        End-Change $again
-        Pause-For 5000
-        Put-Back
+  $row = [ordered]@{ cell = $script:cell; step = 'put back'; pinyin = $null; had_to_end = $null; known_after = $null; sources = $null; other = $null; why = $null }
+  $is_through = $false
+  try {
+    Be-Sure {
+      Stop-Change $change
+      Put-Back
+      $tries = 'nothing', 'ChsIME', 'ctfmon', 'the list, once', 'the list, twice', 'the list, three times'
+      foreach ($try in $tries) {
+        $row.had_to_end, $why = $try, $null
+        if ($try -in 'ChsIME', 'ctfmon') { Get-Process $try -ErrorAction Ignore | Stop-Process -Force; Pause-For 5000 }
+        if ($try -like 'the list*') {
+          $again = $null
+          try { $again = Start-Change removed; $null = $sign.Set(); End-Change $again } catch { $why = "$_" } finally { Stop-Change $again }
+          Pause-For 5000
+          Put-Back
+        }
+        $known = Wait-Known
+        $row.known_after = $known.took
+        if (-not $why) { $why = $known.why }
+        $null = Bring $script:elsewhere "after the change was undone; ended or done again: $try"
+        $row.pinyin = try { Begin-Chinese $script:elsewhere; 'types Chinese' } catch { "$_" }
+        $row.sources = Read-Sources "$Out/put-back.json"
+        $row.other = Compare-Sources $script:entered $row.sources
+        Need (-not $row.other) "the input sources are not as before: $($row.other -join ' / '); Pinyin: $($row.pinyin)"
+        Need (-not $why) "$why; Pinyin: $($row.pinyin)"
+        if ($row.pinyin -eq 'types Chinese') { return }
+        Need ($try -ne $tries[-1] -and $row.pinyin -like 'Pinyin typed English*') $row.pinyin
       }
-      for ($n = 0; $n -lt 100 -and (Ask-Program status).text -like '*(off)*'; $n++) { Pause-For 200 }
-      Need ($n -lt 100) 'the program did not notice that Pinyin is there again'
-      $null = Bring $script:elsewhere "after the change was undone; ended or done again: $try"
-      try { Begin-Chinese $script:elsewhere } catch { if ($try -eq $tries[-1] -or "$_" -notlike 'Pinyin typed English*') { throw }; continue }
-      $sources = Read-Sources "$Out/put-back.json"
-      $other = Compare-Sources $script:entered $sources
-      Need (-not $other) "Pinyin types Chinese again, but the input sources are not as before: $($other -join ' / ')"
-      Record @{ cell = $script:cell; step = 'put back'; pinyin = 'types Chinese'; had_to_end = $try; sources = $sources }
-      return
     }
+    $is_through = $true
+  } catch { $row.why = "$_"; throw } finally {
+    if (-not $is_through -and -not $row.why) { $row.why = $stopped }
+    Record $row
   }
+}
+# How long the program takes to know that Pinyin is there again. When it does not get to know it, gives no answer or one that
+# does not say so, that is handed back as a reason and not thrown.
+function Wait-Known {
+  $since = [Diagnostics.Stopwatch]::StartNew()
+  for ($n = 0; $n -lt 100; $n++) {
+    $said = try { Ask-Program status } catch { [pscustomobject]@{ code = $null; text = "$_" } }
+    if ($said.code -eq 0 -and $said.text -like '*right Ctrl: *' -and $said.text -notlike '*(off)*') { return [pscustomobject]@{ took = $since.ElapsedMilliseconds; why = $null } }
+    Pause-For 200
+  }
+  [pscustomobject]@{ took = $null; why = "the program does not say that Pinyin is there again; it says: $(In-One-Line $said.text)" }
 }
 # What of the machine a key must not change.
 function Read-Sources($file) { $it = Take-Snapshot $file; @($it.enabled) + $it.default }
@@ -867,7 +896,10 @@ function Try-Changing($what, $delay) {
         Need ($asked -eq 0) "nobody pressed anything, and the program asked for a layout $asked times"
         $row.step, $row.what, $row.line = 'without a key', $what, $line
       }
-    } catch { if (-not $row.why) { $row.why = "$_" }; throw } finally { if ($row.step -eq 'result') { Keep-Row $row } else { Record $row } }
+    } catch { if (-not $row.why) { $row.why = "$_" }; throw } finally {
+      if ($row.step -eq 'try' -and -not $row.why) { $row.why = $stopped }
+      if ($row.step -eq 'result') { Keep-Row $row } else { Record $row }
+    }
     if (-not $is_tap) {
       Tap-In-Vain right
       # Now it is something to compare the others with.
@@ -1502,6 +1534,8 @@ function Measure-Product {
     }
     # The list of input sources belongs to the person, so only a machine that is thrown away afterwards has it changed.
     if ($env:GITHUB_ACTIONS) {
+      # A try that was not measured, whatever the reason, is the last one that changes the list. That holds from the first one on.
+      $lost = $script:failed
       Measure-It 'two input methods with one layout' {
         try {
           Tap-Once left
@@ -1514,25 +1548,18 @@ function Measure-Product {
           Need ($said.code -eq 0 -and $now -like '*several input methods*') "the command current ends with $($said.code) and says $now"
           Need ("$now $icon" -notlike "*$($names_of.pinyin)*") "it is still called $now, $icon"
           "noticed $took ms after it was added, without a key and in the same window: $why; the key does nothing; current: $now; icon: $(In-One-Line $icon)"
-        } finally { Be-Sure { Put-Back } }
+        } finally { Undo-Change }
       }
       Measure-It 'one of them again' {
         Stop-When-Broken
-        Be-Sure {
-          $took = (Wait-Ambiguous $false)[0]
-          $other = Compare-Sources $script:entered (Read-Sources "$Out/put-back.json")
-          Need (-not $other) "the input sources are not as before: $($other -join ' / ')"
-          Tap-Once left
-          Tap-Once right
-          "noticed $took ms later; both keys switch"
-        }
+        Tap-Once left
+        Tap-Once right
+        'both keys switch'
       }
-      # What cannot be undone is the last thing that is tried. A try that was not measured, whatever the reason, is the last one
-      # that changes the list: without the first of a kind the others have nothing they could be compared with. What has nothing
-      # to do with the list is tried all the same.
+      # What cannot be undone is the last thing that is tried. Without the first of a kind the others have nothing they could be
+      # compared with. What has nothing to do with the list is tried all the same.
       Stop-When-Broken
-      $lost = $script:failed
-      :changing foreach ($what in 'added', 'removed') {
+      :changing foreach ($what in $(if ($script:failed -eq $lost) { 'added', 'removed' })) {
         Measure-It "$what, no key" { Try-Changing $what }
         Stop-When-Broken
         if ($script:failed -ne $lost) { break changing }

@@ -901,8 +901,11 @@ function Try-Unloaded($way, $delay) {
     cell = $script:cell; step = 'try'; program = 'lab'; way = $way; delay = $delay; gap = $gap; at = $null; was_loaded = $null; at_once = $null; layout = $null
     before = $before; after = $null; sources = $null; places = $null; loaded = $null; asked = $null
   }
-  if ($is_tap) { $row.shown, $row.sent, $row.moment, $row.pressed = $null, $null, $null, $null }
+  $has_keys, $is_through = ($null -ne $delay), $false
+  if ($has_keys) { $row.shown, $row.sent, $row.moment, $row.pressed = $null, $null, $null, $null }
   $moment, $at, $had, $pressed, $sent = $null, $null, $null, $null, $null
+  # None of the try before, should this one end before its keys.
+  [Lab.Product]::Sent = [double[]] @()
   $change = Start-Change $(if ($way -like 'exchanged*') { 'exchanged' } else { 'removed' })
   try {
     try {
@@ -934,10 +937,10 @@ function Try-Unloaded($way, $delay) {
         $row.places, $row.loaded, $shown = [Lab.Moments]::End(), [Lab.Gaps]::LoadedMeanwhile(), @([Lab.Product]::EndLook())
         $row.at = $at
         if ($null -ne $had) { $row.was_loaded = $had -like '*0x08040804*' }
-        if ($is_tap) {
+        if ($has_keys) {
           $row.shown = $shown
           if ($moment) { $row.moment = $moment.ToString('o') }
-          # The times are those of this tap also when it broke off in the middle.
+          # The times are those of these very keys also when they broke off in the middle.
           if ($pressed) { $row.pressed = $pressed.ToString('o'); $row.sent = $sent = [Lab.Product]::Sent }
         }
       }
@@ -951,7 +954,11 @@ function Try-Unloaded($way, $delay) {
         $row.changed = Compare-Sources $without_key[$way] $sources
         foreach ($one in (Judge-Tap $moment $pressed $sent $typed ([Convert]::ToInt64($has, 16)) $shown $asked).GetEnumerator()) { $row[$one.Key] = $one.Value }
       }
-    } catch { if (-not $row.why) { $row.why = "$_" }; throw } finally { Record $row }
+      $is_through = $true
+    } catch { if (-not $row.why) { $row.why = "$_" }; throw } finally {
+      if (-not $is_through -and -not $row.why) { $row.why = $stopped }
+      Record $row
+    }
   } finally { $back = Put-Back-And-Look $change $app }
   # Nobody gets here unless Pinyin typed Chinese again.
   $then = 'pinyin'
