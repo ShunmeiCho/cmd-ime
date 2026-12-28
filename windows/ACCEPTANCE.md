@@ -224,6 +224,8 @@ The scripts were changed once more after that, in `ebbb02f` and `414fb7b`; the p
 - Run 52302223354, on three machines: none of 90 switched for a kept letter with the mouse still, 195 of 195 taps switched, and 36 of 36 exchanges were right.
 - Run 52302227265, the twelve machines where Pinyin is taken out of the list once more: all twelve stopped and **failed** for the same reason as above, nine without the program and three with it, at the first to the sixth change. The list was as before on each of them, and nothing was changed or tried after the stop. The three machines with the exchange in one step had 36 of 36 right.
 
+That Pinyin types letters although the list is as before is the only failure of the putting back that came up on Windows. The others were played on Linux only, with stand-ins for Windows: a list that does not come back, a program that gives no answer or an error when it is asked, a second removal of Pinyin that breaks off, and a first change of the list that is not measured.
+
 ## The decision about the scope, word for word
 
 | 号 | 功能 | 在哪些宿主上验 | 应当看到什么 |
