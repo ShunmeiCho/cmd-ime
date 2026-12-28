@@ -28,6 +28,9 @@ param(
   [int] $Rounds = 5
 )
 $ErrorActionPreference = 'Stop'
+# It sends keys without looking for a person, and some parts change the list of input sources. So it starts only on a machine
+# that GitHub hosts and throws away afterwards, not on a computer of somebody and not on one that somebody lends to GitHub.
+if ($env:GITHUB_ACTIONS -ne 'true' -or $env:RUNNER_ENVIRONMENT -ne 'github-hosted') { throw 'this starts only on a machine that GitHub hosts; nothing was done' }
 $null = New-Item -ItemType Directory -Force $Out
 $journal = "$Out/$Part.jsonl"
 $script:failed = 0

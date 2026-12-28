@@ -6,7 +6,7 @@ What the program must do is taken from the decision about its scope, which stand
 
 ## Before starting
 
-- Everything below is done by hand. The scripts in `windows/rehearsal` are for the cloud desktop and must not be run on a real machine. They send keys without looking for a person, some of them change the list of input sources, and after a trial that had to stop Pinyin can go on typing letters although the list is as before. That holds until there is a way to bring Pinyin back without ending its process, and until it has been agreed on. The scripts do not refuse to start there by themselves.
+- Everything below is done by hand. The scripts in `windows/rehearsal` are for the cloud desktop and must not be run on a real machine. They send keys without looking for a person, some of them change the list of input sources, and after a trial that had to stop Pinyin can go on typing letters although the list is as before. That holds until there is a way to bring Pinyin back without ending its process, and until it has been agreed on. The script that starts all of them stops at once anywhere but on a machine that GitHub hosts.
 - Note the edition and build of Windows, whether every window keeps its own input method, and the keyboard: it needs a right Ctrl key.
 - The US keyboard and Microsoft Pinyin are enabled, Pinyin begins in Chinese (the default mode in its own settings, as shipped), and no other input source has the layout number of either. The settings file is the one the program writes by itself: left Ctrl for the US keyboard, right Ctrl for Pinyin.
 - The program runs without elevated rights, and so does every program typed into.
