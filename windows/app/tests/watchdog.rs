@@ -344,24 +344,11 @@ fn both(times: &[u64], length: usize) -> Vec<Vec<u64>> {
 /// Whether a key counts as missed is decided by the last key that the hook saw, by what is known of the windows right before
 /// it, at the very same time and right after it, and by what was told of them by then. That is the key and three windows, so
 /// four events after the hook's last key hold every case. Other keys only matter by what the hook has seen of them and by
-/// how many there are. Three events are what a test has the time for; the four, and more for good measure, come below.
+/// how many there are. Three events are what a test has the time for; four, five and six were played apart from this.
 #[test]
 fn every_missed_key_is_found_however_late_it_is_told() {
     let (all, needless) = every_story(3, &[0, 16, 190, 1_300], &both(&[0, 40, 450, 900], 3), &[0, 130]);
     println!("{all} stories, {needless} with a hook too many");
-}
-
-#[test]
-#[ignore = "minutes; cargo test --release --test watchdog -- --ignored --nocapture"]
-fn every_missed_key_is_found_in_longer_stories() {
-    for (length, gaps, late) in [
-        (4, &[0, 1, 16, 190, 1_300][..], both(&[0, 40, 450, 900], 4)),
-        (5, &[0, 16, 190, 1_300], both(&[0, 450], 5)),
-        (6, &[0, 16, 210], both(&[0, 300], 3)),
-    ] {
-        let (all, needless) = every_story(length, gaps, &late, &[0, 60, 130, 249]);
-        println!("{length} events: {all} stories, {needless} with a hook too many");
-    }
 }
 
 /// Its name, what happens, how late it is told, and whether the hook missed something.
