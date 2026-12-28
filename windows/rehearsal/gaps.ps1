@@ -450,7 +450,7 @@ function Learn-Tips {
 
 # Puts both into the list of the languages, in this order.
 function Set-Tips($order) {
-  Need $script:is_owed 'the input sources are changed only inside With-Change'
+  Need ($script:is_owed -and -not $script:is_broken) 'the input sources are changed only inside With-Change'
   $change = '$list = Get-WinUserLanguageList; $tips = ($list | Where-Object LanguageTag -like ''zh-Hans*'').InputMethodTips; $tips.Clear(); ' +
     (($order | ForEach-Object { '$tips.Add(''' + $tips[$_] + '''); ' }) -join '') +
     'Set-WinUserLanguageList $list -Force; (Get-WinUserLanguageList | Where-Object LanguageTag -like ''zh-Hans*'').InputMethodTips -join '' '''

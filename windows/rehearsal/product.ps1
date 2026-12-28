@@ -307,7 +307,10 @@ function Need-Front($app, $step) {
   if ($app.mark -and -not [Lab.Native]::TitleOf($app.top).Contains($app.mark)) { throw "it shows another document ($step)" }
   $script:target = $app.top, $focus, $app.mark
 }
+# Every key of the parts that change the list goes through here. After the mark only those do that Restore-Entry sends, whoever
+# asks and whatever is set: this looks at who calls.
 function Play($steps, $target = $script:target) {
+  if ($script:is_broken -and 'Restore-Entry' -notin (Get-PSCallStack).FunctionName) { Stop-When-Broken }
   [Lab.Product]::Play([double[]] ($steps | ForEach-Object { $_[0] }), [int[]] ($steps | ForEach-Object { $_[1][0] }),
     [int[]] ($steps | ForEach-Object { $_[1][1] }), [uint32[]] ($steps | ForEach-Object { $_[1][2] }), $target[0], $target[1], $target[2])
 }
@@ -585,6 +588,7 @@ function Press-Letters($count) {
 # callbacks are quick again: a hook that sees nothing even now has been removed, and what the program does about that is its
 # own doing from there on. The documentation does not say when Windows does it, so either end is a finding.
 function Send-Letters($count, $every) {
+  Stop-When-Broken
   $before = Keys-Seen
   [Lab.Product]::Play([double[]] @(0..(2 * $count - 1) | ForEach-Object { $_ * $every }), [int[]] @(0x58) * (2 * $count), [int[]] @(0x2d) * (2 * $count), [uint32[]] @(0, 2) * $count, $script:target[0], $script:target[1], $script:target[2])
   $took = [Lab.Product]::Took
@@ -686,7 +690,7 @@ $changes = @{
 $places = 'Control Panel\International\User Profile', 'Keyboard Layout\Preload', 'Software\Microsoft\CTF'
 $sign = [Threading.EventWaitHandle]::new($false, 'AutoReset', 'cmdime-change')
 function Start-Change($what) {
-  Need $script:is_owed 'the input sources are changed only inside With-Change'
+  Need ($script:is_owed -and -not $script:is_broken) 'the input sources are changed only inside With-Change'
   $null = $sign.Reset()
   $start = [Diagnostics.ProcessStartInfo]::new('powershell.exe')
   '-NoProfile', '-Command', ('$WarningPreference = ''SilentlyContinue''; $sign = [Threading.EventWaitHandle]::OpenExisting(''cmdime-change''); $list = Get-WinUserLanguageList; ' + $changes[$what] +
@@ -712,19 +716,18 @@ function Put-Back {
 # A change that did not come to its end is over before anything is put back. It could write its list once more after that.
 function Stop-Change { if ($script:changing -and -not $script:changing.HasExited) { $script:changing.Kill(); $script:changing.WaitForExit() } }
 # What has to be done whole. Somebody who stops the script in the middle of it stops it once, so it is done again then, from its
-# beginning to its end, before anything else ends. What failed by itself is not done again.
+# beginning to its end, before anything else ends. What failed by itself is not done again, and nothing is once the mark is set.
 function Do-Whole($work) {
   $is_over = $false
-  try { & $work; $is_over = $true } catch { $is_over = $true; throw } finally { if (-not $is_over) { $null = & $work } }
+  try { & $work; $is_over = $true } catch { $is_over = $true; throw } finally { if (-not $is_over -and -not $script:is_broken) { $null = & $work } }
 }
-# For the end of a run, without a key: the list as it was. It is put back only where it is not so, or where that cannot be seen.
-# Where every try had put it back and it is not so all the same, something else changed it, and that is a failure although it is
-# as before now.
+# For the end of a run, without a key: the list as it was. It is put back only where it is seen not to be so. Where that cannot
+# be seen it is a failure, and nothing is written. Where every try had put it back and it is not so all the same, something else
+# changed it, and that is a failure although it is as before now.
 function See-As-Before($file) {
-  $other = try { Compare-Sources $script:entered (Read-Sources $file) } catch { "$_" }
+  $was_known, $is_same = $script:is_broken, $false
+  try { $other = Compare-Sources $script:entered (Read-Sources $file); $is_same = -not $other } finally { if (-not $is_same) { $script:is_broken = $true } }
   if ($other) {
-    $was_known = $script:is_broken
-    $script:is_broken = $true
     Put-Back
     Pause-For 5000
     $still = Compare-Sources $script:entered (Read-Sources $file)
@@ -760,13 +763,15 @@ function With-Change($change_work, $change_tries = @('nothing'), $change_asks = 
         $change_row.known_after = $change_known.took
         Need (-not $change_known.why) "$($change_known.why); Pinyin: $($change_row.pinyin)"
       }
-      $script:put_back, $script:is_owed, $change_over = $change_row.sources, $false, $true
+      $script:put_back, $change_over = $change_row.sources, $true
     } catch { $change_row.why = "$_"; throw } finally {
       if (-not $change_over) {
         $script:is_broken = $true
         if (-not $change_row.why) { $change_row.why = $stopped }
       }
-      Record $change_row
+      $script:is_owed, $change_told = $false, $false
+      # Somebody who stops the script while the row is written does not take it away.
+      try { Record $change_row; $change_told = $true } finally { if (-not $change_told -and (Get-Content $journal -Tail 1) -notlike '*"step":"put back"*') { Record $change_row } }
     }
   }
 }
@@ -854,6 +859,7 @@ function Try-Changing($what, $delay) {
   $app = $script:elsewhere
   $is_tap = $null -ne $delay
   $moment, $pressed, $sent, $line, $final = $null, $null, $null, $null, $null
+  [Lab.Product]::Sent = [double[]] @()
   With-Change {
     $change = Start-Change $what
     Begin-With $app us
@@ -1612,12 +1618,7 @@ function Measure-Product {
           if ($script:failed -ne $lost) { break changing }
         }
       }
-      Measure-It 'the input sources after all that' {
-        $other = Compare-Sources $script:entered (Read-Sources "$Out/put-back.json")
-        if ($other) { $script:is_broken = $true }
-        Need (-not $other) ($other -join ' / ')
-        'the same as before'
-      }
+      Measure-It 'the input sources after all that' { See-As-Before "$Out/put-back.json" }
       Stop-When-Broken
     } else { 'what changes the list of input sources                NOT TRIED: this is no cloud desktop' }
     Measure-It 'sixteen callers that say nothing' { Try-Silent }
