@@ -6,6 +6,8 @@
 
 /// For so long the hook may see nothing although a key came.
 const PATIENCE: u64 = 1_000;
+/// And for so long after the key itself, however late somebody told of it. With the time to the next look that is two seconds.
+const AT_THE_LATEST: u64 = 1_750;
 /// So far apart the two may have the same key. A hook that missed only this much is found at the next key, and until
 /// that comes there is nothing to switch.
 const SAME: u64 = 200;
@@ -77,7 +79,7 @@ impl Watchdog {
         self.keys.retain_mut(|key| {
             let age = now - *key.looked_at.get_or_insert(now);
             let is_hidden = is_hidden(&self.fronts, key.at);
-            is_dead |= !is_hidden && age >= PATIENCE;
+            is_dead |= !is_hidden && (age >= PATIENCE || now.saturating_sub(key.at) >= AT_THE_LATEST);
             !is_hidden || age < LATE
         });
         if is_dead {

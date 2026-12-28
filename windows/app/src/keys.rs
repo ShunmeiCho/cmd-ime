@@ -111,11 +111,8 @@ pub struct CtrlKeys {
 impl CtrlKeys {
     pub const NONE: CtrlKeys = CtrlKeys { down: [None; 2] };
 
-    /// Whether this can belong to a tap. If not, nothing that has begun can either.
-    pub fn allow(&mut self, key: Key, is_down: bool, before: Held, at: f64) -> bool {
-        // The whole microseconds that the queue had. Between two times in seconds the same pause comes out longer or shorter
-        // the later it is, and would end up on either side of a limit.
-        let at = (at * 1e6).round() as u64;
+    /// Whether this can belong to a tap. If not, nothing that has begun can either. The time is in microseconds.
+    pub fn allow(&mut self, key: Key, is_down: bool, before: Held, at: u64) -> bool {
         let since = |down: Down| at.saturating_sub(down.at);
         // One that was not repeated for longer than that is taken to have been let go where the hook does not see it. That
         // is only asked when a key comes, and at that very age it still counts as down.

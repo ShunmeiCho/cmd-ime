@@ -4,7 +4,7 @@
 use cmdime_core::gesture::{Arbiter, KeyEvent};
 use cmdime_core::model::{Config, SlotId};
 
-use crate::keys::{self, CtrlKeys};
+use crate::keys;
 use crate::plan::{self, Plan};
 use crate::queue::{Next, Queue, Seen};
 use crate::shared;
@@ -111,7 +111,6 @@ struct Request {
 #[derive(Debug)]
 pub struct Worker {
     arbiter: Arbiter,
-    ctrl_keys: CtrlKeys,
     config: Option<Config>,
     /// Why the file that is there now is not in force.
     file_problem: Option<String>,
@@ -128,7 +127,6 @@ impl Default for Worker {
     fn default() -> Self {
         Worker {
             arbiter: Arbiter::default(),
-            ctrl_keys: CtrlKeys::default(),
             config: None,
             file_problem: None,
             listing: Err("not asked yet".into()),
@@ -143,8 +141,8 @@ impl Default for Worker {
 impl Worker {
     pub fn handle(&mut self, now: f64, input: Input, desktop: &impl Desktop, out: &mut Vec<Output>) {
         match input {
-            Input::Seen { seen: Seen::Key { key, is_down, before }, happened_at } => {
-                if !self.ctrl_keys.allow(key, is_down, before, happened_at) {
+            Input::Seen { seen: Seen::Key { key, is_down, before, is_allowed }, happened_at } => {
+                if !is_allowed {
                     self.arbiter.interrupted();
                     if is_down {
                         return;
@@ -155,10 +153,7 @@ impl Worker {
                 }
             }
             Input::Seen { seen, .. } => self.arbiter.pointer_used(seen == Seen::Click),
-            Input::Missed => {
-                self.arbiter.interrupted();
-                self.ctrl_keys.missed();
-            }
+            Input::Missed => self.arbiter.interrupted(),
             Input::File(file) => {
                 self.read(file, out);
                 self.plan_again(out);

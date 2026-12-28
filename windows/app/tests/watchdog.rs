@@ -215,10 +215,11 @@ const START: u64 = 10_016;
 
 #[derive(Default)]
 struct Outcome {
-    /// When everything is told about the first key that was missed by more than the two may be apart, until it is found.
-    missed: Option<u64>,
-    /// How long after that such keys were found.
-    found_after: Vec<u64>,
+    /// When everything is told about the first key that was missed by more than the two may be apart, until it is found, and when
+    /// it came.
+    missed: Option<(u64, u64)>,
+    /// How long after that such keys were found, and how long after the key itself.
+    found_after: Vec<(u64, u64)>,
     needless: usize,
 }
 
@@ -247,7 +248,8 @@ impl Story<'_> {
                         let told_of = |kind: &[(u64, usize)]| {
                             kind.iter().filter(|(_, event)| *event <= happened).map(|(told_at, _)| *told_at).max()
                         };
-                        outcome.missed = told_of(&told[0]).max(told_of(&told[1]));
+                        let told_at = told_of(&told[0]).max(told_of(&told[1]));
+                        outcome.missed = told_at.map(|told_at| (told_at, at(happened)));
                     }
                     Key => {}
                     window => is_above = window == Above,
@@ -272,7 +274,7 @@ impl Story<'_> {
             watchdog.was_there(now, is_above);
             if watchdog.look(now, hook) {
                 match outcome.missed.take() {
-                    Some(told_at) => outcome.found_after.push(now.saturating_sub(told_at)),
+                    Some((told_at, came_at)) => outcome.found_after.push((now.saturating_sub(told_at), now - came_at)),
                     None => outcome.needless += 1,
                 }
                 (hook, is_gone) = (now, false);
@@ -285,7 +287,7 @@ impl Story<'_> {
     fn check(&self) -> usize {
         let Outcome { missed, found_after, needless } = self.play();
         assert!(
-            missed.is_none() && found_after.iter().all(|after| *after <= 1_500),
+            missed.is_none() && found_after.iter().all(|(told, came)| *told <= 1_500 && *came < 2_000),
             "{missed:?}, {found_after:?}: {self:?}"
         );
         let changes = self.events.iter().filter(|(_, what)| *what != Key).count();

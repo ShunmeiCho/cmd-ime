@@ -344,7 +344,7 @@ fn asks_after(start: u64, apart: u64, [first, second]: [u16; 2], held: &[u16]) -
     for (at, key, is_down) in
         [(start, first, true), (start + apart, second, true), (start + apart + 60_000, second, false)]
     {
-        queue.put(program.happens(key, is_down), at);
+        queue.put(program.happens_at(at, key, is_down), at);
         hand_over(|| None, &queue, |input| _ = program.send(input));
         if at == start {
             program.hold(held);
@@ -623,16 +623,39 @@ fn a_hook_thread_that_stood_still_with_ctrl_down_makes_no_tap() {
 }
 
 #[test]
+fn whatever_is_put_in_the_queue_comes_out_as_it_was() {
+    let queue = Queue::new();
+    let check = |seen| {
+        queue.put(seen, 7);
+        assert_eq!(queue.take(), Some(Next::Seen(seen, 7)));
+    };
+    for key in MODIFIER_KEYS.map(|(virtual_key, _, _)| Key::of(virtual_key)) {
+        for held in 0..=u8::MAX {
+            for (is_down, is_allowed) in [(false, false), (false, true), (true, false), (true, true)] {
+                check(Seen::Key { key, is_down, before: Held(held), is_allowed });
+            }
+        }
+    }
+    check(Seen::Click);
+    check(Seen::Scroll);
+}
+
+#[test]
 fn the_queue_keeps_order_and_says_when_it_was_full() {
     let queue: &'static Queue = Box::leak(Box::new(Queue::new()));
     let seen = |index: u64| match index % 5 {
         0 => Seen::Click,
         1 => Seen::Scroll,
-        2 => Seen::Key { key: Key::Another, is_down: true, before: Held(index as u8) },
-        3 => Seen::Key { key: Key::Another, is_down: false, before: Held(!(index as u8)) },
+        2 => Seen::Key { key: Key::Another, is_down: true, before: Held(index as u8), is_allowed: true },
+        3 => Seen::Key { key: Key::Another, is_down: false, before: Held(!(index as u8)), is_allowed: false },
         _ => {
             let key = Key::Modifier(54 + index as i64 % 9);
-            Seen::Key { key, is_down: index.is_multiple_of(2), before: Held((index >> 3) as u8) }
+            Seen::Key {
+                key,
+                is_down: index.is_multiple_of(2),
+                before: Held((index >> 3) as u8),
+                is_allowed: index.is_multiple_of(3),
+            }
         }
     };
     let writer = std::thread::spawn(move || {

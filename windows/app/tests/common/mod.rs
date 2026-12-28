@@ -3,7 +3,7 @@
 
 use std::cell::RefCell;
 
-use winime::keys::{Held, Key};
+use winime::keys::{CtrlKeys, Held, Key};
 use winime::queue::Seen;
 use winime::sources::{Layout, Listing, PINYIN, Source, US};
 use winime::worker::{Desktop, Input, Output, Window, Worker};
@@ -44,6 +44,8 @@ struct Things {
     coming: Vec<(f64, Window, Layout)>,
     asked: Vec<(Window, Layout)>,
     held: Held,
+    /// What the hook thread knows of the Ctrl keys.
+    ctrl: CtrlKeys,
 }
 
 #[derive(Default)]
@@ -152,6 +154,9 @@ impl Program {
     }
 
     pub fn send(&mut self, input: Input) -> &mut Self {
+        if matches!(input, Input::Missed) {
+            self.desktop.0.borrow_mut().ctrl.missed();
+        }
         let mut out = Vec::new();
         self.desktop.go_to(self.now);
         self.worker.handle(self.now, input, &self.desktop, &mut out);
@@ -189,10 +194,16 @@ impl Program {
 
     /// What the hook sees of a key. Windows changes what it says is held only after that.
     pub fn happens(&self, virtual_key: u16, is_down: bool) -> Seen {
-        let held = &mut self.desktop.0.borrow_mut().held;
-        let (key, before) = (Key::of(virtual_key), *held);
-        *held = before.after(key, is_down);
-        Seen::Key { key, is_down, before }
+        self.happens_at(self.micros(), virtual_key, is_down)
+    }
+
+    /// In microseconds, by the clock of the hook thread.
+    pub fn happens_at(&self, at: u64, virtual_key: u16, is_down: bool) -> Seen {
+        let things = &mut *self.desktop.0.borrow_mut();
+        let (key, before) = (Key::of(virtual_key), things.held);
+        things.held = before.after(key, is_down);
+        let is_allowed = things.ctrl.allow(key, is_down, before, at);
+        Seen::Key { key, is_down, before, is_allowed }
     }
 
     pub fn tap(&mut self, virtual_key: u16) -> &mut Self {
@@ -201,6 +212,16 @@ impl Program {
 
     pub fn asked(&self) -> Vec<(Window, Layout)> {
         self.desktop.0.borrow().asked.clone()
+    }
+
+    /// The same since this was last asked.
+    pub fn asked_since(&mut self) -> Vec<(Window, Layout)> {
+        std::mem::take(&mut self.desktop.0.borrow_mut().asked)
+    }
+
+    /// The time, by the clock of the hook thread.
+    pub fn micros(&self) -> u64 {
+        (self.now * 1e6).round() as u64
     }
 
     /// What was shown, and when, to the millisecond after the start.

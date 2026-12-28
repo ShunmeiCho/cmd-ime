@@ -3,7 +3,7 @@
 //! numbers, and the interface thread puts them into words.
 
 use std::cell::Cell;
-use std::sync::atomic::{AtomicBool, AtomicI32, AtomicIsize, AtomicU32, AtomicU64, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicI32, AtomicIsize, AtomicU8, AtomicU32, AtomicU64, AtomicUsize, Ordering};
 use std::time::Duration;
 
 use windows::Win32::Foundation::{HANDLE, HINSTANCE, LPARAM, LRESULT, WPARAM};
@@ -41,8 +41,12 @@ static KEYBOARD_ERROR: AtomicI32 = AtomicI32::new(0);
 static MOUSE_ERROR: AtomicI32 = AtomicI32::new(0);
 /// It has been asked for a new hook and has not come to it. A thread that hangs would otherwise find many requests.
 static IS_ASKED: AtomicBool = AtomicBool::new(false);
-/// Whether a Ctrl key went down and is held, so that a tap may have begun. Clicks matter only then.
-static CTRL: AtomicBool = AtomicBool::new(false);
+/// Whether a Ctrl key went down and is held, so that a tap may have begun. Clicks matter only then. That keys may have gone by
+/// unseen since stands in the same number, until a Ctrl key goes down or up again: read apart, the two could contradict each other.
+static CTRL: AtomicU8 = AtomicU8::new(UP);
+const UP: u8 = 0;
+const DOWN: u8 = 1;
+const MISSED: u8 = 2;
 /// How often the time of the last input was looked at, and how often a Ctrl key came up after input that no hook was told of.
 static LOOKS: AtomicU64 = AtomicU64::new(0);
 static NOT_TOLD: AtomicU64 = AtomicU64::new(0);
@@ -171,7 +175,7 @@ pub fn install_again() -> bool {
 /// is pressed again. In this order: the other way round, a press between the two would count, and a click after it would
 /// go by unseen.
 pub fn missed() {
-    CTRL.swap(false, Ordering::AcqRel);
+    CTRL.swap(MISSED, Ordering::AcqRel);
     QUEUE.miss();
     wake();
     post(FOLLOW_CTRL);
@@ -179,7 +183,7 @@ pub fn missed() {
 
 /// Wherever this thread comes to run. After a long pause with Ctrl down nobody knows what else was pressed.
 fn runs() {
-    if PACE.runs(micros()) && CTRL.load(Ordering::Relaxed) {
+    if PACE.runs(micros()) && CTRL.load(Ordering::Relaxed) == DOWN {
         missed();
     }
 }
@@ -233,10 +237,12 @@ unsafe extern "system" fn on_key(code: i32, what: WPARAM, about: LPARAM) -> LRES
         let (key, is_down) = (Key::of(event.vkCode as u16), !event.flags.contains(LLKHF_UP));
         let before = desktop::held();
         let happened_at = happened_at(event.time);
-        let is_followed = CTRL.load(Ordering::Acquire);
+        let ctrl = CTRL.load(Ordering::Acquire);
+        let (is_followed, has_missed) = (ctrl == DOWN, ctrl == MISSED);
         // Also set for what a program with fewer rights sent.
         let is_sent = event.flags.contains(LLKHF_INJECTED);
-        let told = Told { key, is_down, before, time: event.time, happened_at, is_followed, is_sent };
+        let time = event.time;
+        let told = Told { key, is_down, before, time, happened_at, is_followed, has_missed, is_sent };
         if let Some(spoilt) = with_unseen(|unseen| unseen.key(&QUEUE, told)) {
             let count = match spoilt {
                 Spoilt::Unseen => &NOT_TOLD,
@@ -249,7 +255,7 @@ unsafe extern "system" fn on_key(code: i32, what: WPARAM, about: LPARAM) -> LRES
         seen_now();
         if let Key::Modifier(LEFT_CTRL | RIGHT_CTRL) = key {
             let has_ctrl = before.after(key, is_down).has_ctrl();
-            if CTRL.swap(has_ctrl, Ordering::AcqRel) != has_ctrl {
+            if (CTRL.swap(if has_ctrl { DOWN } else { UP }, Ordering::AcqRel) == DOWN) != has_ctrl {
                 post(FOLLOW_CTRL);
             }
         }
@@ -386,7 +392,7 @@ impl Hooks {
     fn follow_ctrl(&mut self) {
         // Nothing says that a hook from an earlier press is still there.
         remove(&mut self.mouse);
-        if !CTRL.load(Ordering::Relaxed) {
+        if CTRL.load(Ordering::Relaxed) != DOWN {
             with_unseen(Unseen::end);
             // SAFETY: a timer of this thread.
             self.beat.take().map(|beat| unsafe { KillTimer(None, beat) });
