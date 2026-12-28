@@ -217,6 +217,13 @@ That was seen in run 52279248730, commit `f5e2f17`, on twelve machines where Pin
 
 The exchange in one step was tried twice more with that commit, on three machines each, both started before either had ended. Run 52279245048 had 36 of 36 right. In run 52279248730 the second machine **failed**: in one try of 36 the script sent the first letter 40 ms after the release instead of 10. Pinyin typed Chinese in that try, the program asked for the layout once and showed the right name, but it was not the try that was planned, so it does not count as right, and it was not made again. The other 35 were right.
 
+The scripts were changed once more after that, in `ebbb02f` and `414fb7b`; the program was not. With them:
+
+- Run 52296054691, two rounds in every program on one machine: 257 of 257 right, 6 of 6 stayed as they were without the program, and after each of the seven changes of the list Pinyin typed Chinese again.
+- Run 52296074089, the exchange in one step on one machine: 12 of 12 right.
+- Run 52302223354, on three machines: none of 90 switched for a kept letter with the mouse still, 195 of 195 taps switched, and 36 of 36 exchanges were right.
+- Run 52302227265, the twelve machines where Pinyin is taken out of the list once more: all twelve stopped and **failed** for the same reason as above, nine without the program and three with it, at the first to the sixth change. The list was as before on each of them, and nothing was changed or tried after the stop. The three machines with the exchange in one step had 36 of 36 right.
+
 ## The decision about the scope, word for word
 
 | 号 | 功能 | 在哪些宿主上验 | 应当看到什么 |
