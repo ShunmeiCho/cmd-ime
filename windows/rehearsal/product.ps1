@@ -394,8 +394,10 @@ function Ask-Program {
   $start.RedirectStandardOutput = $start.RedirectStandardError = $start.CreateNoWindow = $true
   $start.StandardOutputEncoding = $start.StandardErrorEncoding = [Text.UTF8Encoding]::new($false)
   $run = [Diagnostics.Process]::Start($start)
-  $said = $run.StandardOutput.ReadToEnd() + $run.StandardError.ReadToEnd()
-  $run.WaitForExit()
+  $told = $run.StandardOutput.ReadToEndAsync(), $run.StandardError.ReadToEndAsync()
+  # It is asked while the list of input sources is another one too, so nobody waits for it without a limit.
+  if (-not $run.WaitForExit(20000)) { $run.Kill(); throw "winimectl $args did not end within 20 s" }
+  $said = $told[0].Result + $told[1].Result
   Record @{ cell = $script:cell; step = 'command'; words = "$args"; exit = $run.ExitCode; said = $said }
   [pscustomobject]@{ code = $run.ExitCode; text = $said.TrimEnd() }
 }
@@ -814,7 +816,8 @@ function Go-Back($row, $tries, $since) {
 # has typed. It has to call the source of right Ctrl by the name that Pinyin had at the start. When it does not get to know it,
 # gives no answer or one that does not say so, that is handed back as a reason and not thrown.
 function Wait-Known($since) {
-  for ($n = 0; $n -lt 100; $n++) {
+  $asking = [Diagnostics.Stopwatch]::StartNew()
+  for ($n = 0; $n -lt 100 -and $asking.ElapsedMilliseconds -lt 40000; $n++) {
     $said = try { Ask-Program status } catch { [pscustomobject]@{ code = $null; text = "$_" } }
     if ($said.code -eq 0 -and $names_of.pinyin -and @($said.text -split '\r?\n') -ccontains "right Ctrl: Chinese ($($names_of.pinyin))") { return [pscustomobject]@{ took = $since.ElapsedMilliseconds; why = $null } }
     Pause-For 200
@@ -1132,7 +1135,7 @@ function Try-Slow($delay, $then = 'stays', $beside = $null) {
 function Try-Slow-Once($delay, $then, $beside) {
   $script:opened++
   $mark = "cmdime-slow-$delay-$script:opened"
-  $number = Start-Medium (Build-Slow) "$mark $delay"
+  $number, $went = (Start-Medium (Build-Slow) "$mark $delay"), $null
   try {
     for ($n = 0; $n -lt 40 -and ($top = [Lab.Native]::Find($mark)) -eq [IntPtr]::Zero; $n++) { Pause-For 250 }
     # Its field is read like that of Notepad.
@@ -1148,14 +1151,19 @@ function Try-Slow-Once($delay, $then, $beside) {
     if ($then -ne 'stays') {
       Pause-For 200
       $null = [Lab.Native]::SetForegroundWindow($beside.top)
-      if ($then -eq 'comes back') { Pause-For 200; $null = [Lab.Native]::SetForegroundWindow($top) }
+      if ($then -eq 'comes back') {
+        Pause-For 200
+        $went = [Lab.Native]::GetForegroundWindow() -eq $beside.top
+        Need $went 'the other window did not come to the front'
+        $null = [Lab.Native]::SetForegroundWindow($top)
+      }
     }
     [Lab.Product]::WatchIndicator(5000, $top)
     $said, $at, $changed = @([Lab.Product]::Said), @([Lab.Product]::SaidAt), [Lab.Product]::ChangedAt
     $front = if ($then -eq 'is left') { $beside.top } else { $top }
     Need ([Lab.Native]::GetForegroundWindow() -eq $front) 'the wrong window was in front at the end'
     $title = [Lab.Native]::TitleOf($top)
-    Record ([ordered]@{ cell = $script:cell; step = 'indicator'; delay = $delay; then = $then; beside = $beside.name; had = $had; to = $to; title = $title; names = $names_of; said = $said; at = $at; changed = $changed })
+    Record ([ordered]@{ cell = $script:cell; step = 'indicator'; delay = $delay; then = $then; beside = $beside.name; went = $went; had = $had; to = $to; title = $title; names = $names_of; said = $said; at = $at; changed = $changed })
     Need ($title -ceq "$mark asked 1 for 0x$('{0:x8}' -f $layouts[$to])") "one tap has to ask it once, for the layout of $to, and its title is '$title'"
     $seen = "had $had, $(if ($changed -lt 0) { 'which stayed' } else { "another one after $changed ms" }); the indicator said: $(@(for ($n = 0; $n -lt $said.Count; $n++) { "$($at[$n]) ms: '$($said[$n])'" }) -join ', ')"
     Need (Test-Said $names_of[$had] $names_of[$to] $changed ($then -ne 'stays') $said $at) $seen
