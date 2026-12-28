@@ -21,6 +21,9 @@
 # modes.ps1 takes only unloaded- and swallowed. The others gave their answers and do not put the input sources back when they
 # stop halfway, so nobody can start them any more. They are kept for what was measured with them.
 
+# The same as in modes.ps1, for somebody who loads this file without it and calls one of its functions.
+if ($env:GITHUB_ACTIONS -ne 'true' -or $env:RUNNER_ENVIRONMENT -ne 'github-hosted') { throw 'this starts only on a machine that GitHub hosts; nothing was done' }
+
 Add-Type -TypeDefinition @'
 using System;
 using System.Collections.Generic;

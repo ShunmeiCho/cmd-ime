@@ -15,6 +15,9 @@
 # Before all that each of the four other programs is opened and closed once, without a key. That is no try: it is written to
 # prepare.jsonl alone, and what is missing among the tries is missing whether it went well or not.
 
+# The same as in modes.ps1, for somebody who loads this file without it and calls one of its functions.
+if ($env:GITHUB_ACTIONS -ne 'true' -or $env:RUNNER_ENVIRONMENT -ne 'github-hosted') { throw 'this starts only on a machine that GitHub hosts; nothing was done' }
+
 Add-Type -TypeDefinition @'
 using System;
 using System.Collections.Generic;
